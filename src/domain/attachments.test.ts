@@ -4,11 +4,13 @@ import {
   MAX_ATTACHMENT_CAPTION_CHARS,
   MAX_ATTACHMENT_DATA_CHARS,
   MAX_ATTACHMENTS_PER_ENTITY,
+  MAX_NOTE_ATTACHMENTS,
   attachmentEntityKey,
   canAddAttachment,
   estimateAttachmentBytes,
   formatAttachmentSize,
   isAttachmentEntityType,
+  maxAttachmentsForEntity,
   mimeFromDataUrl,
   remainingAttachmentSlots,
   validateAttachmentCaption,
@@ -16,16 +18,23 @@ import {
 } from "./attachments.ts";
 
 describe("domain/attachments 純函式與上限邏輯", () => {
-  test("attachmentEntityKey 產生穩定鍵", () => {
+  test("attachmentEntityKey 產生穩定鍵（支援 notes:note）", () => {
     assert.equal(attachmentEntityKey("ticket:entry", "e-1"), "ticket:entry:e-1");
     assert.equal(attachmentEntityKey("timetable:block", "b-2"), "timetable:block:b-2");
+    assert.equal(attachmentEntityKey("notes:note", "n-3"), "notes:note:n-3");
     assert.equal(isAttachmentEntityType("ticket:entry"), true);
     assert.equal(isAttachmentEntityType("timetable:block"), true);
+    assert.equal(isAttachmentEntityType("notes:note"), true);
     assert.equal(isAttachmentEntityType("node"), false);
   });
 
-  test("canAddAttachment 與 remainingAttachmentSlots 嚴守 MAX_ATTACHMENTS_PER_ENTITY (4)", () => {
+  test("canAddAttachment 與 remainingAttachmentSlots 依實體類型守門上限（預設 4／筆記 20）", () => {
     assert.equal(MAX_ATTACHMENTS_PER_ENTITY, 4);
+    assert.equal(MAX_NOTE_ATTACHMENTS, 20);
+    assert.equal(maxAttachmentsForEntity("ticket:entry"), 4);
+    assert.equal(maxAttachmentsForEntity("timetable:block"), 4);
+    assert.equal(maxAttachmentsForEntity("notes:note"), 20);
+
     assert.equal(canAddAttachment(0), true);
     assert.equal(canAddAttachment(3), true);
     assert.equal(canAddAttachment(4), false);
@@ -34,6 +43,13 @@ describe("domain/attachments 純函式與上限邏輯", () => {
     assert.equal(remainingAttachmentSlots(2), 2);
     assert.equal(remainingAttachmentSlots(4), 0);
     assert.equal(remainingAttachmentSlots(9), 0);
+
+    assert.equal(canAddAttachment(4, "notes:note"), true);
+    assert.equal(canAddAttachment(19, "notes:note"), true);
+    assert.equal(canAddAttachment(20, "notes:note"), false);
+    assert.equal(remainingAttachmentSlots(0, "notes:note"), 20);
+    assert.equal(remainingAttachmentSlots(5, "notes:note"), 15);
+    assert.equal(remainingAttachmentSlots(20, "notes:note"), 0);
   });
 
   test("validateAttachmentCaption 轉單行、去空白、截斷超長圖說", () => {

@@ -129,6 +129,34 @@ describe("groupOutboxRows & formatOutboxLine", () => {
     assert.equal(grouped[0].tbl, "taggings");
     assert.equal(formatOutboxLine(grouped[0], { label: "筆記「專題構想」 · #專題" }).full, "筆記「專題構想」 · #專題 · 掛上了荷札");
   });
+
+  it("translates notes parent_id and sort_key columns and notes:note attachment labels in human-readable form", () => {
+    const rows: OutboxRow[] = [
+      mkRow(2, "attachments", "att-1", "upsert", {
+        entity_type: "notes:note",
+        entity_id: "n-1",
+        caption: "白板草圖",
+        created_at: "2026-11-30T08:02:00.000Z",
+        updated_at: "2026-11-30T08:02:00.000Z",
+        deleted_at: null,
+      }),
+      mkRow(1, "notes", "n-1", "upsert", {
+        parent_id: "p-root",
+        sort_key: "a0",
+        updated_at: "2026-11-30T08:01:00.000Z",
+      }),
+    ];
+    const grouped = groupOutboxRows(rows);
+    assert.equal(grouped.length, 2);
+    assert.equal(
+      formatOutboxLine(grouped[0], { label: "筆記「專題構想」的相片" }).full,
+      "筆記「專題構想」的相片 · 新增",
+    );
+    assert.equal(
+      formatOutboxLine(grouped[1], { label: "筆記「子章節」" }).full,
+      "筆記「子章節」 · 修改了上層筆記、順序",
+    );
+  });
 });
 
 describe("external note update helpers (mergeExternalNoteTexts / isTagOnlyNoteChange / diffNoteBodyLines)", () => {

@@ -11,6 +11,8 @@
  */
 import { useEffect, useMemo, type MutableRefObject } from "react";
 import { useTagStore } from "../../../store/tagStore";
+import { IconCamera } from "../../common/attachments/AttachmentCountBadge";
+import type { NoteSnippetKind } from "../editor";
 import { IconPlus } from "./mobileDiaryBits";
 import { IconXs, TagGlyph, TagName, keepFocus, replaceAtCaret, useCaretTag } from "./mobileTagBits";
 
@@ -83,9 +85,36 @@ export interface MobileTagToolbarProps {
   onReplace(next: { text: string; caret: number }): void;
   /** 點選器插入模式完成：names 可能是空的（沒勾就完成）；caret＝按「#」那一刻的游標 */
   onInsertTags(names: string[], caret: number | null): void;
+  /** v1.42：插入結構化 Markdown 片段（待辦／標題／表格／摺疊／程式／分隔線） */
+  onInsertSnippet?: (kind: NoteSnippetKind) => void;
+  /** v1.42：開啟相簿選取內嵌相片 */
+  onPickPhoto?: () => void;
+  /** 選填：相片壓縮寫入中狀態 */
+  photoBusy?: boolean;
 }
 
-export function MobileTagToolbar({ taRef, value, onReplace, onInsertTags }: MobileTagToolbarProps) {
+function nextHeadingSnippetFor(text: string, caret: number): NoteSnippetKind {
+  const pos = Math.max(0, Math.min(text.length, caret));
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  const lineEndIdx = text.indexOf("\n", pos);
+  const line = text.slice(lineStart, lineEndIdx < 0 ? text.length : lineEndIdx);
+  const m = /^[ \t　]*(#{1,6})[ \t　]+/.exec(line);
+  if (!m) return "h2";
+  const lv = m[1].length;
+  if (lv === 2) return "h3";
+  if (lv >= 3) return "h1";
+  return "h2";
+}
+
+export function MobileTagToolbar({
+  taRef,
+  value,
+  onReplace,
+  onInsertTags,
+  onInsertSnippet,
+  onPickPhoto,
+  photoBusy = false,
+}: MobileTagToolbarProps) {
   const openPicker = useTagStore((s) => s.openPicker);
   const { at, dismiss } = useCaretTag(taRef, true);
 
@@ -93,6 +122,13 @@ export function MobileTagToolbar({ taRef, value, onReplace, onInsertTags }: Mobi
     const ta = taRef.current;
     const caret = ta && document.activeElement === ta ? ta.selectionStart : null;
     openPicker({ mode: "insert", entityType: null, entityId: null, name: "", onInsert: (names) => onInsertTags(names, caret) });
+  };
+
+  const triggerHeading = () => {
+    if (!onInsertSnippet) return;
+    const ta = taRef.current;
+    const pos = ta ? ta.selectionStart : value.length;
+    onInsertSnippet(nextHeadingSnippetFor(ta ? ta.value : value, pos));
   };
 
   return (
@@ -105,11 +141,104 @@ export function MobileTagToolbar({ taRef, value, onReplace, onInsertTags }: Mobi
         />
       )}
       <div className="ns-notes-mtagbar-in" role="toolbar" aria-label="編輯工具列">
-        <button type="button" className="hash" onMouseDown={keepFocus} onClick={openInsert} aria-label="插入荷札">
-          #
-        </button>
-        <span className="lab">荷札</span>
-        <button type="button" className="done" onClick={() => taRef.current?.blur()}>
+        <div className="ns-notes-mtagbar-tools">
+          <button
+            type="button"
+            className="ns-notes-mtoolbtn is-hash"
+            onMouseDown={keepFocus}
+            onClick={openInsert}
+            aria-label="插入荷札"
+          >
+            <span className="g" aria-hidden="true">#</span>
+            <span>荷札</span>
+          </button>
+
+          {onInsertSnippet && (
+            <>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={() => onInsertSnippet("task")}
+                aria-label="插入待辦核取方塊"
+              >
+                <span className="g" aria-hidden="true">☑</span>
+                <span>待辦</span>
+              </button>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={triggerHeading}
+                aria-label="插入或切換標題層級"
+              >
+                <span className="g" aria-hidden="true">H</span>
+                <span>標題</span>
+              </button>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={() => onInsertSnippet("table")}
+                aria-label="插入表格"
+              >
+                <span className="g" aria-hidden="true">⊞</span>
+                <span>表格</span>
+              </button>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={() => onInsertSnippet("details")}
+                aria-label="插入可摺疊段落"
+              >
+                <span className="g" aria-hidden="true">▸</span>
+                <span>摺疊</span>
+              </button>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={() => onInsertSnippet("code")}
+                aria-label="插入程式碼區塊"
+              >
+                <span className="g is-code" aria-hidden="true">&lt;/&gt;</span>
+                <span>程式</span>
+              </button>
+              <button
+                type="button"
+                className="ns-notes-mtoolbtn"
+                onMouseDown={keepFocus}
+                onClick={() => onInsertSnippet("hr")}
+                aria-label="插入分隔線"
+              >
+                <span className="g" aria-hidden="true">―</span>
+                <span>分隔</span>
+              </button>
+            </>
+          )}
+
+          {onPickPhoto && (
+            <button
+              type="button"
+              className="ns-notes-mtoolbtn is-photo"
+              disabled={photoBusy}
+              onMouseDown={keepFocus}
+              onClick={onPickPhoto}
+              aria-label="選取相片插入"
+            >
+              <IconCamera size={13} />
+              <span>{photoBusy ? "壓縮中…" : "相片"}</span>
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="done"
+          onMouseDown={keepFocus}
+          onClick={() => taRef.current?.blur()}
+        >
           完成
         </button>
       </div>

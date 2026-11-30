@@ -14,6 +14,8 @@ const NOTES_COLS: &[(&str, bool)] = &[
     ("noted_at", false),
     ("node_id", false),
     ("inbox", true),
+    ("parent_id", false),
+    ("sort_key", false),
     ("created_at", false),
     ("updated_at", false),
     ("deleted_at", false),

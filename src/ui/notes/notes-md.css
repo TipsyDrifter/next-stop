@@ -13,7 +13,7 @@
  * ───────────────────────────────────────────────────── */
 
 /* hover／選中底不再就地推導（UI 丙-1）：側板、日曆浮層不在 .ns-notes 底下，直接引用 theme.css 的 --hover-bg／--sel-bg */
-.ns-notes-md, .ns-notes-nf, .ns-notes-dayaux {
+.ns-notes-md, .ns-notes-mread, .ns-notes-nf, .ns-notes-dayaux {
   --ns-mono: ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, "Noto Sans Mono", monospace;
 }
 
@@ -79,6 +79,313 @@
 /* 行內小牌：只把垂直對位壓在行框裡（不撐行距；原型實測 -.32em 會多 1px） */
 .ns-notes-md .ns-notes-tag.sm { vertical-align: baseline; }
 
+/* ═══ 一之二、v1.42 結構化知識庫區塊與內嵌相片（桌機 .ns-notes-md 與手機 .ns-notes-mread 共用） ═══ */
+
+/* 1. 核取方塊清單（`- [ ]` ⇄ `- [x]`） */
+:is(.ns-notes-md, .ns-notes-mread) li.ns-md-task {
+  list-style: none;
+  margin-left: -1.1em;
+  padding-left: 0;
+}
+:is(.ns-notes-md, .ns-notes-mread) li.ns-md-task::marker {
+  content: "";
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  top: 2px;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1.4px solid var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-high);
+  cursor: pointer;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:disabled {
+  cursor: default;
+  opacity: .75;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:checked {
+  background: var(--seal);
+  border-color: var(--seal);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-on-seal);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(42deg);
+}
+:is(.ns-notes-md, .ns-notes-mread) li.ns-md-task.is-done > .ns-md-task-row > .ns-md-task-txt {
+  color: var(--color-ink-faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-ink-faint) 55%, transparent);
+}
+[data-shell="mobile"] :is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb {
+  width: 18px;
+  height: 18px;
+  top: 3px;
+}
+[data-shell="mobile"] :is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb:checked::after {
+  left: 5px;
+  top: 2px;
+  width: 5px;
+  height: 9px;
+}
+
+/* 2. GFM 管線表格（橫向捲動容器＋手帳紙面格線） */
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-tablewrap {
+  margin: .35em 0 1.05em;
+  overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-high) 65%, transparent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-tablewrap::-webkit-scrollbar { height: 6px; }
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-tablewrap::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border-radius: var(--radius-ctl);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  letter-spacing: .02em;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table th,
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--color-line);
+  border-right: 1px dashed color-mix(in srgb, var(--color-line) 75%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table th:last-child,
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table td:last-child {
+  border-right: 0;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table th {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--color-ink);
+  background: var(--color-paper-used);
+  white-space: nowrap;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-table tbody tr:hover {
+  background: var(--hover-bg);
+}
+
+/* 3. 手帳風可摺疊段落（`<details>`＋`<summary>`） */
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-details {
+  margin: .35em 0 1em;
+  border: 1px solid var(--color-line);
+  border-left: 3px solid color-mix(in srgb, var(--accent) 62%, var(--color-line));
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-high) 52%, transparent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 7px 12px;
+  cursor: pointer;
+  user-select: none;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-ticket);
+  color: var(--color-ink);
+  transition: background-color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-summary::-webkit-details-marker {
+  display: none;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-summary::before {
+  content: "▸";
+  flex: none;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  color: var(--color-ink-faint);
+  transition: transform var(--dur-fast) var(--ease), color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-details[open] > .ns-md-summary::before {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-summary:hover {
+  background: var(--hover-bg);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-details-body {
+  padding: 8px 14px 10px;
+  border-top: 1px dashed var(--color-line);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-details-body > :first-child { margin-top: 0; }
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-details-body > :last-child { margin-bottom: 0; }
+
+/* 4. 程式碼區塊頂列（語言標記＋複製鈕）與語法醒目（100% 語意層 CSS Tokens） */
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codewrap {
+  position: relative;
+  margin: .3em 0 1.05em;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 4.5%, transparent);
+  overflow: hidden;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codewrap > pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 14px 12px;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 3px 10px 3px 12px;
+  border-bottom: 1px dashed var(--color-line);
+  background: color-mix(in srgb, var(--color-ink) 3%, transparent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codelang {
+  font-family: var(--ns-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: .08em;
+  text-transform: lowercase;
+  color: var(--color-ink-faint);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codecopy {
+  padding: 1px 7px;
+  min-height: 20px;
+  border: 1px dashed transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+  cursor: pointer;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background-color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codecopy:hover {
+  color: var(--color-ink);
+  border-color: var(--color-dash);
+  background: var(--hover-bg);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-codecopy:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-comment {
+  color: var(--color-ink-faint);
+  font-style: italic;
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-string {
+  color: var(--mood-good);
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-number {
+  color: var(--late);
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-type {
+  color: var(--cat-5);
+}
+:is(.ns-notes-md, .ns-notes-mread) pre .ns-tok-func {
+  color: var(--cat-2);
+}
+
+/* 5. 內嵌相片卡（`ns-att://<id>`）與缺圖虛線佔位框 */
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-wrap {
+  display: block;
+  margin: .45em 0 .85em;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: min(100%, 520px);
+  padding: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-high);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  cursor: zoom-in;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-card-hover);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 4%, transparent);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-cap {
+  display: block;
+  margin-top: 5px;
+  padding: 0 2px;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  letter-spacing: .03em;
+  color: var(--color-ink-soft);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-att-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: .35em 0;
+  padding: 6px 12px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-high) 45%, transparent);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--color-ink-faint);
+  cursor: default;
+}
+
 /* ═══ 二、任務側板的「筆記」區（契約 §5.1；住在核心 FieldRow 裡） ═══ */
 .ns-notes-nf { min-width: 0; }
 .ns-notes-nflist { list-style: none; margin: 0; padding: 0; }
@@ -131,7 +438,19 @@
 .ns-notes-dayauxrow:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ns-notes-md a, .ns-notes-nfrow > button, .ns-notes-nfmore, .ns-notes-nfadd, .ns-notes-dayauxrow, .ns-notes-dayauxrow .ar { transition: none; }
+  .ns-notes-md a,
+  .ns-notes-nfrow > button,
+  .ns-notes-nfmore,
+  .ns-notes-nfadd,
+  .ns-notes-dayauxrow,
+  .ns-notes-dayauxrow .ar,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-task-cb,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-summary,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-summary::before,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-codecopy,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card {
+    transition: none;
+  }
   .ns-notes-dayauxrow:hover .ar { transform: none; }
 }
 

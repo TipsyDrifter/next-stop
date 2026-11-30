@@ -782,6 +782,358 @@
   flex: none; font-family: var(--font-latin); font-size: var(--fs-micro); color: var(--color-ink-faint);
 }
 
+/* ═══ v1.42：桌機旅客筆記多層子頁面樹、頁首麵包屑、子頁面索引區塊與上層改掛選單 ═══ */
+
+/* 1. 左欄列表：多層子頁面縮排（上限 6 層）、展開小箭頭、子頁數微標記與 Hover 操作組 */
+.ns-notes-list.is-tree .ns-notes-row {
+  padding-left: calc(18px + var(--note-depth, 0) * 16px);
+}
+.ns-notes-list.is-tree .ns-notes-row.is-subpage::before {
+  content: "";
+  position: absolute;
+  left: calc(18px + (var(--note-depth, 1) - 1) * 16px + 6px);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  border-left: 1px dashed var(--color-line);
+  pointer-events: none;
+}
+.ns-notes-row-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.ns-notes-row-head .t {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ns-notes-twisty-slot {
+  width: 16px;
+  height: 18px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  margin-left: -4px;
+}
+.ns-notes-twisty {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-faint);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ns-notes-twisty:hover {
+  background: var(--hover-bg);
+  color: var(--color-ink);
+}
+.ns-notes-twisty:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.ns-notes-leafdot {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-dash);
+}
+.ns-notes-subcount {
+  flex: none;
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 2px 5px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-badge);
+  color: var(--color-ink-faint);
+}
+.ns-notes-subcount.is-collapsed {
+  border-color: var(--color-dash);
+  background: color-mix(in srgb, var(--color-ink) 5%, transparent);
+  color: var(--color-ink-soft);
+}
+.ns-notes-attbadge {
+  flex: none;
+}
+.ns-notes-row-acts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -4px;
+}
+.ns-notes-row-actbtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-faint);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+}
+/* 視覺規範法則 05：列尾 ⋯ 常駐淡態可感知；＋ 新增子頁面於 Hover／聚焦浮現 */
+.ns-notes-row-actbtn.is-more {
+  opacity: var(--dim);
+}
+.ns-notes-row:hover .ns-notes-row-actbtn,
+.ns-notes-row:focus-within .ns-notes-row-actbtn,
+.ns-notes-row.is-active .ns-notes-row-actbtn,
+.ns-notes-row.is-menu-open .ns-notes-row-actbtn {
+  opacity: 1;
+}
+.ns-notes-row-actbtn:hover,
+.ns-notes-row-actbtn[aria-expanded="true"] {
+  background: var(--hover-bg);
+  color: var(--color-ink);
+}
+.ns-notes-row-actbtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+/* 搜尋／#荷札篩選平面模式下的母筆記上層脈絡 */
+.ns-notes-parentcrumb {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--color-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2. 右欄頁首：多層麵包屑導航列（頂層筆記 › 母筆記 › 本頁） */
+.ns-notes-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--color-line);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+}
+.ns-notes-crumb-btn {
+  max-width: 14em;
+  padding: 2px 5px;
+  margin: 0 -2px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  color: var(--color-ink-soft);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ns-notes-crumb-btn:hover {
+  background: var(--hover-bg);
+  color: var(--accent);
+}
+.ns-notes-crumb-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.ns-notes-crumb-sep {
+  opacity: .55;
+  padding: 0 1px;
+  user-select: none;
+}
+.ns-notes-crumb-cur {
+  max-width: 18em;
+  font-weight: 500;
+  color: var(--color-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 3. metaline 右側層級動作（上層筆記 ▾ ＋ ＋子頁面） */
+.ns-notes-metaright {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ns-notes .ns-notes-metabtn:disabled {
+  opacity: var(--disabled);
+  cursor: not-allowed;
+}
+.ns-notes .ns-notes-metabtn:disabled:hover {
+  background: transparent;
+  color: var(--color-ink-soft);
+}
+.ns-notes .ns-notes-parentbtn,
+.ns-notes .ns-notes-addsubbtn {
+  margin-left: 0;
+  padding: 2px 8px;
+  border: 1px dashed var(--color-dash);
+  font-size: var(--fs-xs);
+}
+.ns-notes .ns-notes-parentbtn:hover:not(:disabled),
+.ns-notes .ns-notes-addsubbtn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.ns-notes-parentbtn-txt {
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 選擇上層筆記 PopMenu：筆數多時允許選單內捲並單行省略長標題 */
+.ns-popmenu[aria-label="選擇上層筆記"] {
+  max-width: 320px;
+}
+.ns-popmenu[aria-label="選擇上層筆記"] .ns-popmenu-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ns-popmenu[aria-label="選擇上層筆記"] .ns-popmenu-item > span:first-child {
+  min-width: 0;
+  max-width: 236px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 4. 標題下方「子頁面（N）」輕量索引區塊（嚴守 §1.5 不疊兩層紙／卡中卡） */
+.ns-notes-subpages {
+  margin: 10px 0 16px;
+  padding: 8px 12px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 2.5%, transparent);
+}
+.ns-notes-subpages-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ns-notes-subpages-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .18em;
+  color: var(--color-ink-soft);
+}
+.ns-notes-subpages-title .cnt {
+  font-family: var(--font-latin);
+  font-weight: 500;
+  letter-spacing: .04em;
+  color: var(--color-ink-faint);
+}
+.ns-notes-subpages-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .08em;
+  color: var(--accent);
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+.ns-notes-subpages-add:hover {
+  background: var(--hover-bg);
+}
+.ns-notes-subpages-add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.ns-notes-subpages-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ns-notes-subpages-list > li + li {
+  border-top: 1px dashed var(--color-line);
+}
+.ns-notes-subpage-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-ui);
+  letter-spacing: .03em;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ns-notes-subpage-item:hover {
+  background: var(--hover-bg);
+  color: var(--accent);
+}
+.ns-notes-subpage-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+.ns-notes-subpage-glyph {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+.ns-notes-subpage-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-notes-subpage-name.is-blank {
+  color: var(--color-ink-faint);
+}
+.ns-notes-subpage-meta {
+  flex: none;
+  font-size: var(--fs-micro);
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+}
+.ns-notes-subpage-go {
+  flex: none;
+  color: var(--color-ink-faint);
+  opacity: var(--dim);
+}
+.ns-notes-subpage-item:hover .ns-notes-subpage-go {
+  opacity: 1;
+  color: var(--accent);
+}
+
 /* ═══ 減量動態 ═══ */
 @media (prefers-reduced-motion: reduce) {
   .ns-notes *, .ns-notes *::before, .ns-notes *::after,

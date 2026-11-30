@@ -195,10 +195,10 @@ export class MemoryNoteRepository implements NoteRepository {
     return items.slice(offset, offset + (q.limit ?? 200));
   }
 
-  async getNote(id: string): Promise<NoteListItem | null> {
+  async getNote(id: string, opts?: { withDeleted?: boolean }): Promise<NoteListItem | null> {
     await this.ensureSeed();
     const n = this.notes.get(id);
-    if (!n || n.deleted_at !== null) return null;
+    if (!n || (!opts?.withDeleted && n.deleted_at !== null)) return null;
     return (await this.toItems([n]))[0];
   }
 
@@ -225,20 +225,31 @@ export class MemoryNoteRepository implements NoteRepository {
     if (patch.inbox !== undefined) next.inbox = patch.inbox ? 1 : 0;
     if (patch.kind !== undefined) next.kind = patch.kind;
     if (patch.entry_date !== undefined) next.entry_date = patch.entry_date;
-    const touched = (["title", "body", "noted_at", "node_id", "inbox", "kind", "entry_date"] as const).some(
-      (k) => patch[k] !== undefined,
-    );
+    if (patch.parent_id !== undefined) next.parent_id = patch.parent_id;
+    if (patch.sort_key !== undefined) next.sort_key = patch.sort_key;
+    const touched = (
+      ["title", "body", "noted_at", "node_id", "inbox", "kind", "entry_date", "parent_id", "sort_key"] as const
+    ).some((k) => patch[k] !== undefined);
     if (!touched) return;
     next.updated_at = nowUtcIso();
     this.notes.set(id, next);
   }
 
   async softDelete(id: string): Promise<void> {
+    await this.softDeleteMany([id]);
+  }
+
+  async softDeleteMany(ids: readonly string[]): Promise<void> {
     await this.ensureSeed();
-    const n = this.notes.get(id);
-    if (!n || n.deleted_at !== null) return;
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (!unique.length) return;
     const now = nowUtcIso();
-    this.notes.set(id, { ...n, deleted_at: now, updated_at: now });
+    for (const id of unique) {
+      const n = this.notes.get(id);
+      if (n && n.deleted_at === null) {
+        this.notes.set(id, { ...n, deleted_at: now, updated_at: now });
+      }
+    }
   }
 
   async restore(ids: string[]): Promise<void> {
@@ -450,15 +461,19 @@ export class MemoryNoteRepository implements NoteRepository {
   private insert(input: CreateNoteInput, now: string, createdAt?: string): NoteRow {
     // 與 sqlite 版同：日記必填 entryDate（缺 ⇒ RangeError），筆記恆 NULL
     if (input.kind === "diary" && !input.entryDate) throw new RangeError("日記要有日期");
+    const inbox = input.inbox ? 1 : 0;
+    const allowTree = input.kind === "note" && inbox === 0;
     const row: NoteRow = {
-      id: uuid(),
+      id: input.id?.trim() || uuid(),
       kind: input.kind,
       title: normTitle(input.title),
       body: input.body,
       entry_date: input.kind === "diary" ? (input.entryDate ?? null) : null,
       noted_at: input.notedAt ?? now,
       node_id: input.nodeId ?? null,
-      inbox: input.inbox ? 1 : 0,
+      inbox,
+      parent_id: allowTree ? (input.parent_id ?? null) : null,
+      sort_key: allowTree ? (input.sort_key ?? null) : null,
       created_at: createdAt ?? now,
       updated_at: createdAt ?? now,
       deleted_at: null,

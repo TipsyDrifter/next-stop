@@ -12,19 +12,23 @@ import { tagRepo } from "../data/tagRepo";
 import { weekAimRepo } from "../data/weekAimRepository";
 import { idealRepo } from "../data/idealRepository";
 import { attachmentRepo } from "../data/attachmentRepo";
+import { noteRepo } from "../data/noteRepo";
 import { followRename } from "../data/tagRepository";
 import { MOCK_FIRST_TICKET, type MergeCellNow, type MergeNotice } from "../data/syncRepository";
 import { CONFLICT_COL_LABEL, KIND_LABEL, ruleValueText, type NodeRow } from "../domain";
+import { firstLine, fmtShortDay, noteTitle } from "../domain/notes";
 import { clipLabel, mergeObjectKey } from "../domain/syncMerge";
 import { groupOutboxRows, type GroupedOutboxItem } from "../domain/syncOutbox";
 import type { SyncRowLabel } from "../lines/types";
 import { lineSyncRowLabel } from "../lines/runtime";
-import { todayKey } from "../lib/date";
+import { dayKeyOf, todayKey } from "../lib/date";
 import { useUiStore } from "./uiStore";
 
 /** 解出來的一列：`open` 由三線插槽給；核心 nodes 不給 open、改給 `node`，由 MergeNotices（UI 層）自己組 jumpToNode */
 export interface ResolvedMergeLabel extends SyncRowLabel {
   node?: NodeRow;
+  /** 供 UI 層（如 PendingOutboxList）在未裝載 mount 插槽時也能組出筆記／日記相片附件的原子跳轉 */
+  noteTarget?: { id: string; kind: "note" | "diary"; inbox: number; day?: string };
   /** 泛稱（「一筆乘務記錄」「一個班次」「一項設定」）：清單列照印，但 toast 不拿它當名字（包進「」會變成像是某張票的名字） */
   generic?: boolean;
 }
@@ -194,6 +198,53 @@ export async function resolveMergeLabel(
       const att = await attachmentRepo.getAttachment(n.row_id, { withDeleted: true });
       if (!att) return null;
       const cap = att.caption.trim();
+      if (att.entity_type === "notes:note") {
+        const note = await noteRepo.getNote(att.entity_id, { withDeleted: true }).catch(() => null);
+        if (note) {
+          let owner: string;
+          let day: string | undefined;
+          if (note.kind === "diary") {
+            const dsh = useUiStore.getState().dayStartHour;
+            day = note.entry_date || dayKeyOf(note.noted_at, dsh);
+            const short = fmtShortDay(day);
+            const summary = (note.title ?? "").trim() || firstLine(note.body);
+            owner = clipLabel(summary ? `日記「${short} ${summary}」` : `日記「${short}」`, 14);
+          } else if (note.inbox) {
+            owner = clipLabel(`收件匣便簽「${noteTitle(note)}」`, 12);
+          } else {
+            owner = clipLabel(`筆記「${noteTitle(note)}」`, 14);
+          }
+          let open: SyncRowLabel["open"];
+          if (note.deleted_at === null) {
+            const noteFn = lineSyncRowLabel("notes", shell);
+            if (noteFn) {
+              const noteResolved = await Promise.resolve()
+                .then(() => noteFn("notes", note.id, shell))
+                .catch(() => null);
+              if (noteResolved && noteResolved !== SYNC_LABEL_FALLBACK) {
+                open = noteResolved.open;
+              }
+            }
+          }
+          return {
+            label: `${owner}的相片`,
+            generic: false,
+            cols: ATTACHMENT_COL_LABEL,
+            fmt: (col, v) => (col === "photo_data" ? (v ? "相片" : "（無）") : null),
+            ...(open ? { open } : {}),
+            ...(note.deleted_at === null
+              ? {
+                  noteTarget: {
+                    id: note.id,
+                    kind: note.kind,
+                    inbox: note.inbox,
+                    ...(day ? { day } : {}),
+                  },
+                }
+              : {}),
+          };
+        }
+      }
       return {
         label: cap ? clipLabel(`相片「${cap}」`, 20) : "一張相片附件",
         generic: !cap,
@@ -212,7 +263,28 @@ export async function resolveMergeLabel(
     const r = await Promise.resolve()
       .then(() => fn(tbl, n.row_id, shell))
       .catch(() => null);
-    return r === SYNC_LABEL_FALLBACK ? "fallback" : r;
+    if (r === SYNC_LABEL_FALLBACK) return "fallback";
+    if (r && tbl === "notes" && n.col === "parent_id") {
+      const extraTitles = new Map<string, string>();
+      for (const candidate of [n.mine, n.theirs]) {
+        if (typeof candidate === "string" && candidate.length > 0) {
+          const p = await noteRepo.getNote(candidate, { withDeleted: true }).catch(() => null);
+          if (p) extraTitles.set(candidate, p.deleted_at === null ? noteTitle(p) : `${noteTitle(p)}（已刪除）`);
+        }
+      }
+      const baseFmt = r.fmt;
+      return {
+        ...r,
+        fmt: (col, v) => {
+          if (col === "parent_id") {
+            if (v === null || v === undefined || v === "") return "頂層筆記";
+            if (typeof v === "string") return extraTitles.get(v) ?? baseFmt?.(col, v) ?? "（上層筆記已不在）";
+          }
+          return baseFmt ? baseFmt(col, v) : null;
+        },
+      };
+    }
+    return r;
   } catch (e) {
     // 本機 SQL 一時讀不到 ≠ 那筆不在了：印泛稱，不說「找不到了」
     console.warn("[next-stop] 同步清單列名解不出來：", e);
@@ -233,8 +305,8 @@ export async function resolveToastParts(
   const r = await resolveMergeLabel(list[0], shell);
   // 泛稱不當名字：句子改用「1 筆乘務記錄」的句型（`mergeToastText` 的 singleLabel=null 那條）
   if (!r || r === "fallback" || r.generic) return null;
-  // 班次時刻的 label 尾端是「M/D 那班」——截 12 字會把日期切成「10/2…」讀成別天（沙盒 F-1），放寬到 20
-  const max = list[0].tbl === "node_time_overrides" ? 20 : 12;
+  // 班次時刻的 label 尾端是「M/D 那班」、相片附件尾端是「…的相片」——截 12 字會切掉尾巴（沙盒 F-1），放寬到 20
+  const max = list[0].tbl === "node_time_overrides" || list[0].tbl === "attachments" ? 20 : 12;
   // fmt 一起帶（#96）：集合欄（目標的分類）的 toast 要靠它把兩邊的差講成名字
   return { label: clipLabel(r.label, max), cols: r.cols ?? coreCols(list[0].tbl), ...(r.fmt ? { fmt: r.fmt } : {}) };
 }

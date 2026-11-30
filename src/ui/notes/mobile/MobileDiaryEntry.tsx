@@ -30,24 +30,29 @@
  *   - 「改日期」面板給 `backId`＝殼換 MSheet、跟本檔登記的那層合併。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
-import { useUiStore } from "../../../store/uiStore";
+import { attachmentRepo } from "../../../data/attachmentRepo";
+import type { NoteListItem } from "../../../data/noteRepository";
+import { toggleMarkdownTaskAtLine } from "../../../domain/markdown";
+import { diaryDraftMeta, diaryPlaceholder, entryWrittenLabel, fmtMonthDay, fmtShortDay } from "../../../domain/notes";
+import { addDays, dayKeyOf } from "../../../lib/date";
+import { uuid } from "../../../lib/db";
+import { useAttachmentStore } from "../../../store/attachmentStore";
+import { runAtomicNav } from "../../../store/navHistoryStore";
 import { useNotesStore } from "../../../store/notesStore";
 import { useTagStore } from "../../../store/tagStore";
-import { runAtomicNav } from "../../../store/navHistoryStore";
-import { addDays, dayKeyOf } from "../../../lib/date";
-import { diaryDraftMeta, diaryPlaceholder, entryWrittenLabel, fmtMonthDay, fmtShortDay } from "../../../domain/notes";
-import type { NoteListItem } from "../../../data/noteRepository";
+import { useUiStore } from "../../../store/uiStore";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
 import { EntityTagPills } from "../../common/TagPills";
 import { useBackLayer } from "../../mobile/backStack";
-import { useDiaryPickMarks } from "../useDiaryPickMarks";
-import { charCount, hhmm } from "./mobileDiaryBits";
-import { MobileMdBody } from "./MobileMdBody";
-import { MobileTagToolbar } from "./MobileTagToolbar";
+import { NoteToc, applyNoteSnippet, useNotePhotoInsert, type NoteSnippetKind } from "../editor";
 import { resolveLeaveDiary } from "../leaveSync";
 import { NoteExternalUpdateBar } from "../NoteExternalUpdateBar";
+import { useDiaryPickMarks } from "../useDiaryPickMarks";
 import { useNoteExternalUpdate } from "../useNoteExternalUpdate";
+import { charCount, hhmm } from "./mobileDiaryBits";
+import { MobileMdBody } from "./MobileMdBody";
 import { insertTagsAt } from "./mobileTagBits";
+import { MobileTagToolbar } from "./MobileTagToolbar";
 
 /** IME 護欄：組字中（含 Android 部分 IME 只送 229、不帶 isComposing）一律不攔鍵 */
 function imeBusy(e: KeyboardEvent, composing: MutableRefObject<boolean>): boolean {
@@ -59,30 +64,49 @@ function pickerInserting(): boolean {
   return useTagStore.getState().picker?.mode === "insert";
 }
 
+/** 草稿放棄時清理該草稿預配 id 已寫入的孤兒相片附件 */
+async function cleanupDraftAttachments(entityId: string): Promise<void> {
+  if (!entityId) return;
+  try {
+    const rows = await attachmentRepo.listByEntity("notes:note", entityId);
+    if (rows.length === 0) return;
+    for (const r of rows) {
+      await attachmentRepo.deleteAttachment(r.id);
+    }
+    useAttachmentStore.getState().bumpCount("notes:note", entityId, -rows.length);
+  } catch (e) {
+    console.warn("[MobileDiaryDraft] 清理放棄草稿相片失敗", e);
+  }
+}
+
 /**
- * 工具列／點選器改了內文之後：焦點與游標放回打字框（setBody 之後下一次 render 才是新字，游標在 layout effect 設）。
+ * 工具列／點選器改了內文之後：焦點與游標／選取放回打字框（setBody 之後下一次 render 才是新字，游標在 layout effect 設）。
  * 回傳 `apply(next)` 給呼叫端；`setText` 是呼叫端的 setBody＋排存檔。
  */
 function useTagEdit(
   taRef: MutableRefObject<HTMLTextAreaElement | null>,
   body: string,
   setText: (text: string) => void,
-): (next: { text: string; caret: number }) => void {
-  const pendingCaret = useRef<number | null>(null);
+): (next: { text: string; caret?: number; selStart?: number; selEnd?: number }) => void {
+  const pendingSel = useRef<{ start: number; end: number } | null>(null);
   useLayoutEffect(() => {
     const ta = taRef.current;
-    const c = pendingCaret.current;
-    if (!ta || c === null) return;
-    pendingCaret.current = null;
-    ta.setSelectionRange(c, c);
+    const sel = pendingSel.current;
+    if (!ta || !sel) return;
+    pendingSel.current = null;
+    const a = Math.max(0, Math.min(ta.value.length, sel.start));
+    const b = Math.max(a, Math.min(ta.value.length, sel.end));
+    ta.setSelectionRange(a, b);
   }, [taRef, body]);
   return (next) => {
+    const start = next.selStart ?? next.caret ?? next.text.length;
+    const end = next.selEnd ?? next.caret ?? start;
     setText(next.text);
-    pendingCaret.current = next.caret;
+    pendingSel.current = { start, end };
     const ta = taRef.current;
     if (ta) {
       ta.focus();
-      if (ta.value === next.text) ta.setSelectionRange(next.caret, next.caret);
+      if (ta.value === next.text) ta.setSelectionRange(start, end);
     }
   };
 }
@@ -228,12 +252,50 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
     syncedBody.current = b;
     void useTagStore.getState().syncNoteTags(n.id, b);
   };
+  const bodyWrapRef = useRef<HTMLDivElement | null>(null);
   const applyTagEdit = useTagEdit(taRef, body, (text) => {
     setBody(text);
     latest.current = { ...latest.current, body: text };
     scheduleSave();
   });
   const pickMarks = useDiaryPickMarks();
+
+  const handleInsertSnippet = (kind: NoteSnippetKind) => {
+    const ta = taRef.current;
+    const cur = latest.current.body;
+    const s = ta ? ta.selectionStart : cur.length;
+    const e = ta ? ta.selectionEnd : cur.length;
+    const res = applyNoteSnippet(cur, s, e, kind);
+    applyTagEdit({ text: res.text, selStart: res.selStart, selEnd: res.selEnd });
+  };
+
+  const photoInsert = useNotePhotoInsert({
+    taRef,
+    getBody: () => latest.current.body,
+    onChangeBody: (nextBody) => {
+      latest.current = { ...latest.current, body: nextBody };
+      setBody(nextBody);
+      void enqueueSave().then(syncTags);
+    },
+    entityId: n.id,
+    ensureEntityId: async () => n.id,
+  });
+
+  const handleToggleTask = (lineIndex: number) => {
+    const res = toggleMarkdownTaskAtLine(latest.current.body, lineIndex);
+    if (!res) return;
+    latest.current = { ...latest.current, body: res.body };
+    setBody(res.body);
+    void enqueueSave().then(syncTags);
+  };
+
+  const handleUpdateBodyFromLightbox = (updater: (prev: string) => string) => {
+    const nextBody = updater(latest.current.body);
+    if (nextBody === latest.current.body) return;
+    latest.current = { ...latest.current, body: nextBody };
+    setBody(nextBody);
+    void enqueueSave().then(syncTags);
+  };
 
   /**
    * 離開編輯＝存檔送完 → 回閱讀態 → 解析荷札。
@@ -283,6 +345,9 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
   const notedDay = dayKeyOf(n.noted_at, dayStartHour);
   const entryDate = n.entry_date ?? notedDay;
   const meta = entryWrittenLabel(entryDate, notedDay, hhmm(n.noted_at), fmtShortDay(notedDay));
+  const sourceLabel = title.trim()
+    ? `${fmtMonthDay(entryDate)} · ${title.trim()}`
+    : `${fmtMonthDay(entryDate)}的日記`;
 
   const changeDate = async (d: string) => {
     setPickDate(false);
@@ -301,6 +366,8 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
 
   return (
     <div className={"ns-notes-mentry" + (selected ? " is-sel" : "")} data-entry-id={n.id}>
+      {photoInsert.fileInput}
+
       <div className="ns-notes-mentrymeta">
         <span className="w">{meta}</span>
         <EntityTagPills
@@ -374,7 +441,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
         enterKeyHint="next"
       />
 
-      <div className="ns-notes-mbodywrap">
+      <div className="ns-notes-mbodywrap" ref={bodyWrapRef}>
         {editing ? (
           <textarea
             ref={taRef}
@@ -385,8 +452,11 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
               latest.current = { ...latest.current, body: e.target.value };
               scheduleSave();
             }}
+            onPaste={photoInsert.handlePaste}
+            onDrop={photoInsert.handleDrop}
+            onDragOver={photoInsert.handleDragOver}
             onBlur={() => {
-              if (pickerInserting()) {
+              if (photoInsert.pickingPhotoRef.current || pickerInserting()) {
                 void enqueueSave();
                 return;
               }
@@ -403,37 +473,43 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
             spellCheck={false}
           />
         ) : (
-          <div
-            className="ns-notes-mread ns-notes-mmd"
-            role="button"
-            tabIndex={0}
-            aria-label="日記內文（點一下編輯）"
-            onClick={() => {
-              selectDiaryEntry(n.id);
-              setDiaryEditing(n.id);
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || imeBusy(e, composing)) return;
-              e.preventDefault();
-              selectDiaryEntry(n.id);
-              setDiaryEditing(n.id);
-            }}
-          >
-            <MobileMdBody
-              body={body}
-              placeholder="（空白，點一下開始寫）"
-              onOpenTag={(key) =>
-                void useTagStore.getState().openTagPage(key, {
-                  label: `${fmtMonthDay(entryDate)}的日記`,
-                  restore: () => {
-                    const st = useNotesStore.getState();
-                    st.openDiaryAt(entryDate);
-                    st.selectDiaryEntry(n.id);
-                  },
-                })
-              }
-            />
-          </div>
+          <>
+            <NoteToc key={n.id} body={body} containerRef={bodyWrapRef} />
+            <div
+              className="ns-notes-mread ns-notes-mmd"
+              role="button"
+              tabIndex={0}
+              aria-label="日記內文（點一下編輯）"
+              onClick={() => {
+                selectDiaryEntry(n.id);
+                setDiaryEditing(n.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || imeBusy(e, composing)) return;
+                e.preventDefault();
+                selectDiaryEntry(n.id);
+                setDiaryEditing(n.id);
+              }}
+            >
+              <MobileMdBody
+                body={body}
+                placeholder="（空白，點一下開始寫）"
+                onOpenTag={(key) =>
+                  void useTagStore.getState().openTagPage(key, {
+                    label: `${fmtMonthDay(entryDate)}的日記`,
+                    restore: () => {
+                      const st = useNotesStore.getState();
+                      st.openDiaryAt(entryDate);
+                      st.selectDiaryEntry(n.id);
+                    },
+                  })
+                }
+                onToggleTask={handleToggleTask}
+                onUpdateBody={handleUpdateBodyFromLightbox}
+                sourceLabel={sourceLabel}
+              />
+            </div>
+          </>
         )}
       </div>
       <p className="ns-notes-mentrywc">{charCount(body).toLocaleString()} 字</p>
@@ -443,6 +519,9 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
           value={body}
           onReplace={applyTagEdit}
           onInsertTags={(names, caret) => applyTagEdit(insertTagsAt(latest.current.body, caret, names))}
+          onInsertSnippet={handleInsertSnippet}
+          onPickPhoto={() => photoInsert.openFilePicker()}
+          photoBusy={photoInsert.busy}
         />
       )}
 
@@ -470,12 +549,17 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
 /* ═════════════════════ 草稿 ═════════════════════ */
 
 /** 切 tab（卸載）再回來時還原同一天的草稿；存檔成功或放棄就清掉 */
-let draftMemo: { day: string; title: string; body: string } | null = null;
+let draftMemo: { day: string; title: string; body: string; entityId: string } | null = null;
+export function clearMobileDiaryDraftMemo(): void {
+  draftMemo = null;
+}
 
 export interface DraftHandle {
   /** 草稿目前的內容（MobileDiary 翻日前用：有字就先存再翻） */
   title: string;
   body: string;
+  /** 新日記草稿預配的穩定實體 id（供第一拍選圖即刻綁定附件） */
+  entityId?: string;
 }
 
 export interface MobileDiaryDraftProps {
@@ -483,12 +567,15 @@ export interface MobileDiaryDraftProps {
   today: string;
   /** 由 MobileDiary 持有：每次打字更新，翻日／跳搜尋結果前讀它 */
   handle: MutableRefObject<DraftHandle>;
+  /** 選填：由父層預配穩定草稿 id */
+  initialEntityId?: string;
 }
 
-export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) {
+export function MobileDiaryDraft({ day, today, handle, initialEntityId }: MobileDiaryDraftProps) {
   const saveDiaryDraft = useNotesStore((s) => s.saveDiaryDraft);
   const cancelDiaryDraft = useNotesStore((s) => s.cancelDiaryDraft);
   const restored = draftMemo && draftMemo.day === day ? draftMemo : null;
+  const [draftEntityId, setDraftEntityId] = useState<string>(() => restored?.entityId || initialEntityId || uuid());
   const [title, setTitle] = useState(restored?.title ?? "");
   const [body, setBody] = useState(restored?.body ?? "");
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -499,12 +586,12 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
   const [focused, setFocused] = useState(false);
   const isToday = day === today;
 
-  handle.current = { title, body };
+  handle.current = { title, body, entityId: draftEntityId };
   const hasText = !!(title.trim() || body.trim());
 
   // 卸載時記住（有字才記）；存檔／放棄會先把 draftMemo 清掉再關
-  const memoRef = useRef({ day, title, body });
-  memoRef.current = { day, title, body };
+  const memoRef = useRef({ day, title, body, entityId: draftEntityId });
+  memoRef.current = { day, title, body, entityId: draftEntityId };
   useEffect(
     () => () => {
       const m = memoRef.current;
@@ -520,12 +607,19 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
   useKeepInView(focused, wrapRef);
 
   const save = async () => {
-    if (saving) return;
+    if (saving || photoInsert.busy) return;
     setSaving(true);
     try {
-      const id = await saveDiaryDraft({ title, body });
-      // 成功（回 id）或空草稿（回 null 且 store 已關草稿）都清掉記憶；失敗時草稿還開著，內容留著
-      if (id || !useNotesStore.getState().diaryDraftOpen) draftMemo = null;
+      const emptyBeforeSave = !title.trim() && !body.trim();
+      const id = await saveDiaryDraft({ id: draftEntityId, title, body });
+      // 成功（回 id）或空草稿（回 null 且 store 已關草稿）都清掉記憶，並預配下一輪新草稿 id；失敗時草稿還開著，內容與原 id 留著
+      if (id || !useNotesStore.getState().diaryDraftOpen) {
+        draftMemo = null;
+        if (emptyBeforeSave) void cleanupDraftAttachments(draftEntityId);
+        const nextEntityId = uuid();
+        setDraftEntityId(nextEntityId);
+        handle.current = { title: "", body: "", entityId: nextEntityId };
+      }
     } finally {
       setSaving(false);
     }
@@ -537,6 +631,7 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
       return;
     }
     draftMemo = null;
+    void cleanupDraftAttachments(draftEntityId);
     cancelDiaryDraft();
   };
   // UI 丙-6 L2：草稿開著時返回＝按「取消」（有字時第一下只亮提示）。kind "page"：不收浮鈕、toast 不搬家（寫日記不是 sheet）
@@ -553,8 +648,31 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
     onType();
   });
 
+  const handleInsertSnippet = (kind: NoteSnippetKind) => {
+    const ta = taRef.current;
+    const cur = bodyNow.current;
+    const s = ta ? ta.selectionStart : cur.length;
+    const e = ta ? ta.selectionEnd : cur.length;
+    const res = applyNoteSnippet(cur, s, e, kind);
+    applyTagEdit({ text: res.text, selStart: res.selStart, selEnd: res.selEnd });
+  };
+
+  const photoInsert = useNotePhotoInsert({
+    taRef,
+    getBody: () => bodyNow.current,
+    onChangeBody: (nextBody) => {
+      bodyNow.current = nextBody;
+      setBody(nextBody);
+      onType();
+      setFocused(true);
+    },
+    entityId: draftEntityId,
+    ensureEntityId: async () => draftEntityId,
+  });
+
   return (
     <div className="ns-notes-mentry is-draft" ref={wrapRef}>
+      {photoInsert.fileInput}
       <div className="ns-notes-mentrymeta">
         <span className="w">{diaryDraftMeta(isToday, day)}</span>
       </div>
@@ -591,8 +709,14 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
             setBody(e.target.value);
             onType();
           }}
+          onPaste={photoInsert.handlePaste}
+          onDrop={photoInsert.handleDrop}
+          onDragOver={photoInsert.handleDragOver}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            if (photoInsert.pickingPhotoRef.current || pickerInserting()) return;
+            setFocused(false);
+          }}
           onCompositionStart={() => {
             composing.current = true;
           }}
@@ -610,6 +734,9 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
           value={body}
           onReplace={applyTagEdit}
           onInsertTags={(names, caret) => applyTagEdit(insertTagsAt(bodyNow.current, caret, names))}
+          onInsertSnippet={handleInsertSnippet}
+          onPickPhoto={() => photoInsert.openFilePicker()}
+          photoBusy={photoInsert.busy}
         />
       )}
       {confirmCancel && <p className="ns-notes-mwarn">還沒存檔——再按一次就放棄</p>}
@@ -623,9 +750,9 @@ export function MobileDiaryDraft({ day, today, handle }: MobileDiaryDraftProps) 
           className="ns-notes-mbtn ns-btn btn-seal"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void save()}
-          disabled={saving}
+          disabled={saving || photoInsert.busy}
         >
-          存檔
+          {photoInsert.busy ? "壓縮相片中…" : "存檔"}
         </button>
       </div>
     </div>

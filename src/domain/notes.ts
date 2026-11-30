@@ -37,6 +37,10 @@ export interface NoteRow {
   node_id: string | null;
   /** 0|1（SQLite 回整數）；1＝未整理（收件匣） */
   inbox: number;
+  /** v1.42（3A）：母筆記 id（僅 kind='note' 且 inbox=0 時有效；無外鍵，孤兒與防環於讀取層升回頂層） */
+  parent_id: string | null;
+  /** v1.42（3A）：同層手動排序分數鍵（fractional index；NULL＝退回時間序） */
+  sort_key: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -281,14 +285,24 @@ export function isInboxTicket(
 const RE_MD_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const RE_MD_HR = /^[-*_]{3,}\s*$/;
 
-/** 一行去掉 Markdown 符號（摘要、標題行用）；分隔線、圍欄標記行＝空字串 */
+/** 一行去掉 Markdown 符號（摘要、標題行用）；分隔線、圍欄標記行、`<details>` 標籤行＝空字串 */
 export function stripMdLine(s: string): string {
-  if (RE_MD_FENCE.test(s) || RE_MD_HR.test(s.trim())) return "";
-  return s
+  const trimmed = s.trim();
+  if (RE_MD_FENCE.test(s) || RE_MD_HR.test(trimmed)) return "";
+  if (/^<\/?details(?:\s+open)?\s*>$/i.test(trimmed)) return "";
+  let line = s.replace(/^[ \t　]+/, "");
+  line = line.replace(/^<summary>([\s\S]*?)<\/summary>$/i, "$1");
+  return line
     .replace(RE_HASH_HEAD, "")
     .replace(/^>[ \t]?/, "")
     .replace(RE_BULLET_SPACED, "")
     .replace(RE_BULLET_GLYPH, "")
+    .replace(/^\[[ xX]\][ \t　]+/, "")
+    .replace(/^\[[ xX]\]$/, "")
+    .replace(/!\[([^\]]*)\]\(ns-att:\/\/[A-Za-z0-9_-]+\)/g, (_m, alt: string) => {
+      const cap = alt.trim();
+      return cap ? `📷 ${cap}` : "📷 相片";
+    })
     .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
     .replace(/\*\*/g, "")
     .replace(/\*(\S[^*]*?)\*/g, "$1")
@@ -808,7 +822,9 @@ export interface NodeNotesSummary<T extends NoteRow = NoteRow> {
 }
 
 /** 列表列需要的欄（`NoteListItem` 結構上滿足；domain 不 import data 層） */
-export interface NoteItemLike extends NoteRow {
+export interface NoteItemLike extends Omit<NoteRow, "parent_id" | "sort_key"> {
+  parent_id?: string | null;
+  sort_key?: string | null;
   route_id: string | null;
   node_name: string | null;
   node_kind: NodeKind | null;

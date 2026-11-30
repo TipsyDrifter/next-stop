@@ -41,7 +41,7 @@ import { NotesTags, type NotesTagsApi } from "./NotesTags";
 import { notesFlush } from "./notesFlush";
 import { treeFilterRef } from "./tags/TagTree";
 import { useTagStore } from "../../store/tagStore";
-import { useNotesKeyboard } from "./useNotesKeyboard";
+import { useNotesKeyboard, visibleDesktopNoteIds } from "./useNotesKeyboard";
 import { reducedMotion } from "./notesBits";
 import { PageHeader } from "../common/PageHeader";
 import "./notes.css";
@@ -231,8 +231,6 @@ export function NotesView() {
   };
 
   /* ═══ 筆記動作 ═══ */
-  const notesNow = () => useNotesStore.getState().notes;
-
   const selectNote = (id: string) =>
     void flushThen(() => {
       setPop(null);
@@ -246,14 +244,14 @@ export function NotesView() {
     });
 
   const deleteNote = (id: string) => {
-    const list = notesNow();
-    const idx = list.findIndex((n) => n.id === id);
-    const next = list[idx + 1] ?? list[idx - 1] ?? null;
+    const visibleIds = visibleDesktopNoteIds();
+    const idx = visibleIds.indexOf(id);
+    const nextId = (idx >= 0 ? (visibleIds[idx + 1] ?? visibleIds[idx - 1]) : null) ?? null;
     setPop(null);
-    // 這一則要被刪：沒送出的字丟掉也無妨，但仍先送（復原時內容要是最新的）
+    // 這一則要被刪：沒送出的字丟掉也無妨，但仍先送（復原時內容要是最新的）；單頁刪除由 store.deleteNote 自動將直接子頁面升層至上層
     void flushThen(() => {
       const st = useNotesStore.getState();
-      st.selectNote(next ? next.id : null);
+      st.selectNote(nextId);
       focusList("notes");
       void st.deleteNote(id);
     });
@@ -263,13 +261,13 @@ export function NotesView() {
 
   /** 筆記頁「記成日記」：與刪除同法——選取先交給下一則，再轉（那一則會從筆記列表消失） */
   const noteToDiary = (id: string) => {
-    const list = notesNow();
-    const idx = list.findIndex((n) => n.id === id);
-    const next = list[idx + 1] ?? list[idx - 1] ?? null;
+    const visibleIds = visibleDesktopNoteIds();
+    const idx = visibleIds.indexOf(id);
+    const nextId = (idx >= 0 ? (visibleIds[idx + 1] ?? visibleIds[idx - 1]) : null) ?? null;
     setPop(null);
     void flushThen(() => {
       const st = useNotesStore.getState();
-      st.selectNote(next ? next.id : null);
+      st.selectNote(nextId);
       focusList("notes");
       void st.noteToDiary(id);
     });

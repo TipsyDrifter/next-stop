@@ -16,23 +16,54 @@
  *   搜尋沒結果＝nores＋「清除搜尋」；路線／節點篩選下沒有＝nores（不畫放大鏡）＋「清除篩選」，這兩種上方「新筆記」照留。
  *   進頁那一趟還沒載完（`ready` false）不畫空狀態。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNodeStore } from "../../../store/nodeStore";
-import { useUiStore } from "../../../store/uiStore";
-import { useNotesStore } from "../../../store/notesStore";
-import { dayKeyOf } from "../../../lib/date";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { attachmentEntityKey } from "../../../domain/attachments";
+import { extractNoteAttachmentIds } from "../../../domain/markdown";
 import { excerpt, fmtMonthHeader, monthKey, noteTitle } from "../../../domain/notes";
 import { noteTimestampOf } from "../../../domain/notesFilter";
+import { buildNoteTree, type FlatNoteTreeRow } from "../../../domain/notesTree";
 import type { NodeRow } from "../../../domain";
 import type { NoteListItem } from "../../../data/noteRepository";
-import { RouteRoundel } from "../../common/MobileAttachPicker";
+import { dayKeyOf } from "../../../lib/date";
+import { useAttachmentStore } from "../../../store/attachmentStore";
+import { useNodeStore } from "../../../store/nodeStore";
+import { useNotesStore } from "../../../store/notesStore";
+import { useUiStore } from "../../../store/uiStore";
+import { AttachmentCountBadge } from "../../common/attachments/AttachmentCountBadge";
 import { EmptyState } from "../../common/EmptyState";
+import { IconChevron } from "../../common/icons";
+import { RouteRoundel } from "../../common/MobileAttachPicker";
 import { EntityTagPills } from "../../common/TagPills";
 import { NotesFilterBar } from "../NotesFilterBar";
 import { shortDay } from "./dayKeys";
 
 const NOTE_ENTITY_TYPES = ["note"] as const;
 const DIARY_EXCLUDE_KINDS = ["diary"] as const;
+const MOBILE_MAX_INDENT_DEPTH = 5;
+
+/** 輕量筆記記憶池：讓搜尋／荷札篩選拆散時仍能顯示上層「母筆記名 ›」脈絡（嚴格過濾已刪／收件匣／日記列） */
+const knownNotesById = new Map<string, NoteListItem>();
+export function rememberNoteTitles(
+  items: readonly NoteListItem[],
+  opts?: { replaceAll?: boolean },
+): void {
+  if (opts?.replaceAll) knownNotesById.clear();
+  for (const it of items) {
+    if (it.kind === "note" && it.inbox === 0 && it.deleted_at === null) {
+      knownNotesById.set(it.id, it);
+    } else {
+      knownNotesById.delete(it.id);
+    }
+  }
+}
+export function getKnownNoteTitle(id: string | null | undefined): string | null {
+  if (!id) return null;
+  const parent = knownNotesById.get(id);
+  if (!parent || parent.deleted_at !== null || parent.inbox !== 0 || parent.kind !== "note") {
+    return null;
+  }
+  return noteTitle(parent);
+}
 
 /** 把 text 裡的 q（不分大小寫）包成 <mark> */
 function highlight(text: string, q: string): ReactNode {
@@ -62,20 +93,37 @@ export interface MobileNoteListProps {
 
 export function MobileNoteList({ ready, onOpen, onNew }: MobileNoteListProps) {
   const notes = useNotesStore((s) => s.notes);
+  const inboxNotes = useNotesStore((s) => s.inboxNotes);
+  const diaryEntries = useNotesStore((s) => s.diaryEntries);
   const notesQuery = useNotesStore((s) => s.notesQuery);
   const notesSort = useNotesStore((s) => s.notesSort);
   const notesTagKeys = useNotesStore((s) => s.notesTagKeys);
+  const collapsedNoteIds = useNotesStore((s) => s.collapsedNoteIds);
+  const toggleNoteCollapsed = useNotesStore((s) => s.toggleNoteCollapsed);
   const setNotesQuery = useNotesStore((s) => s.setNotesQuery);
+  const hasMore = useNotesStore((s) => s.notesHasMore);
   const routes = useNodeStore((s) => s.routes);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const [q, setQ] = useState(notesQuery.query ?? "");
   const composing = useRef(false);
   const timer = useRef<number | undefined>(undefined);
 
+  const isUnfilteredAll =
+    !(notesQuery.query ?? "").trim() &&
+    notesTagKeys.length === 0 &&
+    !notesQuery.routeId &&
+    !notesQuery.underNode &&
+    !hasMore;
+  rememberNoteTitles(notes, { replaceAll: isUnfilteredAll });
+  for (const inb of inboxNotes) knownNotesById.delete(inb.id);
+  for (const dry of diaryEntries) knownNotesById.delete(dry.id);
+
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!notesQuery.query && !composing.current) setQ("");
+  }, [notesQuery.query]);
 
   /* 捲到底再載下一頁（store.loadMoreNotes：同一個 notesQuery、offset＝目前筆數，接在尾端） */
-  const hasMore = useNotesStore((s) => s.notesHasMore);
   const sentinel = useRef<HTMLParagraphElement>(null);
   const loadingMore = useRef(false);
   useEffect(() => {
@@ -115,23 +163,80 @@ export function MobileNoteList({ ready, onOpen, onNew }: MobileNoteListProps) {
   };
 
   const activeQ = (notesQuery.query ?? "").trim();
+  const isTreeMode = activeQ.length === 0 && notesTagKeys.length === 0;
   const routeById = (id: string | null) => (id ? (routes.find((r) => r.id === id) ?? null) : null);
 
-  /* 列表：月份分隔＋列（跟著目前排序依據的時間戳分組） */
+  const tree = useMemo(
+    () => (isTreeMode ? buildNoteTree(notes, notesSort, collapsedNoteIds) : null),
+    [isTreeMode, notes, notesSort, collapsedNoteIds],
+  );
+
+  /* 列表：樹模式（階層縮排＋44×44 收合箭頭）vs 搜尋／荷札拆散扁平模式（帶 母筆記名 › 脈絡） */
   const rows: ReactNode[] = [];
-  let lastMonth = "";
-  for (const n of notes) {
-    const day = dayKeyOf(noteTimestampOf(n, notesSort), dayStartHour);
-    const mk = monthKey(day);
-    if (mk !== lastMonth) {
+  if (tree) {
+    const hasManualRootOrder = tree.roots.some((r) => typeof r.sort_key === "string" && r.sort_key.length > 0);
+    let lastMonth = "";
+    for (const r of tree.flatRows) {
+      const n = r.item;
+      const day = dayKeyOf(noteTimestampOf(n, notesSort), dayStartHour);
+      if (r.depth === 0 && !hasManualRootOrder) {
+        const mk = monthKey(day);
+        if (mk !== lastMonth) {
+          rows.push(
+            <li key={"m-" + mk} className="ns-notes-mmonth">
+              {fmtMonthHeader(mk)}
+            </li>,
+          );
+          lastMonth = mk;
+        }
+      }
+      const effParentId = tree.effectiveParentById.get(n.id) ?? null;
+      const parentTitle =
+        r.depth === 0 && effParentId !== null ? getKnownNoteTitle(effParentId) : null;
       rows.push(
-        <li key={"m-" + mk} className="ns-notes-mmonth">
-          {fmtMonthHeader(mk)}
-        </li>,
+        <Row
+          key={n.id}
+          n={n}
+          day={day}
+          q=""
+          route={routeById(n.route_id)}
+          treeRow={r}
+          parentTitle={parentTitle}
+          onToggleCollapse={toggleNoteCollapsed}
+          onOpen={onOpen}
+        />,
       );
-      lastMonth = mk;
     }
-    rows.push(<Row key={n.id} n={n} day={day} q={activeQ} route={routeById(n.route_id)} onOpen={onOpen} />);
+  } else {
+    let lastMonth = "";
+    for (const n of notes) {
+      const day = dayKeyOf(noteTimestampOf(n, notesSort), dayStartHour);
+      const mk = monthKey(day);
+      if (mk !== lastMonth) {
+        rows.push(
+          <li key={"m-" + mk} className="ns-notes-mmonth">
+            {fmtMonthHeader(mk)}
+          </li>,
+        );
+        lastMonth = mk;
+      }
+      const parent = n.parent_id ? knownNotesById.get(n.parent_id) : undefined;
+      const validParentTitle =
+        parent && parent.deleted_at === null && parent.inbox === 0 && parent.kind === "note"
+          ? noteTitle(parent)
+          : null;
+      rows.push(
+        <Row
+          key={n.id}
+          n={n}
+          day={day}
+          q={activeQ}
+          route={routeById(n.route_id)}
+          parentTitle={validParentTitle}
+          onOpen={onOpen}
+        />,
+      );
+    }
   }
 
   const clearSearch = () => {
@@ -281,55 +386,127 @@ export function MobileNoteList({ ready, onOpen, onNew }: MobileNoteListProps) {
   );
 }
 
+function stripInlineAttSyntax(body: string): string {
+  if (!body || !body.includes("ns-att://")) return body;
+  return body
+    .replace(/!\[([^\[\]\n]*)\]\(ns-att:\/\/[A-Za-z0-9_-]+\)/g, (_, alt: string) => {
+      const trimmed = alt.trim();
+      return trimmed && trimmed !== "相片" ? trimmed : "";
+    })
+    .replace(/\n{3,}/g, "\n\n");
+}
+
 function Row({
   n,
   day,
   q,
   route,
+  treeRow,
+  parentTitle,
+  onToggleCollapse,
   onOpen,
 }: {
   n: NoteListItem;
   day: string;
   q: string;
   route: NodeRow | null;
+  treeRow?: FlatNoteTreeRow<NoteListItem>;
+  parentTitle?: string | null;
+  onToggleCollapse?: (id: string) => void;
   onOpen(id: string): void;
 }) {
-  const ex = excerpt(n, 90);
+  const storeAttCount = useAttachmentStore((s) => s.counts[attachmentEntityKey("notes:note", n.id)] ?? 0);
+  const inlineAttCount = useMemo(() => extractNoteAttachmentIds(n.body).length, [n.body]);
+  const attCount = Math.max(storeAttCount, inlineAttCount);
+
+  const previewSource = useMemo(
+    () => (n.body.includes("ns-att://") ? { ...n, body: stripInlineAttSyntax(n.body) } : n),
+    [n],
+  );
+  const ex = excerpt(previewSource, 90);
+  const titleText = noteTitle(n);
   const nodeLabel = n.node_kind && n.node_kind !== "route" && n.node_name ? n.node_name : null;
+  const indentDepth = treeRow ? Math.min(treeRow.displayDepth, MOBILE_MAX_INDENT_DEPTH) : 0;
+  const hasChildren = !!treeRow?.hasChildren;
+  const isSub = (treeRow?.depth ?? 0) > 0;
+
   return (
-    <li>
-      <div
-        role="button"
-        tabIndex={0}
-        className="ns-notes-mrow"
-        onClick={() => onOpen(n.id)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onOpen(n.id);
-          }
-        }}
-      >
-        <span className="t">{highlight(noteTitle(n), q)}</span>
-        {ex && <span className="x">{highlight(ex, q)}</span>}
-        <span className="m">
-          <span>{shortDay(day)}</span>
-          {n.node_missing ? (
-            <span>・原本掛的地方已刪除</span>
-          ) : route ? (
-            <>
-              <span>・</span>
-              <RouteRoundel route={route} size={15} className="ns-notes-mroundel xs" />
-              <span>
-                {route.name}
-                {nodeLabel && ` › ${nodeLabel}`}
+    <li
+      className={
+        "ns-notes-mlist-li" +
+        (isSub ? " is-sub" : "") +
+        (hasChildren ? " has-kids" : "")
+      }
+      style={indentDepth > 0 ? ({ "--ns-nd": indentDepth } as CSSProperties) : undefined}
+    >
+      <div className="ns-notes-mrowwrap">
+        {hasChildren && onToggleCollapse ? (
+          <button
+            type="button"
+            className={"ns-notes-mtoggle" + (treeRow!.collapsed ? "" : " is-open")}
+            aria-expanded={!treeRow!.collapsed}
+            aria-label={`${treeRow!.collapsed ? "展開" : "收合"}「${titleText}」的子頁面（${treeRow!.descendantCount} 則）`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse(n.id);
+            }}
+          >
+            <IconChevron open={!treeRow!.collapsed} size={14} />
+          </button>
+        ) : isSub ? (
+          <span className="ns-notes-msubmark" aria-hidden="true" />
+        ) : null}
+
+        <div
+          role="button"
+          tabIndex={0}
+          className="ns-notes-mrow"
+          onClick={() => onOpen(n.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onOpen(n.id);
+            }
+          }}
+        >
+          <span className="ns-notes-mrow-head">
+            <span className="t">{highlight(titleText, q)}</span>
+            {hasChildren && (
+              <span
+                className={"ns-notes-msubcnt" + (treeRow!.collapsed ? " is-collapsed" : "")}
+                title={`共 ${treeRow!.descendantCount} 則子頁面`}
+              >
+                {treeRow!.collapsed ? `▸ ${treeRow!.descendantCount}` : treeRow!.childCount}
               </span>
-            </>
-          ) : (
-            <span>・無路線</span>
-          )}
-        </span>
-        <EntityTagPills entityType="note" entityId={n.id} max={3} compact className="ns-notes-mrtags" />
+            )}
+            {attCount > 0 && <AttachmentCountBadge count={attCount} />}
+          </span>
+          {ex && <span className="x">{highlight(ex, q)}</span>}
+          <span className="m">
+            {parentTitle && (
+              <>
+                <span className="ns-notes-mparentcrumb">{parentTitle} ›</span>
+                <span>・</span>
+              </>
+            )}
+            <span>{shortDay(day)}</span>
+            {n.node_missing ? (
+              <span>・原本掛的地方已刪除</span>
+            ) : route ? (
+              <>
+                <span>・</span>
+                <RouteRoundel route={route} size={15} className="ns-notes-mroundel xs" />
+                <span className="ns-notes-mroutename">
+                  {route.name}
+                  {nodeLabel && ` › ${nodeLabel}`}
+                </span>
+              </>
+            ) : (
+              <span>・無路線</span>
+            )}
+          </span>
+          <EntityTagPills entityType="note" entityId={n.id} max={3} compact className="ns-notes-mrtags" />
+        </div>
       </div>
     </li>
   );

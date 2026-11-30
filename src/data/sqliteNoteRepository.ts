@@ -43,8 +43,18 @@ import {
 
 const ALIVE = "n.deleted_at IS NULL";
 
-/** update 收得到的欄（NotePatch 的七欄；車次②加 kind／entry_date）；其餘鍵一律忽略 */
-const PATCHABLE = new Set<string>(["title", "body", "noted_at", "node_id", "inbox", "kind", "entry_date"]);
+/** update 收得到的欄（NotePatch 九欄；車次②加 kind／entry_date；v1.42 加 parent_id／sort_key）；其餘鍵一律忽略 */
+const PATCHABLE = new Set<string>([
+  "title",
+  "body",
+  "noted_at",
+  "node_id",
+  "inbox",
+  "kind",
+  "entry_date",
+  "parent_id",
+  "sort_key",
+]);
 
 /** 列表三支共用的 SELECT（契約 §3.4）；WHERE 由呼叫端接 */
 const SELECT_ITEM = `SELECT n.*,
@@ -146,9 +156,10 @@ export class SqliteNoteRepository implements NoteRepository {
     return rows.map(toItem);
   }
 
-  async getNote(id: string): Promise<NoteListItem | null> {
+  async getNote(id: string, opts?: { withDeleted?: boolean }): Promise<NoteListItem | null> {
     const db = await getDb();
-    const rows = await db.select<RawItem[]>(`${SELECT_ITEM} WHERE ${ALIVE} AND n.id = $1`, [id]);
+    const where = opts?.withDeleted ? `n.id = $1` : `${ALIVE} AND n.id = $1`;
+    const rows = await db.select<RawItem[]>(`${SELECT_ITEM} WHERE ${where}`, [id]);
     return rows[0] ? toItem(rows[0]) : null;
   }
 
@@ -160,20 +171,23 @@ export class SqliteNoteRepository implements NoteRepository {
   async create(input: CreateNoteInput): Promise<NoteRow> {
     const db = await getDb();
     const now = nowUtcIso();
-    const id = uuid();
+    const id = input.id?.trim() || uuid();
     const kind: NoteKind = input.kind;
     const title = normTitle(input.title);
     const notedAt = input.notedAt ?? now;
     const nodeId = input.nodeId ?? null;
     const inbox = input.inbox ? 1 : 0;
     const entryDate = entryDateOf(input);
+    const allowTree = kind === "note" && inbox === 0;
+    const parentId = allowTree ? (input.parent_id ?? null) : null;
+    const sortKey = allowTree ? (input.sort_key ?? null) : null;
     const b = newWriteBatch();
     b.stmts.push({
-      sql: `INSERT INTO notes (id, kind, title, body, entry_date, noted_at, node_id, inbox, created_at, updated_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      args: [id, kind, title, input.body, entryDate, notedAt, nodeId, inbox, now, now],
+      sql: `INSERT INTO notes (id, kind, title, body, entry_date, noted_at, node_id, inbox, parent_id, sort_key, created_at, updated_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      args: [id, kind, title, input.body, entryDate, notedAt, nodeId, inbox, parentId, sortKey, now, now],
     });
-    // 首筆 op 帶白名單十欄全部（含 required 的 kind／noted_at，以及 deleted_at: null）——
+    // 首筆 op 帶白名單十二欄全部（含 required 的 kind／noted_at，以及 deleted_at: null）——
     // 對面 apply_object 的新列分支缺 required 欄會整列跳過（契約 §3.3）
     addOp(b, "notes", id, "upsert", {
       kind,
@@ -183,6 +197,8 @@ export class SqliteNoteRepository implements NoteRepository {
       noted_at: notedAt,
       node_id: nodeId,
       inbox,
+      parent_id: parentId,
+      sort_key: sortKey,
       created_at: now,
       updated_at: now,
       deleted_at: null,
@@ -197,6 +213,8 @@ export class SqliteNoteRepository implements NoteRepository {
       noted_at: notedAt,
       node_id: nodeId,
       inbox,
+      parent_id: parentId,
+      sort_key: sortKey,
       created_at: now,
       updated_at: now,
       deleted_at: null,
@@ -225,15 +243,23 @@ export class SqliteNoteRepository implements NoteRepository {
   }
 
   async softDelete(id: string): Promise<void> {
+    await this.softDeleteMany([id]);
+  }
+
+  async softDeleteMany(ids: readonly string[]): Promise<void> {
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (!unique.length) return;
     const db = await getDb();
     const now = nowUtcIso();
     const b = newWriteBatch();
     b.stmts.push({
-      sql: `UPDATE notes SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted_at IS NULL`,
-      args: [now, id],
+      sql: `UPDATE notes SET deleted_at = $1, updated_at = $1 WHERE id IN (${placeholders(unique.length, 2)}) AND deleted_at IS NULL`,
+      args: [now, ...unique],
     });
     // 與 nodes 的 softDelete 同形：delete op 的 payload 也是 {col: value}
-    addOp(b, "notes", id, "delete", { deleted_at: now, updated_at: now });
+    for (const id of unique) {
+      addOp(b, "notes", id, "delete", { deleted_at: now, updated_at: now });
+    }
     await runWriteBatch(db, b.stmts, b.ops);
   }
 

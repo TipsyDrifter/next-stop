@@ -18,6 +18,7 @@
  */
 import { create } from "zustand";
 import { nodeRepo } from "../data";
+import { uuid } from "../lib/db";
 import { confirmAndDeleteNode } from "../ui/common/deleteNodeFlow";
 import { noteRepo } from "../data/noteRepo";
 import { tagRepo } from "../data/tagRepo";
@@ -31,6 +32,7 @@ import { lineCaptureTargets } from "../lines/runtime";
 import { useTagStore } from "./tagStore";
 import type { NodeRow } from "../domain";
 import { anchorAround } from "../domain/nodeOrder";
+import { isValidKey, keyForSlot } from "../domain/fracIndex";
 import {
   CAPTURE_STUBS,
   captureToast,
@@ -40,6 +42,7 @@ import {
   fmtMonthDay,
   monthDays,
   monthKey,
+  noteTitle,
   type FootprintDay,
   lineCount,
   nextStub,
@@ -58,6 +61,13 @@ import {
   type RoutePrefix,
   type TodoLine,
 } from "../domain/notes";
+import {
+  buildNoteTree,
+  canSetNoteParent,
+  collectNoteSubtreeIds,
+  computeNoteMovePatch,
+  noteBreadcrumbs,
+} from "../domain/notesTree";
 import type { NoteListItem, NotePatch, NotesQuery } from "../data/noteRepository";
 import {
   matchingEntityIdsByTags,
@@ -129,6 +139,8 @@ export interface NotesStore {
   notesSort: NoteSort;
   /** v1.32 2B-2：筆記列表 #荷札 組合篩選 keys（AND 交集，父含子） */
   notesTagKeys: string[];
+  /** v1.42 3A：子頁面樹收合狀態（key＝已收合的母筆記 id） */
+  collapsedNoteIds: Record<string, boolean>;
   selectedNoteId: string | null;
   /** 寫與讀分兩態（D-筆-24）：true＝內文是打字框 */
   editing: boolean;
@@ -244,7 +256,7 @@ export interface NotesStore {
   batchDeleteInbox(refs: readonly InboxRef[]): Promise<void>;
 
   /* ── 筆記頁 ── */
-  /** 換選取：若上一則是 draftNew 且空 ⇒ 丟棄；editing=false */
+  /** 換選取：若上一則是 draftNew 且空 ⇒ 丟棄；editing=false；並自動展開目標祖先節點 */
   selectNote(id: string | null): void;
   /** draftNew=true, selectedNoteId=null, editing=true */
   startNewNote(): void;
@@ -252,12 +264,26 @@ export interface NotesStore {
   /** 內文／標題自動存檔入口（UI 去抖 500ms＋blur／Esc 立即）：draftNew 且內容非空 ⇒ create 後 selectedNoteId=新 id */
   /** 回傳＝這一筆有沒有寫成功（失敗時已 toast；呼叫端用它記「有字沒存出去」，離開編輯時才不會被 store 的舊值蓋掉本地的字） */
   saveNote(patch: NotePatch): Promise<boolean>;
+  /** v1.42 3B：新筆記草稿尚未落庫即貼相片時，立即以當前標題／內文建檔並回傳穩定 id */
+  materializeDraftNote(initial?: { title?: string; body?: string; parentId?: string | null }): Promise<string | null>;
   /** update {noted_at} */
   setNoteDate(id: string, notedAt: string): Promise<void>;
   /** update {node_id}（null＝摘掉） */
   setNoteAttach(id: string, nodeId: string | null): Promise<void>;
   /** ＝openPreviewFromNote */
   openPreviewFromNotePage(id: string): void;
+  /* ── v1.42 3A：筆記多層子頁面樹動作 ── */
+  toggleNoteCollapsed(id: string): void;
+  setNoteCollapsed(id: string, collapsed: boolean): void;
+  expandNoteAncestors(id: string): void;
+  /** 在指定母筆記底下新增子頁面（繼承母筆記 `node_id`，排入子頁末尾，切入編輯並回傳新 `id`） */
+  createSubpage(parentId: string): Promise<string | null>;
+  /** 搬移筆記層級或調整同層順序（`targetParentId=null` 為移回頂層；內建防自指／防環守門與復原 Toast） */
+  moveNoteInTree(noteId: string, targetParentId: string | null, targetIndex?: number): Promise<boolean>;
+  /** 整棵子頁面樹批次軟刪（收集 `[rootId, ...descendantIds]`，6 秒 Toast 一鍵整樹復原） */
+  deleteNoteSubtree(rootId: string): Promise<void>;
+  /** 僅刪單一母筆記並將直接子頁面升層至 `orig.parent_id ?? null`（附復原 Toast） */
+  promoteChildrenAndDeleteNote(id: string): Promise<void>;
 
   /* ── 捕捉 ── */
   /**
@@ -301,8 +327,8 @@ export interface NotesStore {
   /** diaryDraftOpen=true、diaryEditingId=null（一次只編一處） */
   openDiaryDraft(): void;
   cancelDiaryDraft(): void;
-  /** 草稿存檔：title 與 body 都空白 ⇒ 關草稿、不建不 toast、回 null；否則建在 diaryDay → toast 19；回新 id */
-  saveDiaryDraft(input: { title: string; body: string }): Promise<string | null>;
+  /** 草稿存檔：非 silent 時若 title 與 body 都空白 ⇒ 關草稿、不建不 toast、回 null；支援傳入預配 id 與 silent 靜默落庫 */
+  saveDiaryDraft(draft?: { id?: string; title?: string; body?: string; silent?: boolean }): Promise<string | null>;
   /** 既有篇的自動存檔（UI 去抖 500ms＋blur／Esc 立即）；只改 title／body，就地合併不整份重載 */
   /** 回傳＝有沒有寫成功（同 saveNote） */
   saveDiaryEntry(id: string, patch: Pick<NotePatch, "title" | "body">): Promise<boolean>;
@@ -364,8 +390,39 @@ export function captureRouteOf(c: CaptureState, routes: readonly RouteLike[]): R
 
 /* ───────── 內部輔助 ───────── */
 
-/** 筆記列表一頁幾則（契約 §5.1：預設 200，捲到底再載下一頁） */
+/** 筆記列表搜尋模式一頁幾則（契約 §5.1：預設 200，捲到底再載下一頁） */
 const NOTES_PAGE = 200;
+/** v1.42 3A：樹模式（無搜尋字詞）載入上限拉高至 2000，避免母子筆記被 SQL 分頁拆散 */
+export const NOTES_TREE_LIMIT = 2000;
+const COLLAPSED_NOTES_KEY = "ns_notes_collapsed_v1";
+
+function readCollapsedNoteIds(): Record<string, boolean> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(COLLAPSED_NOTES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v === true && k) out[k] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeCollapsedNoteIds(map: Record<string, boolean>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const keys = Object.keys(map).filter((k) => map[k]);
+    if (!keys.length) localStorage.removeItem(COLLAPSED_NOTES_KEY);
+    else localStorage.setItem(COLLAPSED_NOTES_KEY, JSON.stringify(map));
+  } catch {
+    /* localStorage 不可用時退回記憶體狀態 */
+  }
+}
 
 // 車庫與回顧 D-主-206 #14：路線前綴與掛路線只認還在跑的路線
 const routesNow = (): readonly NodeRow[] => useNodeStore.getState().liveRoutes;
@@ -576,6 +633,7 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     notesQuery: {},
     notesSort: "created",
     notesTagKeys: [],
+    collapsedNoteIds: readCollapsedNoteIds(),
     selectedNoteId: savedNav.selectedNoteId ?? null,
     editing: false,
     draftNew: false,
@@ -648,18 +706,20 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       const q = get().notesQuery;
       const sort = get().notesSort;
       const tagKeys = get().notesTagKeys;
-      const limit = q.limit ?? NOTES_PAGE;
+      const defaultLimit = (q.query ?? "").trim() ? NOTES_PAGE : NOTES_TREE_LIMIT;
+      const limit = q.limit ?? defaultLimit;
       set({ loading: true });
       try {
         const noteIds = await resolveNotesFilterIds(tagKeys);
         const notes = await noteRepo.listNotes({ ...q, sort, noteIds, limit, offset: 0 });
         if (get().notesQuery !== q || get().notesSort !== sort || get().notesTagKeys !== tagKeys) return; // 途中換了篩選／搜尋／排序：以後到的那一趟為準
         const curSel = get().selectedNoteId ?? useUiStore.getState().readLastNav?.().selectedNoteId ?? null;
+        const firstVisible = buildNoteTree(notes, sort).roots[0]?.id ?? notes[0]?.id ?? null;
         const nextSel = get().draftNew
           ? null
           : curSel && notes.some((n) => n.id === curSel)
             ? curSel
-            : (notes[0]?.id ?? null);
+            : firstVisible;
         if (nextSel !== get().selectedNoteId) {
           useUiStore.getState().writeLastNav?.({ selectedNoteId: nextSel });
         }
@@ -705,7 +765,8 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     async loadMoreNotes() {
       const { notesQuery: q, notesSort: sort, notesTagKeys: tagKeys, notes, notesHasMore } = get();
       if (!notesHasMore) return;
-      const limit = q.limit ?? NOTES_PAGE;
+      const defaultLimit = (q.query ?? "").trim() ? NOTES_PAGE : NOTES_TREE_LIMIT;
+      const limit = q.limit ?? defaultLimit;
       try {
         const noteIds = await resolveNotesFilterIds(tagKeys);
         const more = await noteRepo.listNotes({ ...q, sort, noteIds, limit, offset: notes.length });
@@ -730,6 +791,7 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           inboxSelected: null,
           notesSort: "created",
           notesTagKeys: [],
+          collapsedNoteIds: {},
           selectedNoteId: null,
           editing: false,
           draftNew: false,
@@ -785,7 +847,10 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         console.warn("notesStore.loadNodeNotes 失敗", e);
       }
     },
-    requestMobileOpenNote: (id) => set({ mobileOpenNoteId: id }),
+    requestMobileOpenNote(id) {
+      get().expandNoteAncestors(id);
+      set({ mobileOpenNoteId: id });
+    },
 
     /* ── 收件匣 ── */
     selectInbox: (ref) => set({ inboxSelected: ref }),
@@ -807,8 +872,28 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     },
     async deleteNote(id) {
       // 收據要名字：先記下來（刪完清單就沒這一則了）；沒標題的筆記不拿內文頂替，一句「這一筆」就好
-      const title = (get().notes.find((n) => n.id === id) ?? get().inboxNotes.find((n) => n.id === id))?.title?.trim();
+      const cached = get().notes.find((n) => n.id === id) ?? get().inboxNotes.find((n) => n.id === id);
+      let kidSnapshots: { id: string; parent_id: string | null; sort_key: string | null }[] = [];
+      let title = cached?.title?.trim();
       try {
+        const target = cached ?? (await noteRepo.getNote(id));
+        if (target && !title) title = target.title?.trim();
+        // v1.42 防孤兒守門：單頁軟刪若底下有直接子頁面，先升層至 target.parent_id ?? null（復原時一併還原）
+        if (target && target.kind === "note" && !target.inbox) {
+          const allNotes = await noteRepo.listNotes({ limit: NOTES_TREE_LIMIT });
+          const directKids = allNotes.filter((c) => c.parent_id === id && c.deleted_at === null);
+          if (directKids.length > 0) {
+            const nextParentId = target.parent_id ?? null;
+            kidSnapshots = directKids.map((c) => ({
+              id: c.id,
+              parent_id: c.parent_id,
+              sort_key: c.sort_key,
+            }));
+            for (const kid of directKids) {
+              await noteRepo.update(kid.id, { parent_id: nextParentId, sort_key: null });
+            }
+          }
+        }
         await noteRepo.softDelete(id);
       } catch (e) {
         failToast(e);
@@ -816,10 +901,14 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       }
       if (get().selectedNoteId === id) set({ selectedNoteId: null, editing: false });
       await reloadLists();
+      const suffix = kidSnapshots.length > 0 ? "（子頁面已升至上層）" : "";
       toast(
-        title ? `已刪除「${title}」` : "已刪除這一筆",
+        (title ? `已刪除「${title}」` : "已刪除這一筆") + suffix,
         safeUndo(async () => {
           await noteRepo.restore([id]);
+          for (const snap of kidSnapshots) {
+            await noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+          }
           await reloadLists();
         }),
       );
@@ -1118,7 +1207,8 @@ export const useNotesStore = create<NotesStore>((set, get) => {
 
     /* ── 筆記頁 ── */
     selectNote(id) {
-      // draftNew 還沒落庫（空筆記不建）：換選取＝丟棄草稿
+      // draftNew 還沒落庫（空筆記不建）：換選取＝丟棄草稿；選中子頁時自動展開其祖先節點
+      if (id) get().expandNoteAncestors(id);
       set({ selectedNoteId: id, editing: false, draftNew: false });
       useUiStore.getState().writeLastNav?.({ selectedNoteId: id });
     },
@@ -1133,6 +1223,40 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       if (hadTagFilter) void get().loadNotes();
     },
     setEditing: (on) => set({ editing: on }),
+    async materializeDraftNote(initial) {
+      const curId = get().selectedNoteId;
+      if (curId) return curId;
+      if (draftCreating) return draftCreating;
+      const s = get();
+      const body = (initial?.body ?? "").replace(/\s+$/, "");
+      const title = initial?.title ?? null;
+      const filter = s.notesQuery.routeId;
+      const nodeId = filter && filter !== "none" ? filter : null;
+      draftCreating = noteRepo
+        .create({
+          kind: "note",
+          body,
+          title,
+          nodeId,
+          inbox: false,
+          parent_id: initial?.parentId ?? null,
+        })
+        .then((row) => row.id);
+      try {
+        const createdId = await draftCreating;
+        if (get().draftNew && !get().selectedNoteId) {
+          set({ selectedNoteId: createdId, draftNew: false });
+          useUiStore.getState().writeLastNav?.({ selectedNoteId: createdId });
+        }
+        await get().loadNotes();
+        return createdId;
+      } catch (e) {
+        failToast(e);
+        return null;
+      } finally {
+        draftCreating = null;
+      }
+    },
     async saveNote(patch) {
       const s = get();
       try {
@@ -1151,7 +1275,16 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           const filter = s.notesQuery.routeId;
           const nodeId = patch.node_id ?? (filter && filter !== "none" ? filter : null);
           draftCreating = noteRepo
-            .create({ kind: "note", body, title, nodeId, inbox: false, notedAt: patch.noted_at })
+            .create({
+              kind: "note",
+              body,
+              title,
+              nodeId,
+              inbox: false,
+              notedAt: patch.noted_at,
+              parent_id: patch.parent_id ?? null,
+              sort_key: patch.sort_key ?? null,
+            })
             .then((row) => row.id);
           try {
             const createdId = await draftCreating;
@@ -1166,8 +1299,14 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         const id = s.selectedNoteId;
         if (!id) return true; // 沒有選取（頁面已離開）：沒有地方可寫，維持原樣不當成失敗
         await noteRepo.update(id, patch);
-        if (patch.noted_at !== undefined || patch.node_id !== undefined || patch.inbox !== undefined) {
-          await reloadLists(); // 排序／JOIN／歸屬會變：整份重載
+        if (
+          patch.noted_at !== undefined ||
+          patch.node_id !== undefined ||
+          patch.inbox !== undefined ||
+          patch.parent_id !== undefined ||
+          patch.sort_key !== undefined
+        ) {
+          await reloadLists(); // 排序／JOIN／歸屬／子頁面階層會變：整份重載
           return true;
         }
         // 只改標題／內文：就地補進列表（不重載——去抖存檔每 500ms 一次，整份換掉會閃）
@@ -1217,6 +1356,270 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     },
     openPreviewFromNotePage(id) {
       get().openPreviewFromNote(id);
+    },
+
+    /* ── v1.42 3A：筆記多層子頁面樹動作 ── */
+    toggleNoteCollapsed(id) {
+      if (!id) return;
+      const cur = get().collapsedNoteIds;
+      const next = { ...cur };
+      if (next[id]) delete next[id];
+      else next[id] = true;
+      writeCollapsedNoteIds(next);
+      set({ collapsedNoteIds: next });
+    },
+    setNoteCollapsed(id, collapsed) {
+      if (!id) return;
+      const cur = get().collapsedNoteIds;
+      if (!!cur[id] === collapsed) return;
+      const next = { ...cur };
+      if (collapsed) next[id] = true;
+      else delete next[id];
+      writeCollapsedNoteIds(next);
+      set({ collapsedNoteIds: next });
+    },
+    expandNoteAncestors(id) {
+      if (!id) return;
+      const byId = new Map(get().notes.map((n) => [n.id, n]));
+      if (!byId.has(id)) return;
+      const crumbs = noteBreadcrumbs(byId, id);
+      if (!crumbs.length) return;
+      const cur = get().collapsedNoteIds;
+      let changed = false;
+      const next = { ...cur };
+      for (const anc of crumbs) {
+        if (next[anc.id]) {
+          delete next[anc.id];
+          changed = true;
+        }
+      }
+      if (changed) {
+        writeCollapsedNoteIds(next);
+        set({ collapsedNoteIds: next });
+      }
+    },
+    async createSubpage(parentId) {
+      if (!parentId) return null;
+      try {
+        const allNotes = await noteRepo.listNotes({ sort: get().notesSort, limit: NOTES_TREE_LIMIT });
+        const parent = allNotes.find((n) => n.id === parentId) ?? (await noteRepo.getNote(parentId));
+        if (!parent || parent.kind !== "note" || parent.inbox !== 0 || parent.deleted_at !== null) {
+          toast("找不到可掛載的母筆記");
+          return null;
+        }
+        const tree = buildNoteTree(allNotes, get().notesSort);
+        const siblings = tree.childrenByParent.get(parentId) ?? [];
+        const newId = uuid();
+        const order = siblings.map((s) => ({
+          id: s.id,
+          key: s.sort_key && isValidKey(s.sort_key) ? s.sort_key : null,
+        }));
+        const slotAssigned = keyForSlot(order, newId, order.length);
+        const newSortKey = slotAssigned.find((x) => x.id === newId)?.key ?? null;
+
+        // 若既有兄弟原本 sort_key 為 null，補寫分數鍵以確保新子頁排在最末
+        for (const entry of slotAssigned) {
+          if (entry.id === newId) continue;
+          const prev = tree.byId.get(entry.id);
+          if (prev && prev.sort_key !== entry.key) {
+            await noteRepo.update(entry.id, { sort_key: entry.key });
+          }
+        }
+
+        const created = await noteRepo.create({
+          id: newId,
+          kind: "note",
+          body: "",
+          title: null,
+          nodeId: parent.node_id,
+          inbox: false,
+          parent_id: parentId,
+          sort_key: newSortKey,
+        });
+
+        // 自動展開母筆記與其祖先，並解除可能隱藏新空白子頁的荷札／關鍵字篩選
+        const nextCollapsed = { ...get().collapsedNoteIds };
+        delete nextCollapsed[parentId];
+        for (const anc of noteBreadcrumbs(tree.byId, parentId)) {
+          delete nextCollapsed[anc.id];
+        }
+        writeCollapsedNoteIds(nextCollapsed);
+
+        const q = get().notesQuery;
+        const hadQuery = !!(q.query ?? "").trim();
+        const hadTags = get().notesTagKeys.length > 0;
+        set({
+          collapsedNoteIds: nextCollapsed,
+          draftNew: false,
+          selectedNoteId: created.id,
+          editing: true,
+          ...(hadTags ? { notesTagKeys: [] } : {}),
+          ...(hadQuery ? { notesQuery: { ...q, query: "" } } : {}),
+        });
+        useUiStore.getState().writeLastNav?.({ selectedNoteId: created.id });
+        await reloadLists();
+        set({ selectedNoteId: created.id, draftNew: false, editing: true });
+        return created.id;
+      } catch (e) {
+        failToast(e);
+        return null;
+      }
+    },
+    async moveNoteInTree(noteId, targetParentId, targetIndex) {
+      try {
+        const sort = get().notesSort;
+        const allNotes = await noteRepo.listNotes({ sort, limit: NOTES_TREE_LIMIT });
+        const tree = buildNoteTree(allNotes, sort);
+        if (!canSetNoteParent(tree.byId, noteId, targetParentId)) {
+          toast("無法搬移至自己的子頁面底下");
+          return false;
+        }
+        const siblings = tree.childrenByParent.get(targetParentId) ?? [];
+        const restLen = siblings.filter((s) => s.id !== noteId).length;
+        const idx = targetIndex === undefined ? restLen : Math.max(0, Math.min(targetIndex, restLen));
+        const patches = computeNoteMovePatch(allNotes, sort, noteId, targetParentId, idx);
+        if (!patches.length) return true;
+
+        const prevParentId = tree.effectiveParentById.get(noteId) ?? null;
+        const snapshots = patches.map((p) => {
+          const cur = tree.byId.get(p.id);
+          return {
+            id: p.id,
+            parent_id: cur?.parent_id ?? null,
+            sort_key: cur?.sort_key ?? null,
+          };
+        });
+
+        for (const p of patches) {
+          await noteRepo.update(p.id, { parent_id: p.parent_id, sort_key: p.sort_key });
+        }
+
+        if (targetParentId) {
+          const nextCollapsed = { ...get().collapsedNoteIds };
+          delete nextCollapsed[targetParentId];
+          for (const anc of noteBreadcrumbs(tree.byId, targetParentId)) {
+            delete nextCollapsed[anc.id];
+          }
+          writeCollapsedNoteIds(nextCollapsed);
+          set({ collapsedNoteIds: nextCollapsed });
+        }
+
+        await reloadLists();
+
+        const targetParent = targetParentId ? tree.byId.get(targetParentId) : null;
+        const msg =
+          prevParentId === targetParentId
+            ? "已調整筆記順序"
+            : targetParent
+              ? `已移入「${noteTitle(targetParent)}」底下`
+              : "已移回頂層筆記";
+
+        toast(
+          msg,
+          safeUndo(async () => {
+            for (const snap of snapshots) {
+              await noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+            }
+            await reloadLists();
+          }),
+        );
+        return true;
+      } catch (e) {
+        failToast(e);
+        return false;
+      }
+    },
+    async deleteNoteSubtree(rootId) {
+      if (!rootId) return;
+      try {
+        const allNotes = await noteRepo.listNotes({ limit: NOTES_TREE_LIMIT });
+        const root =
+          allNotes.find((n) => n.id === rootId) ??
+          get().inboxNotes.find((n) => n.id === rootId) ??
+          (await noteRepo.getNote(rootId));
+        if (!root) return;
+
+        const tree = buildNoteTree(allNotes, get().notesSort);
+        const subIds = collectNoteSubtreeIds(tree.childrenByParent, rootId);
+        const allIds = Array.from(new Set([rootId, ...subIds]));
+        const title = root.title?.trim();
+
+        if (noteRepo.softDeleteMany) {
+          await noteRepo.softDeleteMany(allIds);
+        } else {
+          for (const id of allIds) await noteRepo.softDelete(id);
+        }
+
+        const curSel = get().selectedNoteId;
+        if (curSel && allIds.includes(curSel)) {
+          set({ selectedNoteId: null, editing: false });
+          useUiStore.getState().writeLastNav?.({ selectedNoteId: null });
+        }
+        await reloadLists();
+
+        const label =
+          subIds.length > 0
+            ? title
+              ? `已刪除「${title}」及 ${subIds.length} 則子頁面`
+              : `已刪除筆記及 ${subIds.length} 則子頁面`
+            : title
+              ? `已刪除「${title}」`
+              : "已刪除這一筆";
+
+        toast(
+          label,
+          safeUndo(async () => {
+            await noteRepo.restore(allIds);
+            await reloadLists();
+          }),
+        );
+      } catch (e) {
+        failToast(e);
+      }
+    },
+    async promoteChildrenAndDeleteNote(id) {
+      if (!id) return;
+      try {
+        const allNotes = await noteRepo.listNotes({ limit: NOTES_TREE_LIMIT });
+        const target =
+          allNotes.find((n) => n.id === id) ??
+          get().inboxNotes.find((n) => n.id === id) ??
+          (await noteRepo.getNote(id));
+        if (!target) return;
+
+        const title = target.title?.trim();
+        const directKids = allNotes.filter((n) => n.parent_id === id && n.deleted_at === null);
+        const nextParentId = target.parent_id ?? null;
+        const kidSnapshots = directKids.map((k) => ({
+          id: k.id,
+          parent_id: k.parent_id,
+          sort_key: k.sort_key,
+        }));
+
+        for (const kid of directKids) {
+          await noteRepo.update(kid.id, { parent_id: nextParentId, sort_key: null });
+        }
+        await noteRepo.softDelete(id);
+
+        if (get().selectedNoteId === id) {
+          set({ selectedNoteId: null, editing: false });
+          useUiStore.getState().writeLastNav?.({ selectedNoteId: null });
+        }
+        await reloadLists();
+
+        toast(
+          title ? `已刪除「${title}」（子頁面已升至上層）` : "已刪除這一筆（子頁面已升至上層）",
+          safeUndo(async () => {
+            await noteRepo.restore([id]);
+            for (const snap of kidSnapshots) {
+              await noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+            }
+            await reloadLists();
+          }),
+        );
+      } catch (e) {
+        failToast(e);
+      }
     },
 
     /* ── 捕捉 ── */
@@ -1427,8 +1830,29 @@ export const useNotesStore = create<NotesStore>((set, get) => {
             return;
           }
         }
+        let kidSnapshots: { id: string; parent_id: string | null; sort_key: string | null }[] = [];
         if (noteId) {
           try {
+            const origNote =
+              get().inboxNotes.find((x) => x.id === noteId) ??
+              get().notes.find((x) => x.id === noteId) ??
+              (await noteRepo.getNote(noteId));
+            // v1.42 防孤兒守門：母筆記「變待辦」軟刪前，先將直接子頁面升層至 origNote.parent_id ?? null
+            if (origNote && origNote.kind === "note" && !origNote.inbox) {
+              const allNotes = await noteRepo.listNotes({ limit: NOTES_TREE_LIMIT });
+              const directKids = allNotes.filter((c) => c.parent_id === noteId && c.deleted_at === null);
+              if (directKids.length > 0) {
+                const nextParentId = origNote.parent_id ?? null;
+                kidSnapshots = directKids.map((c) => ({
+                  id: c.id,
+                  parent_id: c.parent_id,
+                  sort_key: c.sort_key,
+                }));
+                for (const kid of directKids) {
+                  await noteRepo.update(kid.id, { parent_id: nextParentId, sort_key: null });
+                }
+              }
+            }
             await noteRepo.softDelete(noteId);
           } catch (e) {
             failToast(e); // 票都建好了、筆記沒刪掉：留著讓主人自己刪（不回滾）
@@ -1450,7 +1874,12 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           safeUndo(async () => {
             for (const x of created) await nodeRepo.softDelete(x);
             if (wasTicketParent && parentId) await nodeRepo.setKind(parentId, "ticket").catch(() => undefined);
-            if (noteId) await noteRepo.restore([noteId]);
+            if (noteId) {
+              await noteRepo.restore([noteId]);
+              for (const snap of kidSnapshots) {
+                await noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+              }
+            }
             await useNodeStore.getState().refresh();
             await reloadLists();
           }),
@@ -1522,10 +1951,12 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     },
     openDiaryDraft: () => set({ diaryDraftOpen: true, diaryEditingId: null }),
     cancelDiaryDraft: () => set({ diaryDraftOpen: false }),
-    async saveDiaryDraft(input) {
-      const body = input.body.replace(/\s+$/, "");
-      const title = input.title;
-      if (!body.trim() && !title.trim()) {
+    async saveDiaryDraft(draft) {
+      const body = (draft?.body ?? "").replace(/\s+$/, "");
+      const title = draft?.title ?? "";
+      const silent = !!draft?.silent;
+      const customId = draft?.id?.trim() || undefined;
+      if (!silent && !body.trim() && !title.trim()) {
         set({ diaryDraftOpen: false }); // 空草稿＝丟棄，不建不 toast（原型施工決定 14）
         return null;
       }
@@ -1533,16 +1964,25 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       draftSaving = true;
       const day = get().diaryDay;
       try {
-        const row = await noteRepo.create({ kind: "diary", body, title, inbox: false, entryDate: day });
+        const row = await noteRepo.create({
+          id: customId,
+          kind: "diary",
+          body,
+          title,
+          inbox: false,
+          entryDate: day,
+        });
         set({ diaryDraftOpen: false, diarySelectedId: row.id });
         await Promise.all([reloadDiary(), useTagStore.getState().syncNoteTags(row.id, body)]);
-        toast(
-          diaryToast("draft", day, todayNow()),
-          safeUndo(async () => {
-            await noteRepo.softDelete(row.id);
-            await reloadDiary();
-          }),
-        );
+        if (!silent) {
+          toast(
+            diaryToast("draft", day, todayNow()),
+            safeUndo(async () => {
+              await noteRepo.softDelete(row.id);
+              await reloadDiary();
+            }),
+          );
+        }
         return row.id;
       } catch (e) {
         failToast(e); // 草稿留著（內容在 UI 本地），主人可以再按一次
@@ -1642,10 +2082,36 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         s.inboxNotes.find((x) => x.id === id) ?? s.notes.find((x) => x.id === id) ?? (await noteRepo.getNote(id));
       if (!n || n.kind !== "note") return;
       const day = dayKeyOf(n.noted_at, dayStartNow());
-      const orig = { inbox: n.inbox, node_id: n.node_id };
+      const orig = {
+        inbox: n.inbox,
+        node_id: n.node_id,
+        parent_id: n.parent_id ?? null,
+        sort_key: n.sort_key ?? null,
+      };
+      let kidSnapshots: { id: string; parent_id: string | null; sort_key: string | null }[] = [];
       try {
-        // 0-10：就地改 kind（id 不變、歷史不變）；日記不掛節點（D-筆-22）、不在收件匣
-        await noteRepo.update(id, { kind: "diary", entry_date: day, inbox: 0, node_id: null });
+        // v1.42 3A 守門：若該筆記底下有直接子頁面，轉日記前先將子頁面升層至 orig.parent_id ?? null，防止孤兒化
+        if (!n.inbox) {
+          const allNotes = await noteRepo.listNotes({ limit: NOTES_TREE_LIMIT });
+          const directKids = allNotes.filter((c) => c.parent_id === id && c.deleted_at === null);
+          kidSnapshots = directKids.map((c) => ({
+            id: c.id,
+            parent_id: c.parent_id,
+            sort_key: c.sort_key,
+          }));
+          for (const kid of directKids) {
+            await noteRepo.update(kid.id, { parent_id: orig.parent_id, sort_key: null });
+          }
+        }
+        // 0-10：就地改 kind（id 不變、歷史不變，附件 notes:note 免搬移）；日記不掛節點（D-筆-22）、不在收件匣、不掛子頁樹
+        await noteRepo.update(id, {
+          kind: "diary",
+          entry_date: day,
+          inbox: 0,
+          node_id: null,
+          parent_id: null,
+          sort_key: null,
+        });
       } catch (e) {
         failToast(e);
         return;
@@ -1656,7 +2122,17 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       toast(
         diaryToast("convert", day, todayNow()),
         safeUndo(async () => {
-          await noteRepo.update(id, { kind: "note", entry_date: null, inbox: orig.inbox, node_id: orig.node_id });
+          await noteRepo.update(id, {
+            kind: "note",
+            entry_date: null,
+            inbox: orig.inbox,
+            node_id: orig.node_id,
+            parent_id: orig.parent_id,
+            sort_key: orig.sort_key,
+          });
+          for (const snap of kidSnapshots) {
+            await noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+          }
           await Promise.all([reloadLists(), refreshAfterDiaryWrite()]);
         }),
       );

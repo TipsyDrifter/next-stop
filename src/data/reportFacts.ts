@@ -622,6 +622,10 @@ export async function loadSingleDaySpread(o: LoadSingleDaySpreadOpts): Promise<R
     try {
       const rows = await attachmentRepo.listByEntities(refs);
       photos = rows
+        .filter(
+          (row): row is typeof row & { entity_type: "ticket:entry" | "timetable:block" } =>
+            row.entity_type !== "notes:note",
+        )
         .map((row) => {
           const k = attachmentEntityKey(row.entity_type, row.entity_id);
           const meta = metaByKey.get(k);

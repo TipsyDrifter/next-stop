@@ -32,6 +32,8 @@ export interface AttachmentRepository {
   listByEntity(entityType: AttachmentEntityType, entityId: string): Promise<AttachmentRow[]>;
   /** 打開運行報告單日跨頁時按需批次讀取當日相關實體的實圖 */
   listByEntities(refs: readonly AttachmentEntityRef[]): Promise<AttachmentRow[]>;
+  /** 依指定附件 id 清單按需批次讀取未刪除實圖（筆記與日記 `ns-att://<id>` 內嵌相片專用；空陣列回 `[]`） */
+  listByIds(ids: readonly string[]): Promise<AttachmentRow[]>;
   /** 依 id 取單筆（同步衝突列名用，預設不含已刪） */
   getAttachment(id: string, opts?: { withDeleted?: boolean }): Promise<AttachmentRow | null>;
   /** 新增相片附件（受 MAX_ATTACHMENTS_PER_ENTITY 上限保護；原子寫入 SQLite + sync op） */

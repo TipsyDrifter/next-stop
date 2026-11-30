@@ -1,0 +1,245 @@
+/* ─────────────────────────────────────────────────────
+ * noteEditorTools.css — 旅客筆記結構化編輯積木樣式（第九本第三梯 v1.42 · 3A/3B）
+ *   涵蓋：
+ *     1. 可收合標題大綱面板 `.ns-note-toc`
+ *     2. 桌機行首 `/` 斜線浮動選單 `.ns-slash-menu`
+ *     3. 編輯態顯式工具列 `.ns-note-edtools` 與隱藏選圖 input `.ns-note-photo-filein`
+ *   嚴守視覺規範 v2.3：100% 語意層 CSS Tokens（零裸色碼），圓角僅用 `--radius-ctl`／`--radius-card`。
+ * ───────────────────────────────────────────────────── */
+
+/* 隱藏檔案選取器 */
+.ns-note-photo-filein {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ═══ 一、本頁大綱（NoteToc） ═══ */
+.ns-note-toc {
+  margin: 0 0 var(--sp-3);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-high) 56%, transparent);
+}
+.ns-note-toc-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  letter-spacing: .08em;
+  color: var(--color-ink-soft);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast), background-color var(--dur-fast);
+}
+.ns-note-toc-toggle:hover {
+  color: var(--color-ink);
+  background: var(--hover-bg);
+}
+.ns-note-toc-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+.ns-note-toc-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+.ns-note-toc-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-faint);
+}
+.ns-note-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 8px;
+  border-top: 1px dashed var(--color-line);
+  max-height: 210px;
+  overflow-y: auto;
+}
+.ns-note-toc-li {
+  margin: 0;
+}
+.ns-note-toc-li.lv-2 { padding-left: 12px; }
+.ns-note-toc-li.lv-3 { padding-left: 24px; }
+.ns-note-toc-btn {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  letter-spacing: .03em;
+  color: var(--color-ink-soft);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast), background-color var(--dur-fast);
+}
+.ns-note-toc-li.lv-1 > .ns-note-toc-btn {
+  font-weight: 500;
+  color: var(--color-ink);
+}
+.ns-note-toc-btn:hover {
+  color: var(--sel-fg);
+  background: var(--hover-bg);
+}
+.ns-note-toc-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+[data-shell="mobile"] .ns-note-toc-toggle {
+  min-height: 40px;
+  padding: 6px 12px;
+}
+[data-shell="mobile"] .ns-note-toc-btn {
+  min-height: 36px;
+  padding: 6px 8px;
+}
+
+/* ═══ 二、桌機行首 `/` 斜線浮動選單（useSlashMenu） ═══ */
+.ns-slash-menu {
+  position: fixed;
+  z-index: 1200;
+  width: 264px;
+  max-height: 300px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-card);
+  background: var(--float-bg);
+  backdrop-filter: var(--float-blur);
+  -webkit-backdrop-filter: var(--float-blur);
+  box-shadow: var(--shadow-card-hover), var(--glass-hi);
+}
+.ns-slash-head {
+  padding: 2px 6px 5px;
+  border-bottom: 1px dashed var(--color-line);
+  font-size: var(--fs-micro);
+  letter-spacing: .1em;
+  color: var(--color-ink-faint);
+}
+.ns-slash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 4px;
+  overflow-y: auto;
+}
+.ns-slash-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.ns-slash-item.is-active,
+.ns-slash-item:hover {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+.ns-slash-glyph {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-high) 70%, transparent);
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-ink-soft);
+}
+.ns-slash-item.is-active .ns-slash-glyph {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--color-line));
+  color: var(--sel-fg);
+}
+.ns-slash-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ns-slash-label {
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: .04em;
+}
+.ns-slash-hint {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  letter-spacing: .02em;
+  color: var(--color-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ═══ 三、顯式編輯工具列（NoteEditorToolbar） ═══ */
+.ns-note-edtools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  padding: 0 0 6px;
+  border-bottom: 1px dashed var(--color-line);
+}
+.ns-note-edbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ns-note-edhint {
+  margin-left: auto;
+  font-size: var(--fs-micro);
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+}
+@media (max-width: 960px) {
+  .ns-note-edhint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns-note-toc-toggle,
+  .ns-note-toc-btn,
+  .ns-slash-item {
+    transition: none;
+  }
+}

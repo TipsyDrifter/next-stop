@@ -98,6 +98,8 @@ const NOTE_SYNC_COLS: Readonly<Record<string, string>> = {
   node_id: "掛載位置",
   inbox: "收件匣狀態",
   kind: "種類",
+  parent_id: "上層筆記",
+  sort_key: "順序",
 };
 
 const TAG_SYNC_COLS: Readonly<Record<string, string>> = {
@@ -195,6 +197,13 @@ async function notesSyncRowLabel(
       row = await noteRepo.getNote(rowId);
     }
     if (!row) return null;
+    const allNotes = await noteRepo.listNotes({ limit: 5000 }).catch(() => [] as NoteListItem[]);
+    const titleById = new Map<string, string>();
+    for (const x of allNotes) titleById.set(x.id, noteTitle(x));
+    if (row.parent_id && !titleById.has(row.parent_id)) {
+      const p = await noteRepo.getNote(row.parent_id, { withDeleted: true }).catch(() => null);
+      if (p) titleById.set(p.id, noteTitle(p));
+    }
     const desc = describeNoteRow(row, shell);
     return {
       label: desc.label,
@@ -203,6 +212,11 @@ async function notesSyncRowLabel(
       fmt: (col, v) => {
         if (col === "inbox") return v === 1 || v === true ? "收件匣" : v === 0 || v === false ? "已整理" : null;
         if (col === "kind") return v === "diary" ? "日記" : v === "note" ? "筆記" : null;
+        if (col === "parent_id") {
+          if (v === null || v === undefined || v === "") return "頂層筆記";
+          if (typeof v === "string") return titleById.get(v) ?? "（上層筆記已不在）";
+          return null;
+        }
         return null;
       },
     };

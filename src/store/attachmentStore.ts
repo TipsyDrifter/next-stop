@@ -42,7 +42,7 @@ export const useAttachmentStore = create<AttachmentStoreState>((set, get) => ({
           const all = await attachmentRepo.listAllCounts();
           set({
             counts: all,
-            loadedTypes: { "ticket:entry": true, "timetable:block": true },
+            loadedTypes: { "ticket:entry": true, "timetable:block": true, "notes:note": true },
           });
         } catch (e) {
           console.warn("[attachments] 載入附件計數失敗", e);
@@ -86,7 +86,7 @@ export const useAttachmentStore = create<AttachmentStoreState>((set, get) => ({
       const all = await attachmentRepo.listAllCounts();
       set((s) => ({
         counts: all,
-        loadedTypes: { "ticket:entry": true, "timetable:block": true },
+        loadedTypes: { "ticket:entry": true, "timetable:block": true, "notes:note": true },
         revision: s.revision + 1,
       }));
     } catch (e) {

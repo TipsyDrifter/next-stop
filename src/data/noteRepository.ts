@@ -21,6 +21,8 @@ export interface NoteListItem extends NoteRow {
 }
 
 export interface CreateNoteInput {
+  /** 選填預配 UUID（草稿尚未落庫即貼相片時預先鎖定 id） */
+  id?: string;
   /** "note"＝筆記；"diary"＝日記（車次②；要帶 entryDate） */
   kind: NoteKind;
   /** 已去尾端空白；可為空字串（新筆記草稿不經這裡，見 store） */
@@ -36,10 +38,21 @@ export interface CreateNoteInput {
    * kind==="note" 時忽略（筆記的 entry_date 恆 NULL）
    */
   entryDate?: string | null;
+  /** v1.42（3A）：母筆記 id（僅整理筆記有效；日記與收件匣忽略並寫入 NULL） */
+  parent_id?: string | null;
+  /** v1.42（3A）：同層分數排序鍵（僅整理筆記有效；省略寫入 NULL） */
+  sort_key?: string | null;
 }
 
-/** 可改的欄；undefined＝不動，null＝清空。車次②加 kind／entry_date（0-10「記成日記」就地改 kind、0-5 改日記日期） */
-export type NotePatch = Partial<Pick<NoteRow, "title" | "body" | "noted_at" | "node_id" | "inbox" | "kind" | "entry_date">>;
+/** 可改的欄；undefined＝不動，null＝清空。車次②加 kind／entry_date；v1.42 加 parent_id／sort_key */
+export type NotePatch = Partial<
+  Pick<
+    NoteRow,
+    "title" | "body" | "noted_at" | "node_id" | "inbox" | "kind" | "entry_date" | "parent_id" | "sort_key"
+  >
+>;
+
+export type UpdateNotePatch = NotePatch;
 
 /** 日記頁內搜尋（車次② §3.3） */
 export interface DiarySearchQuery {
@@ -77,7 +90,7 @@ export interface NoteRepository {
   listInbox(): Promise<NoteListItem[]>;
   /** 筆記的家：kind='note' AND inbox=0 AND alive；同上排序 */
   listNotes(q?: NotesQuery): Promise<NoteListItem[]>;
-  getNote(id: string): Promise<NoteListItem | null>;
+  getNote(id: string, opts?: { withDeleted?: boolean }): Promise<NoteListItem | null>;
   /**
    * 收件匣的車票（D-筆-17）：kind='ticket' AND parent_id IS NULL AND scheduled_on IS NULL
    * AND route_id IS NULL AND status != 'done' AND alive；created_at DESC。
@@ -87,6 +100,8 @@ export interface NoteRepository {
   create(input: CreateNoteInput): Promise<NoteRow>;
   update(id: string, patch: NotePatch): Promise<void>;
   softDelete(id: string): Promise<void>;
+  /** 整棵子頁面樹批次軟刪（同一個交易與相同 deleted_at 時間戳，對齊失物招領「一刀一列」） */
+  softDeleteMany?(ids: readonly string[]): Promise<void>;
   restore(ids: string[]): Promise<void>;
 
   /* ── 車次②・日記（§3.3；只加） ── */

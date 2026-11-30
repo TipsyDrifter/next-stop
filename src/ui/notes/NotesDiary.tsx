@@ -5,24 +5,21 @@
  *   本文欄（一天的各篇／草稿／空狀態，或頁內搜尋結果；欄自己捲）｜當天足跡卡（Footprints；右側區塊卡、不全高、卡內捲）。
  * 日記以日為單位：一天可多篇（舊在上、新在下，契約 0-4）；草稿永遠接在當天末尾。
  *
- * 跟 NotesView 的分工：NotesView 持有小浮層（pop）、flushThen、鍵盤表；本元件把
- *   ・flush（各篇沒送出的字＋非空草稿自動存、空草稿丟棄）交給 `flushRef`
- *   ・鍵盤表要的幾個「只有本元件知道」的動作（Esc 的層次、焦點到草稿、↑↓ 在結果列）交給 `apiRef`
- * 草稿內容放在這裡（不落庫；store 只有 diaryDraftOpen 一個旗標）。
- *
- * 搜尋：頁首放大鏡（或 `/`）展開搜尋列；搜尋框有字＝本文區換成跨日結果列；點一則跳到那天並選中那篇，**搜尋字保留**（Esc 才清，契約 §3.6）——
- *   所以「正在看某一則」是本地旗標 `browsing`：跳過去或翻日就看那天，回搜尋框打字或聚焦就回結果列（回報 deviations）。
+ * v1.42 3B：新日記草稿框（`DiaryDraft`）支援剪貼簿貼圖／拖放圖片／工具列插入相片——
+ *   貼圖當下立即透過 `saveDiaryDraft` 落地建檔取得穩定 `id`，壓縮寫入相片後回寫內文並無縫切入該篇編輯態，100% 零丟圖、零孤兒附件。
  */
 import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { useNotesStore } from "../../store/notesStore";
-import { useUiStore } from "../../store/uiStore";
 import { diaryDraftMeta, diaryEmptyText, diaryPlaceholder } from "../../domain/notes";
-import { DiaryHeader, DiarySearchBar } from "./DiaryHeader";
-import { DiaryDraft, DiaryEntry } from "./DiaryEntry";
-import { DiarySearchList } from "./DiarySearchList";
+import { useNotesStore } from "../../store/notesStore";
+import { useTagStore } from "../../store/tagStore";
+import { useUiStore } from "../../store/uiStore";
 import { EmptyState } from "../common/EmptyState";
 import { IconEdit } from "../common/icons";
 import { openReportDaySpread } from "../report/reportJumps";
+import { DiaryDraft, DiaryEntry } from "./DiaryEntry";
+import { DiaryHeader, DiarySearchBar } from "./DiaryHeader";
+import { DiarySearchList } from "./DiarySearchList";
+import { useNotePhotoInsert } from "./editor";
 import { capsOf, useTodayKey } from "./notesBits";
 
 /** 日記子畫面的小浮層：大日期的挑選器／某一篇的改日期 */
@@ -55,7 +52,16 @@ export interface NotesDiaryProps {
   onDelete(id: string): void;
 }
 
-export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef, focusHome, onDelete }: NotesDiaryProps) {
+export function NotesDiary({
+  flushRef,
+  apiRef,
+  flushThen,
+  pop,
+  setPop,
+  searchRef,
+  focusHome,
+  onDelete,
+}: NotesDiaryProps) {
   const day = useNotesStore((s) => s.diaryDay);
   const entries = useNotesStore((s) => s.diaryEntries);
   const selectedId = useNotesStore((s) => s.diarySelectedId);
@@ -94,7 +100,6 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
   }, [query]);
   const openSearch = () => {
     setSearchOpen(true);
-    // 框這一輪才掛上：下一輪再聚焦
     setTimeout(() => {
       searchRef.current?.focus();
       searchRef.current?.select();
@@ -106,14 +111,21 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
   };
   /** 放大鏡：沒開＝展開並聚焦；開著沒字＝收起；開著有字＝聚焦框（不丟掉搜尋字；同售票口 A3） */
   const onSearchButton = () => {
-    if (searchOpen && !useNotesStore.getState().diaryQuery.trim() && !searchRef.current?.value.trim()) closeSearch();
+    if (
+      searchOpen &&
+      !useNotesStore.getState().diaryQuery.trim() &&
+      !searchRef.current?.value.trim()
+    )
+      closeSearch();
     else openSearch();
   };
 
-  /* ── 草稿（本地；不落庫） ── */
+  /* ── 草稿（本地；不落庫，貼圖時立即落地建檔再接續編輯） ── */
   const [draft, setDraft] = useState({ title: "", body: "" });
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const draftTaRef = useRef<HTMLTextAreaElement>(null);
+  const materializedDraftRef = useRef<{ id: string; initBody: string } | null>(null);
   const [confirmEsc, setConfirmEsc] = useState(false);
   useEffect(() => {
     if (draftOpen) return;
@@ -121,6 +133,48 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
     setConfirmEsc(false);
   }, [draftOpen]);
   const draftHasText = () => !!(draftRef.current.title.trim() || draftRef.current.body.trim());
+
+  const draftPhotoInsert = useNotePhotoInsert({
+    taRef: draftTaRef,
+    ensureEntityId: async () => {
+      if (materializedDraftRef.current) return materializedDraftRef.current.id;
+      const curTitle = draftRef.current.title;
+      const curBody = draftRef.current.body;
+      const createdId = await st().saveDiaryDraft({
+        title: curTitle,
+        body: curBody,
+        silent: true,
+      });
+      if (createdId) {
+        materializedDraftRef.current = { id: createdId, initBody: curBody };
+      }
+      return createdId;
+    },
+    getBody: () =>
+      materializedDraftRef.current ? materializedDraftRef.current.initBody : draftRef.current.body,
+    onChangeBody: (nextBody) => {
+      const mat = materializedDraftRef.current;
+      materializedDraftRef.current = null;
+      if (mat) {
+        void (async () => {
+          await useNotesStore.getState().saveDiaryEntry(mat.id, { body: nextBody });
+          await useTagStore.getState().syncNoteTags(mat.id, nextBody);
+          useNotesStore.getState().setDiaryEditing(mat.id);
+        })();
+      } else {
+        setDraft((prev) => ({ ...prev, body: nextBody }));
+        setConfirmEsc(false);
+      }
+    },
+  });
+
+  // 若草稿已為貼圖靜默落庫，但隨後圖片壓縮失敗而未走到 onChangeBody：直接切入該篇編輯態供繼續輸入
+  useEffect(() => {
+    if (draftPhotoInsert.busy || !materializedDraftRef.current) return;
+    const aborted = materializedDraftRef.current;
+    materializedDraftRef.current = null;
+    useNotesStore.getState().setDiaryEditing(aborted.id);
+  }, [draftPhotoInsert.busy]);
 
   const saveDraft = async () => {
     const id = await st().saveDiaryDraft(draftRef.current);
@@ -173,7 +227,7 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
         const s = useNotesStore.getState();
         if (s.diaryQuery.trim()) {
           void s.setDiaryQuery("");
-          setSearchOpen(false); // 從頁面按 Esc 清掉搜尋＝這次搜尋結束，搜尋列一起收
+          setSearchOpen(false);
           return true;
         }
         if (s.diaryDraftOpen) {
@@ -234,7 +288,6 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
   const visible = entries.filter((n) => n.entry_date === day);
   const dayPopOpen = pop?.kind === "day";
   const empty = diaryEmptyText(isToday);
-  // 空狀態出現時（不是結果列、沒有草稿、這天沒有篇、已載入）頁首「✎ 寫日記」藏起來：同一動作同頁一個入口（規範 §2.7）
   const emptyShown = !showHits && !draftOpen && visible.length === 0 && !loading;
 
   let main;
@@ -259,6 +312,7 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
     main = (
       <article className="ns-notes-page ns-notes-dpage">
         <div className="ns-notes-measure">
+          {draftPhotoInsert.fileInput}
           {visible.map((n) => (
             <DiaryEntry
               key={n.id}
@@ -269,7 +323,11 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
               dayStartHour={dayStartHour}
               datePopOpen={pop?.kind === "entrydate" && pop.id === n.id}
               onToggleDatePop={() =>
-                setPop(pop?.kind === "entrydate" && pop.id === n.id ? null : { id: n.id, kind: "entrydate" })
+                setPop(
+                  pop?.kind === "entrydate" && pop.id === n.id
+                    ? null
+                    : { id: n.id, kind: "entrydate" },
+                )
               }
               onCloseDatePop={() => {
                 setPop(null);
@@ -290,6 +348,12 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
               placeholder={diaryPlaceholder(isToday)}
               title={draft.title}
               body={draft.body}
+              taRef={draftTaRef}
+              photoBusy={draftPhotoInsert.busy}
+              onInsertPhoto={draftPhotoInsert.openFilePicker}
+              onPastePhoto={draftPhotoInsert.handlePaste}
+              onDropPhoto={draftPhotoInsert.handleDrop}
+              onDragOverPhoto={draftPhotoInsert.handleDragOver}
               onChange={(next) => {
                 setDraft(next);
                 setConfirmEsc(false);
@@ -302,20 +366,22 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
           ) : null}
         </div>
         {emptyShown && (
-          // 頁級空狀態放在整張紙的中央（不在 38em 的文字欄裡，免得寬視窗時偏左）
           <EmptyState
             tone="first"
             className="ns-notes-nodiary"
             title={empty.text}
-            action={{ label: empty.button, icon: <IconEdit />, kbd: capsOf("notes.diary.write"), onClick: write }}
+            action={{
+              label: empty.button,
+              icon: <IconEdit />,
+              kbd: capsOf("notes.diary.write"),
+              onClick: write,
+            }}
           />
         )}
       </article>
     );
   }
 
-  // 版面（UI 丙-6 H0）：PageHeader 與 `.ns-notes-body` 都是頁根（NotesView `.page.ns-notes`）的直接子節點——
-  // 頁首外距、主體橫排與內距由 notes.css〈H0〉統一給，四頁同高；日記只在 `.ns-notes-dbody` 調自己的兩塊
   return (
     <>
       <DiaryHeader
@@ -338,7 +404,6 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
         onSearchButton={onSearchButton}
         onOpenReport={() => go(() => openReportDaySpread(day, "desktop"))}
       />
-      {/* 搜尋列＝頁首下一列、通欄 */}
       {searchOpen && (
         <DiarySearchBar
           searchRef={searchRef}
@@ -348,7 +413,10 @@ export function NotesDiary({ flushRef, apiRef, flushThen, pop, setPop, searchRef
           }}
           onSearchDown={() => {
             setBrowsing(false);
-            setTimeout(() => hitsRef.current?.querySelector<HTMLButtonElement>(".ns-notes-dhit > button")?.focus(), 0);
+            setTimeout(
+              () => hitsRef.current?.querySelector<HTMLButtonElement>(".ns-notes-dhit > button")?.focus(),
+              0,
+            );
           }}
           onSearchTyping={() => setBrowsing(false)}
           onSearchLeave={closeSearch}

@@ -94,6 +94,8 @@ pub const MIGRATIONS: &[MigrationDef] = &[
     mig!(27, "0027_ticket_v138", "ticket v1.38: item column, fee_minor/fee_main_minor, installment group fields, and credit card billing cycle fields"),
     // 第八本第四梯（v1.39 · D-1.36-5）：跨模組輕量相片附件櫃、時間塊地點標記與時刻表行為鏈
     mig!(28, "0028_attachments_and_chains", "attachments & chains: attachments table (on-demand compressed photos), time_blocks.location, and time_chains templates"),
+    // 第九本第三梯（v1.42 · D-1.42-1）：旅客筆記多層子頁面樹（parent_id + sort_key）
+    mig!(29, "0029_notes_subpages", "notes subpages: notes.parent_id + notes.sort_key"),
 ];
 
 /// migration SQL 進 sqlx 之前一律換成 LF。
@@ -280,6 +282,12 @@ mod tests {
             28,
             "0028_attachments_and_chains",
             "21816052f3e54bce1d66475f14caed284100c84412c011135d031d65340289967428bb248a7af68522a5441756bea0b3",
+        ),
+        // v1.42.0 發行（旅客筆記多層子頁面樹 parent_id + sort_key）
+        (
+            29,
+            "0029_notes_subpages",
+            "04ccc3a9ea302f020ca2a61e1f81d44545eb1b71b7c51b97a24fa8d711e307972366ad9d5e02704cb7c892a54878f32e",
         ),
     ];
 

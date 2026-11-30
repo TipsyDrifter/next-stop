@@ -273,3 +273,35 @@ test("clockOf：日界線之後的凌晨是營業日表記（≥ 24:00）", asyn
   assert.equal(clockOf(iso, "2026-10-24", 6), "25:30");
   assert.equal(clockOf(new Date(2026, 9, 24, 9, 5).toISOString(), "2026-10-24", 6), "09:05");
 });
+
+test("delete-notes：刪除母筆記時自動將直接子頁面升層至祖父筆記（undo 一併還原原母子關係）", async () => {
+  const ctx = await makeCtx();
+  const grand = await ctx.deps.noteRepo.create({ kind: "note", title: "祖父頁", body: "G", inbox: false });
+  const parent = await ctx.deps.noteRepo.create({
+    kind: "note",
+    title: "母頁",
+    body: "P",
+    inbox: false,
+    parent_id: grand.id,
+  });
+  const child = await ctx.deps.noteRepo.create({
+    kind: "note",
+    title: "子頁",
+    body: "C",
+    inbox: false,
+    parent_id: parent.id,
+    sort_key: "a0",
+  });
+
+  const delRes = await call(ctx, "delete-notes", { ids: [parent.id] });
+  assert.equal((await ctx.deps.noteRepo.getNote(parent.id)), null);
+  const promoted = await ctx.deps.noteRepo.getNote(child.id);
+  assert.equal(promoted?.parent_id, grand.id, "子頁面應升層至存活的祖父頁，而非殘留已刪母頁 id");
+  assert.equal(promoted?.sort_key, null);
+
+  await delRes.undo!();
+  assert.equal((await ctx.deps.noteRepo.getNote(parent.id))?.deleted_at, null);
+  const restored = await ctx.deps.noteRepo.getNote(child.id);
+  assert.equal(restored?.parent_id, parent.id, "復原後子頁面應回到原母頁底下");
+  assert.equal(restored?.sort_key, "a0");
+});

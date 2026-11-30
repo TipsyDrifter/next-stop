@@ -5,11 +5,17 @@
  * 清單頁永遠只看輕量計數（絕不讀 `photo_data`），只在打開詳情面板或運行報告單日跨頁時按需載入實圖。
  */
 
-export type AttachmentEntityType = "ticket:entry" | "timetable:block";
+export type AttachmentEntityType = "ticket:entry" | "timetable:block" | "notes:note";
 
 export const MAX_ATTACHMENTS_PER_ENTITY = 4;
+export const MAX_NOTE_ATTACHMENTS = 20;
 export const MAX_ATTACHMENT_DATA_CHARS = 240_000;
 export const MAX_ATTACHMENT_CAPTION_CHARS = 120;
+
+/** 依實體類型回傳單筆最大可掛相片張數（旅客筆記／日記支援 20 張，其餘維持 4 張） */
+export function maxAttachmentsForEntity(entityType: AttachmentEntityType): number {
+  return entityType === "notes:note" ? MAX_NOTE_ATTACHMENTS : MAX_ATTACHMENTS_PER_ENTITY;
+}
 
 /** 附件中繼資料（不含 photo_data） */
 export interface AttachmentMeta {
@@ -50,7 +56,7 @@ export interface AttachmentEntityRef {
 }
 
 export function isAttachmentEntityType(v: unknown): v is AttachmentEntityType {
-  return v === "ticket:entry" || v === "timetable:block";
+  return v === "ticket:entry" || v === "timetable:block" || v === "notes:note";
 }
 
 /** 組成附件計數快取鍵（`${entityType}:${entityId}`） */
@@ -68,16 +74,18 @@ export function validateAttachmentCaption(caption: string | null | undefined): s
   return chars.slice(0, MAX_ATTACHMENT_CAPTION_CHARS).join("");
 }
 
-/** 判斷目前張數是否還可新增附件（上限 4 張） */
-export function canAddAttachment(currentCount: number): boolean {
+/** 判斷目前張數是否還可新增附件（預設上限 4 張，傳 `"notes:note"` 時上限 20 張） */
+export function canAddAttachment(currentCount: number, entityType?: AttachmentEntityType): boolean {
+  const cap = entityType ? maxAttachmentsForEntity(entityType) : MAX_ATTACHMENTS_PER_ENTITY;
   if (!Number.isFinite(currentCount) || currentCount < 0) return true;
-  return Math.floor(currentCount) < MAX_ATTACHMENTS_PER_ENTITY;
+  return Math.floor(currentCount) < cap;
 }
 
-/** 尚可新增的張數 */
-export function remainingAttachmentSlots(currentCount: number): number {
-  if (!Number.isFinite(currentCount) || currentCount < 0) return MAX_ATTACHMENTS_PER_ENTITY;
-  return Math.max(0, MAX_ATTACHMENTS_PER_ENTITY - Math.floor(currentCount));
+/** 尚可新增的張數（預設上限 4 張，傳 `"notes:note"` 時上限 20 張） */
+export function remainingAttachmentSlots(currentCount: number, entityType?: AttachmentEntityType): number {
+  const cap = entityType ? maxAttachmentsForEntity(entityType) : MAX_ATTACHMENTS_PER_ENTITY;
+  if (!Number.isFinite(currentCount) || currentCount < 0) return cap;
+  return Math.max(0, cap - Math.floor(currentCount));
 }
 
 const VALID_DATA_URL_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;

@@ -20,9 +20,12 @@ import {
   type ResolvedMergeLabel,
 } from "../../store/syncMergeLabels";
 import { fmtSyncStamp, type SyncShell } from "../../store/syncStore";
+import { useNotesStore } from "../../store/notesStore";
 import { useTicketStore } from "../../store/ticketStore";
 import { useUiStore } from "../../store/uiStore";
 import { jumpToNodeMobile } from "../mobile/routeMapReveal";
+import { notesFlush } from "../notes/notesFlush";
+import { jumpDiary, jumpNote } from "../notes/quickJumpNotes";
 import { jumpToNode } from "./QuickJump";
 import "./pendingOutbox.css";
 
@@ -76,6 +79,32 @@ function buildOpenAction(
       return () =>
         runAtomicNav(async () => {
           await openFn();
+        });
+    }
+    if (r.noteTarget) {
+      const nt = r.noteTarget;
+      return () =>
+        runAtomicNav(async () => {
+          const ui = useUiStore.getState();
+          if (shell === "desktop") ui.setSettingsOpen(false);
+          if (nt.kind === "diary") {
+            await jumpDiary(nt.id, nt.day ?? "");
+            return;
+          }
+          if (nt.inbox) {
+            await notesFlush.fn?.();
+            if (shell === "mobile") {
+              useNotesStore.getState().setSection("inbox");
+              useNotesStore.getState().selectInbox({ kind: "note", id: nt.id });
+              ui.setMobileTab("notes");
+            } else {
+              ui.setPage("notes");
+              useNotesStore.getState().setSection("inbox");
+              useNotesStore.getState().selectInbox({ kind: "note", id: nt.id });
+            }
+            return;
+          }
+          await jumpNote(nt.id);
         });
     }
     if (r.node && r.node.kind !== "line") {

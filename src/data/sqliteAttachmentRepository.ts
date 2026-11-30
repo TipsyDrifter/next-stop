@@ -11,10 +11,10 @@ import { getDb, nowUtcIso, uuid } from "../lib/db";
 import { newWriteBatch, runWriteBatch } from "./syncRepository";
 import type { AddAttachmentInput, AttachmentRepository } from "./attachmentRepository";
 import {
-  MAX_ATTACHMENTS_PER_ENTITY,
   attachmentEntityKey,
   estimateAttachmentBytes,
   isAttachmentEntityType,
+  maxAttachmentsForEntity,
   mimeFromDataUrl,
   validateAttachmentCaption,
   validateAttachmentDataUrl,
@@ -111,6 +111,35 @@ export class SqliteAttachmentRepository implements AttachmentRepository {
     return out;
   }
 
+  async listByIds(ids: readonly string[]): Promise<AttachmentRow[]> {
+    if (!ids.length) return [];
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of ids) {
+      const id = raw?.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      unique.push(id);
+    }
+    if (!unique.length) return [];
+
+    const db = await getDb();
+    const out: AttachmentRow[] = [];
+    for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+      const chunk = unique.slice(i, i + CHUNK_SIZE);
+      const ph = chunk.map((_, k) => `$${k + 1}`).join(", ");
+      const rows = await db.select<AttachmentRow[]>(
+        `SELECT id, entity_type, entity_id, caption, mime, photo_data, width, height, byte_size, position, created_at, updated_at, deleted_at
+         FROM attachments
+         WHERE id IN (${ph}) AND ${ALIVE}
+         ORDER BY position ASC, created_at ASC, id ASC`,
+        chunk,
+      );
+      for (const row of rows) out.push(row);
+    }
+    return out;
+  }
+
   async getAttachment(id: string, opts?: { withDeleted?: boolean }): Promise<AttachmentRow | null> {
     const db = await getDb();
     const row = await this.getRow(db, id);
@@ -142,8 +171,9 @@ export class SqliteAttachmentRepository implements AttachmentRepository {
       [input.entityType, entityId],
     );
     const cnt = stat[0]?.cnt ?? 0;
-    if (cnt >= MAX_ATTACHMENTS_PER_ENTITY) {
-      throw new RangeError(`每筆紀錄最多附加 ${MAX_ATTACHMENTS_PER_ENTITY} 張相片`);
+    const cap = maxAttachmentsForEntity(input.entityType);
+    if (cnt >= cap) {
+      throw new RangeError(`每筆紀錄最多附加 ${cap} 張相片`);
     }
     const position = (stat[0]?.max_pos ?? -1) + 1;
     const now = nowUtcIso();

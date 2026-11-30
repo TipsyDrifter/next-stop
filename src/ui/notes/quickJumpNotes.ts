@@ -37,19 +37,22 @@ async function openNotesPage(): Promise<void> {
   else ui.setPage("notes");
 }
 
-/** 選了一則筆記：切頁 → `goNote`（清篩選、翻頁找到那則、在收件匣就切收件匣） */
+/** 選了一則筆記：切頁 → `goNote`（清篩選、展開母筆記祖先、翻頁找到那則、在收件匣就切收件匣） */
 export async function jumpNote(id: string): Promise<void> {
   return runAtomicNav(async () => {
     if (isMobileShell()) {
       // 手機搜尋（磨光①）：筆記整頁開不開是 MobileNotes 的本地狀態，走它的請求（同路線圖詳情的筆記列，0-12；
       // 清篩選、翻頁找、在收件匣就切收件匣都在 MobileNotes 那支 effect 裡）
       await notesFlush.fn?.();
-      useNotesStore.getState().requestMobileOpenNote(id);
+      const st = useNotesStore.getState();
+      st.expandNoteAncestors(id);
+      st.requestMobileOpenNote(id);
       useUiStore.getState().setMobileTab("notes");
       return;
     }
     await openNotesPage();
     await goNote(id);
+    useNotesStore.getState().expandNoteAncestors(id);
   });
 }
 

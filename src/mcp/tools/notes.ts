@@ -11,6 +11,7 @@ import { McpUserError, type JsonSchema, type McpCtx, type McpTool } from "../typ
 import type { NoteListItem, NotePatch, NotesQuery } from "../../data/noteRepository";
 import { KIND_LABEL, type NodeRow } from "../../domain/node";
 import { descendantIds, excerpt, matchesQuery, noteTitle, NOTE_NODE_KINDS, type NoteKind } from "../../domain/notes";
+import { canSetNoteParent } from "../../domain/notesTree";
 import { normalizeName, parseTags, removeTagText, tagKeysIn } from "../../domain/tags";
 import { dayKeyOf, nowClockMinutes, clockText } from "../../lib/date";
 
@@ -156,6 +157,7 @@ function brief(n: NoteListItem, h: number) {
     excerpt: excerpt(n, 80) || undefined,
     date: dayKeyOf(n.noted_at, h),
     inbox: n.inbox === 1 || undefined,
+    parentId: n.parent_id,
     attachedTo: attachedTo(n),
     tags: tagNamesIn(n.body),
   };
@@ -284,6 +286,7 @@ const getNote: McpTool = {
         date: day,
         time: clockOf(n.noted_at, day, ctx.dayStartHour),
         inbox: n.inbox === 1,
+        parentId: n.parent_id,
         attachedTo: attachedTo(n),
         tags: tags.length ? tags.map((t) => t.name) : undefined,
       },
@@ -295,7 +298,7 @@ const addNotes: McpTool = {
   name: "add-notes",
   title: "新增筆記",
   description:
-    "新增旅客筆記，一次最多 50 則。tags 會以 #荷札 補在內文最後（內文裡已有的 #荷札 也會自動掛上）。nodeId 掛在路線／支線／列車／車廂上；inbox:true 放進收件匣（未整理），但掛了節點就直接存進筆記。",
+    "新增旅客筆記，一次最多 50 則。tags 會以 #荷札 補在內文最後（內文裡已有的 #荷札 也會自動掛上）。nodeId 掛在路線／支線／列車／車廂上；parentId 可掛為某則已整理筆記的子頁面；inbox:true 放進收件匣（未整理），但掛了節點或母筆記就直接存進筆記。",
   inputSchema: {
     type: "object",
     properties: {
@@ -310,6 +313,7 @@ const addNotes: McpTool = {
             body: { type: "string", description: "內文（Markdown）；與 title 至少給一個" },
             tags: TAG_LIST("荷札名稱，可帶或不帶 #；階層用 /（例 專案/搬家）"),
             nodeId: { type: "string", description: "要掛的路線／支線／列車／車廂 id" },
+            parentId: { type: "string", description: "選填母筆記 id（設為子頁面；自動不進收件匣）" },
             inbox: { type: "boolean", description: "預設 false" },
           },
           additionalProperties: false,
@@ -324,7 +328,7 @@ const addNotes: McpTool = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   async run(a, ctx) {
     const items = batch(a, "notes");
-    // 先全部檢查（節點、荷札名稱），一筆不行就整批不寫
+    // 先全部檢查（節點、母筆記、荷札名稱），一筆不行就整批不寫
     const plans = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -337,18 +341,40 @@ const addNotes: McpTool = {
       if (!body.trim() && !title) throw new McpUserError(`${where} 的 body 與 title 至少要有一個`);
       const nodeId = str(it, "nodeId", { where });
       const node = nodeId ? await attachable(ctx, nodeId, `${where}.nodeId`) : null;
-      // 掛了節點就不進收件匣（同 domain resolveDestination／applyCapturePreset：收件匣票根＋路線或預掛節點＝存進筆記的家）
-      const inbox = !!bool(it, "inbox", where) && !node;
-      plans.push({ title, body, nodeId: node?.id ?? null, inbox });
+      const parentIdRaw = str(it, "parentId", { where });
+      let parent: NoteListItem | null = null;
+      if (parentIdRaw) {
+        parent = await getOfKind(ctx, parentIdRaw, "note");
+        if (!parent || parent.deleted_at !== null || parent.inbox !== 0) {
+          throw new McpUserError(`${where}.parentId 找不到可掛載的母筆記「${parentIdRaw}」（須為已整理的筆記）`);
+        }
+      }
+      // 掛了節點或母筆記就不進收件匣
+      const inbox = !!bool(it, "inbox", where) && !node && !parent;
+      const effNodeId = node?.id ?? (it.nodeId === undefined && parent ? parent.node_id : null);
+      plans.push({ title, body, nodeId: effNodeId, parentId: parent?.id ?? null, inbox });
     }
     const { noteRepo } = ctx.deps;
     const created = [];
     let tagsTouched = false;
     for (const p of plans) {
       // 同 notesStore.saveCapture：create 之後 tagStore.syncNoteTags(row.id, body)
-      const row = await noteRepo.create({ kind: "note", body: p.body, title: p.title, nodeId: p.nodeId, inbox: p.inbox });
+      const row = await noteRepo.create({
+        kind: "note",
+        body: p.body,
+        title: p.title,
+        nodeId: p.nodeId,
+        inbox: p.inbox,
+        parent_id: p.parentId,
+      });
       if (await syncTags(ctx, row.id, p.body)) tagsTouched = true;
-      created.push({ id: row.id, title: noteTitle(row), inbox: p.inbox || undefined, tags: tagNamesIn(p.body) });
+      created.push({
+        id: row.id,
+        title: noteTitle(row),
+        inbox: p.inbox || undefined,
+        parentId: row.parent_id ?? undefined,
+        tags: tagNamesIn(p.body),
+      });
     }
     const inboxN = plans.filter((p) => p.inbox).length;
     return {
@@ -364,7 +390,7 @@ const updateNotes: McpTool = {
   name: "update-notes",
   title: "修改筆記",
   description:
-    "修改旅客筆記，一次最多 50 則；只給要改的欄位。title 給 null＝清掉標題；nodeId 給 null＝不掛；inbox:false＝從收件匣整理成筆記。addTags／removeTags 會改寫內文裡的 #荷札。",
+    "修改旅客筆記，一次最多 50 則；只給要改的欄位。title 給 null＝清掉標題；nodeId 給 null＝不掛；parentId 設母筆記（null＝移回頂層，內建防環）；inbox:false＝從收件匣整理成筆記。addTags／removeTags 會改寫內文裡的 #荷札。",
   inputSchema: {
     type: "object",
     properties: {
@@ -379,7 +405,8 @@ const updateNotes: McpTool = {
             title: { type: ["string", "null"] },
             body: { type: "string", description: "整份取代內文" },
             nodeId: { type: ["string", "null"], description: "路線／支線／列車／車廂 id；null＝不掛" },
-            inbox: { type: "boolean", description: "false＝整理出收件匣；掛著節點的不能放回收件匣" },
+            parentId: { type: ["string", "null"], description: "母筆記 id（設為子頁面）；null＝移回頂層" },
+            inbox: { type: "boolean", description: "false＝整理出收件匣；掛著節點或為子頁面的不能放回收件匣" },
             addTags: TAG_LIST("要加的荷札（補在內文最後）"),
             removeTags: TAG_LIST("要拿掉的荷札（從內文刪掉那個 #字，子荷札不受影響）"),
           },
@@ -398,6 +425,13 @@ const updateNotes: McpTool = {
     const items = batch(a, "notes");
     const ids = items.map((it, i) => str(it, "id", { required: true, where: `notes[${i}]` }));
     const cur = await loadAllOfKind(ctx, ids, "note", "筆記");
+    const touchesParent = items.some((it) => it.parentId !== undefined);
+    const simById = new Map<string, NoteListItem>();
+    if (touchesParent) {
+      const existingTreeNotes = await ctx.deps.noteRepo.listNotes({ limit: 2000 });
+      for (const row of existingTreeNotes) simById.set(row.id, { ...row });
+      for (const row of cur) simById.set(row.id, { ...row });
+    }
     const plans: { id: string; patch: NotePatch }[] = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -420,10 +454,47 @@ const updateNotes: McpTool = {
         patch.node_id = nodeId = node.id;
         if (n.inbox === 1) patch.inbox = 0; // 掛上節點＝存進筆記的家（同 add-notes 的規則）
       }
+      let nextParentId = n.parent_id ?? null;
+      if (it.parentId === null) {
+        patch.parent_id = null;
+        patch.sort_key = null;
+        nextParentId = null;
+        if (touchesParent) {
+          const curSim = simById.get(n.id) ?? n;
+          simById.set(n.id, { ...curSim, parent_id: null, sort_key: null });
+        }
+      } else if (it.parentId !== undefined) {
+        const targetParentId = str(it, "parentId", { required: true, where });
+        let targetParent = simById.get(targetParentId) ?? null;
+        if (!targetParent) {
+          targetParent = await getOfKind(ctx, targetParentId, "note");
+          if (targetParent) simById.set(targetParent.id, { ...targetParent });
+        }
+        if (!targetParent || targetParent.deleted_at !== null || targetParent.inbox !== 0) {
+          throw new McpUserError(`${where}.parentId 找不到可掛載的母筆記「${targetParentId}」（須為已整理的筆記）`);
+        }
+        if (n.inbox === 1 && patch.inbox === undefined) {
+          patch.inbox = 0; // 掛為子頁面＝自動整理出收件匣
+        }
+        const curSim = simById.get(n.id) ?? n;
+        simById.set(n.id, { ...curSim, inbox: 0 });
+        if (!canSetNoteParent(simById, n.id, targetParentId)) {
+          throw new McpUserError(`${where}.parentId 不能設為自己或自己的子孫筆記`);
+        }
+        patch.parent_id = targetParentId;
+        patch.sort_key = null;
+        nextParentId = targetParentId;
+        simById.set(n.id, { ...curSim, inbox: 0, parent_id: targetParentId, sort_key: null });
+      }
       const inbox = bool(it, "inbox", where);
       if (inbox !== undefined) {
         if (inbox && nodeId) throw new McpUserError(`${where} 掛在節點上的筆記不能放回收件匣（先把 nodeId 設成 null）`);
+        if (inbox && nextParentId) throw new McpUserError(`${where} 子頁面不能放回收件匣（先把 parentId 設成 null）`);
         patch.inbox = inbox ? 1 : 0;
+        if (touchesParent) {
+          const curSim = simById.get(n.id) ?? n;
+          simById.set(n.id, { ...curSim, inbox: inbox ? 1 : 0 });
+        }
       }
       if (!Object.keys(patch).length) throw new McpUserError(`${where} 沒有要改的欄位`);
       plans.push({ id: n.id, patch });
@@ -460,6 +531,43 @@ const deleteNotes: McpTool = {
   async run(a, ctx) {
     const ids = [...new Set(idList(a, "ids"))];
     const rows = await loadAllOfKind(ctx, ids, "note", "筆記");
+    const deletingSet = new Set(rows.map((r) => r.id));
+
+    // v1.42 防孤兒守門：若被刪母筆記底下有未一併刪除的直接子頁面，先升層至最近存活的上層筆記（或頂層 null）
+    const allNotes = await ctx.deps.noteRepo.listNotes({ limit: 5000 });
+    const byId = new Map(allNotes.map((n) => [n.id, n]));
+    for (const r of rows) {
+      if (!byId.has(r.id)) byId.set(r.id, r);
+    }
+    const survivingKids = allNotes.filter(
+      (c) => c.deleted_at === null && !deletingSet.has(c.id) && c.parent_id !== null && deletingSet.has(c.parent_id),
+    );
+    const kidSnapshots = survivingKids.map((k) => ({
+      id: k.id,
+      parent_id: k.parent_id,
+      sort_key: k.sort_key,
+    }));
+    for (const kid of survivingKids) {
+      let ancId: string | null = kid.parent_id;
+      const visited = new Set<string>([kid.id]);
+      while (ancId !== null && deletingSet.has(ancId)) {
+        if (visited.has(ancId)) {
+          ancId = null;
+          break;
+        }
+        visited.add(ancId);
+        const anc = byId.get(ancId);
+        ancId = anc ? (anc.parent_id ?? null) : null;
+      }
+      if (ancId !== null) {
+        const survivingAnc = byId.get(ancId);
+        if (!survivingAnc || survivingAnc.deleted_at !== null || survivingAnc.inbox !== 0 || survivingAnc.kind !== "note") {
+          ancId = null;
+        }
+      }
+      await ctx.deps.noteRepo.update(kid.id, { parent_id: ancId, sort_key: null });
+    }
+
     // 同 notesStore.deleteNote：softDelete；taggings 不用摘（荷札的讀取一律 JOIN 實體存活）
     for (const n of rows) await ctx.deps.noteRepo.softDelete(n.id);
     return {
@@ -467,7 +575,13 @@ const deleteNotes: McpTool = {
       data: { deleted: rows.map((n) => ({ id: n.id, title: noteTitle(n) })) },
       changed: ["notes"],
       toast: `外部助理刪除了 ${rows.length} 則筆記`,
-      undo: async () => (await ctx.deps.noteRepo.restore(rows.map((n) => n.id)), ["notes"]),
+      undo: async () => {
+        await ctx.deps.noteRepo.restore(rows.map((n) => n.id));
+        for (const snap of kidSnapshots) {
+          await ctx.deps.noteRepo.update(snap.id, { parent_id: snap.parent_id, sort_key: snap.sort_key });
+        }
+        return ["notes"];
+      },
     };
   },
 };

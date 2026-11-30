@@ -183,9 +183,13 @@ test("符號後的行內照常：引用與圓點條列裡的粗體、連結、�
   assert.deepEqual(sketchList(l[0]), ["字 後"]);
 });
 
-test("清單：- [ ] 與 - [x] 的方括號留在文字裡", () => {
+test("清單：- [ ] 與 - [x] 解析為可勾選待辦項目（checked: false / true）", () => {
   const b = parse("- [ ] 買牛奶\n- [x] 寄信");
-  assert.deepEqual(sketchList(b[0]), ["[ ] 買牛奶", "[x] 寄信"]);
+  assert.deepEqual(sketchList(b[0]), ["買牛奶", "寄信"]);
+  if (b[0].type === "list") {
+    assert.equal(b[0].items[0].checked, false);
+    assert.equal(b[0].items[1].checked, true);
+  }
 });
 
 test("引用：連續行合一塊；引用後接段落", () => {

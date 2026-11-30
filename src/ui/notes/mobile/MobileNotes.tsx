@@ -27,6 +27,7 @@
  *   `listsReady`：進頁那一趟收件匣＋筆記載完之前不畫兩段的空狀態（§1.8：資料未到不閃「沒有東西」）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAttachmentStore } from "../../../store/attachmentStore";
 import { useNotesStore, type NotesSection } from "../../../store/notesStore";
 import { useTagStore } from "../../../store/tagStore";
 import { useRevealStore } from "../../mobile/routeMapReveal";
@@ -69,6 +70,7 @@ export function MobileNotes() {
 
   useEffect(() => {
     let alive = true;
+    void useAttachmentStore.getState().loadCounts("notes:note");
     void Promise.all([loadInbox(), loadNotes()]).finally(() => {
       if (alive) setListsReady(true);
     });

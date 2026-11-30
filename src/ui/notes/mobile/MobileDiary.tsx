@@ -22,9 +22,8 @@
  *   日期面板給 `backId`＝殼換 MSheet、跟本檔登記的那層合併（返回鍵按一次只關面板）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useUiStore } from "../../../store/uiStore";
-import { useNotesStore } from "../../../store/notesStore";
-import { addDays, dayKeyOf } from "../../../lib/date";
+import { attachmentEntityKey } from "../../../domain/attachments";
+import { extractNoteAttachmentIds } from "../../../domain/markdown";
 import {
   diaryEmptyText,
   fmtMonthDay,
@@ -33,14 +32,35 @@ import {
   toDiaryHit,
   weekdayZh,
 } from "../../../domain/notes";
-import { MobileDatePicker } from "../../common/MobileDatePicker";
+import { addDays, dayKeyOf } from "../../../lib/date";
+import { uuid } from "../../../lib/db";
+import { useAttachmentStore } from "../../../store/attachmentStore";
+import { useNotesStore } from "../../../store/notesStore";
+import { useUiStore } from "../../../store/uiStore";
+import { AttachmentCountBadge } from "../../common/attachments/AttachmentCountBadge";
 import { EmptyState } from "../../common/EmptyState";
+import { MobileDatePicker } from "../../common/MobileDatePicker";
 import { useBackLayer } from "../../mobile/backStack";
-import { useDiaryPickMarks } from "../useDiaryPickMarks";
-import { MobileDiaryStrip } from "./MobileDiaryStrip";
-import { MobileDiaryDraft, MobileDiaryEntry, type DraftHandle } from "./MobileDiaryEntry";
-import { IconLeft, IconPen, IconPlus, IconRight, IconSearch, IconX, highlight, useTodayKey } from "./mobileDiaryBits";
 import { openReportDaySpread } from "../../report/reportJumps";
+import { useDiaryPickMarks } from "../useDiaryPickMarks";
+import {
+  clearMobileDiaryDraftMemo,
+  MobileDiaryDraft,
+  MobileDiaryEntry,
+  type DraftHandle,
+} from "./MobileDiaryEntry";
+import { MobileDiaryStrip } from "./MobileDiaryStrip";
+import { IconLeft, IconPen, IconPlus, IconRight, IconSearch, IconX, highlight, useTodayKey } from "./mobileDiaryBits";
+
+function stripDiaryAttSyntax(body: string): string {
+  if (!body || !body.includes("ns-att://")) return body;
+  return body
+    .replace(/!\[([^\[\]\n]*)\]\(ns-att:\/\/[A-Za-z0-9_-]+\)/g, (_, alt: string) => {
+      const trimmed = alt.trim();
+      return trimmed && trimmed !== "相片" ? trimmed : "";
+    })
+    .replace(/\n{3,}/g, "\n\n");
+}
 
 export function MobileDiary() {
   const diaryDay = useNotesStore((s) => s.diaryDay);
@@ -57,6 +77,7 @@ export function MobileDiary() {
   const setDiaryQuery = useNotesStore((s) => s.setDiaryQuery);
   const openDiaryHit = useNotesStore((s) => s.openDiaryHit);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const attCounts = useAttachmentStore((s) => s.counts);
   const today = useTodayKey();
   // 剛翻日、新的一天還沒載回來時，store 裡仍是前一天的篇：只畫屬於這一天的（與桌機 NotesDiary 同法，免得閃一下）
   const entries = useMemo(() => allEntries.filter((n) => n.entry_date === diaryDay), [allEntries, diaryDay]);
@@ -73,23 +94,32 @@ export function MobileDiary() {
   const composing = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const draft = useRef<DraftHandle>({ title: "", body: "" });
+  const draftEntityId = useMemo(() => (draftOpen ? uuid() : ""), [draftOpen, diaryDay]);
   const scrollTo = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // 進頁：以 store 目前的日把資料補一次（切 tab 回來時別台可能已改過）
   useEffect(() => {
     const st = useNotesStore.getState();
+    void useAttachmentStore.getState().loadCounts("notes:note");
     void st.loadDiary();
     void st.loadMarks();
     return () => window.clearTimeout(timer.current);
   }, []);
 
-  /** 翻日前：草稿有字先存（store.setDiaryDay 會關草稿） */
+  /** 翻日前：草稿有字先存（store.setDiaryDay 會關草稿；一併傳入預配 id 確保內嵌相片附件對齊） */
   const leaveDay = async (go: () => void) => {
     const st = useNotesStore.getState();
     if (st.diaryDraftOpen && (draft.current.title.trim() || draft.current.body.trim())) {
-      const id = await st.saveDiaryDraft({ ...draft.current });
+      const cur = draft.current;
+      const id = await st.saveDiaryDraft({
+        id: cur.entityId,
+        title: cur.title,
+        body: cur.body,
+      });
       if (!id && useNotesStore.getState().diaryDraftOpen) return; // 存檔失敗：草稿留著、不翻
+      clearMobileDiaryDraftMemo();
+      draft.current = { title: "", body: "", entityId: uuid() };
     }
     go();
   };
@@ -230,13 +260,19 @@ export function MobileDiary() {
         ) : (
           <ul className="ns-notes-mdhits">
             {hits.map((n) => {
-              const h = toDiaryHit(n, 80);
+              const cleaned = n.body.includes("ns-att://") ? { ...n, body: stripDiaryAttSyntax(n.body) } : n;
+              const h = toDiaryHit(cleaned, 80);
               const back = isBackfilled(h.day, dayKeyOf(n.noted_at, dayStartHour));
+              const attCount = Math.max(
+                attCounts[attachmentEntityKey("notes:note", n.id)] ?? 0,
+                extractNoteAttachmentIds(n.body).length,
+              );
               return (
                 <li key={n.id}>
                   <button type="button" className="ns-notes-mdhit" onClick={() => openHit(n.id, h.day)}>
                     <span className="d">
                       {fmtShortDay(h.day)}（{weekdayZh(h.day)}）{back && <span className="bk">補記</span>}
+                      {attCount > 0 && <AttachmentCountBadge count={attCount} className="ns-notes-mdhit-att" />}
                     </span>
                     <span className="t">{highlight(h.title, hitQ)}</span>
                     {h.excerpt && <span className="x">{highlight(h.excerpt, hitQ)}</span>}
@@ -252,7 +288,13 @@ export function MobileDiary() {
             <MobileDiaryEntry key={n.id} n={n} today={today} />
           ))}
           {draftOpen ? (
-            <MobileDiaryDraft key={diaryDay} day={diaryDay} today={today} handle={draft} />
+            <MobileDiaryDraft
+              key={`${diaryDay}:${draftEntityId}`}
+              day={diaryDay}
+              today={today}
+              handle={draft}
+              initialEntityId={draftEntityId}
+            />
           ) : entries.length === 0 && !loading ? (
             <EmptyState
               tone="first"

@@ -27,11 +27,17 @@ export async function goNote(id: string): Promise<void> {
     st.selectInbox({ kind: "note", id });
     return;
   }
-  const q = st.notesQuery;
-  // 車次④ P5：節點篩選（underNode）也要清，否則要跳的那則可能不在清單裡
-  if (q.routeId || q.underNode || (q.query ?? "").trim())
-    await st.setNotesQuery({ ...q, routeId: undefined, underNode: undefined, query: "" });
-  else if (!st.notes.length) await st.loadNotes();
+  const hadTags = st.notesTagKeys.length > 0;
+  // 車次④ P5 ＋ v1.42 3A：路線、節點、關鍵字與 #荷札 篩選都要清，否則要跳的子頁面可能不在清單裡
+  if (hadTags) {
+    await st.setNotesTagKeys([]);
+  }
+  const qNow = useNotesStore.getState().notesQuery;
+  if (qNow.routeId || qNow.underNode || (qNow.query ?? "").trim()) {
+    await useNotesStore.getState().setNotesQuery({ ...qNow, routeId: undefined, underNode: undefined, query: "" });
+  } else if (!hadTags && !useNotesStore.getState().notes.length) {
+    await useNotesStore.getState().loadNotes();
+  }
   // 分頁：還沒載到那一則就往下載（最多 20 頁）
   for (let i = 0; i < 20; i++) {
     const s = useNotesStore.getState();
@@ -48,6 +54,7 @@ export async function goNote(id: string): Promise<void> {
     return;
   }
   s.setSection("notes");
+  s.expandNoteAncestors(id);
   s.selectNote(id);
 }
 

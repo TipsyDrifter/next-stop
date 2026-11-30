@@ -128,6 +128,8 @@ export const OUTBOX_FALLBACK_COLS: Readonly<Record<string, Readonly<Record<strin
     node_id: "掛載位置",
     inbox: "收件匣狀態",
     kind: "種類",
+    parent_id: "上層筆記",
+    sort_key: "順序",
   },
   tags: {
     name: "名稱",

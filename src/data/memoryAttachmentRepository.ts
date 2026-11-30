@@ -6,10 +6,10 @@
 import { nowUtcIso, uuid } from "../lib/db";
 import type { AddAttachmentInput, AttachmentRepository } from "./attachmentRepository";
 import {
-  MAX_ATTACHMENTS_PER_ENTITY,
   attachmentEntityKey,
   estimateAttachmentBytes,
   isAttachmentEntityType,
+  maxAttachmentsForEntity,
   mimeFromDataUrl,
   validateAttachmentCaption,
   validateAttachmentDataUrl,
@@ -170,6 +170,23 @@ export class MemoryAttachmentRepository implements AttachmentRepository {
     return list.sort(cmpRows);
   }
 
+  async listByIds(ids: readonly string[]): Promise<AttachmentRow[]> {
+    await this.ready();
+    if (!ids.length) return [];
+    const want = new Set<string>();
+    for (const raw of ids) {
+      const id = raw?.trim();
+      if (id) want.add(id);
+    }
+    if (!want.size) return [];
+    const list: AttachmentRow[] = [];
+    for (const id of want) {
+      const r = this.rows.get(id);
+      if (r && isAlive(r)) list.push(clone(r));
+    }
+    return list.sort(cmpRows);
+  }
+
   async getAttachment(id: string, opts?: { withDeleted?: boolean }): Promise<AttachmentRow | null> {
     await this.ready();
     const r = this.rows.get(id);
@@ -198,8 +215,9 @@ export class MemoryAttachmentRepository implements AttachmentRepository {
     const existing = Array.from(this.rows.values()).filter(
       (r) => isAlive(r) && r.entity_type === input.entityType && r.entity_id === entityId,
     );
-    if (existing.length >= MAX_ATTACHMENTS_PER_ENTITY) {
-      throw new RangeError(`每筆紀錄最多附加 ${MAX_ATTACHMENTS_PER_ENTITY} 張相片`);
+    const cap = maxAttachmentsForEntity(input.entityType);
+    if (existing.length >= cap) {
+      throw new RangeError(`每筆紀錄最多附加 ${cap} 張相片`);
     }
     const maxPos = existing.reduce((m, r) => Math.max(m, r.position), -1);
     const now = nowUtcIso();

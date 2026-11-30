@@ -3,10 +3,12 @@
  * 真機走 `SqliteAttachmentRepository`；`?mock=1` 走 `MemoryAttachmentRepository`。
  */
 import { MOCK_MODE, WIPED_MODE } from "./index";
-import type { AttachmentRepository } from "./attachmentRepository";
+import type { AddAttachmentInput, AttachmentRepository } from "./attachmentRepository";
 import { SqliteAttachmentRepository } from "./sqliteAttachmentRepository";
 import { MemoryAttachmentRepository, type DemoAttachmentTargets } from "./memoryAttachmentRepository";
 import { addDays, dayWindow, todayKey } from "../lib/date";
+
+export type { AddAttachmentInput, AttachmentRepository };
 
 async function resolveMockDemoTargets(): Promise<DemoAttachmentTargets> {
   const out: DemoAttachmentTargets = {};
