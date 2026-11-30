@@ -16,6 +16,7 @@ import {
   sortRouteTreeNodes,
   type RouteTreeNode,
   type RouteTreeNodeKind,
+  type StatsDailyAvgInfo,
   type StatsResult,
 } from "../../../domain/timetableStats";
 import { TT_TEXT } from "../../../store/timetableStore";
@@ -65,6 +66,7 @@ function RouteTreeRows({
   depth,
   rec,
   desktop,
+  dailyAvg,
   openNodes,
   onToggleNode,
 }: {
@@ -72,11 +74,14 @@ function RouteTreeRows({
   depth: number;
   rec: number;
   desktop: boolean;
+  dailyAvg: StatsDailyAvgInfo;
   openNodes: Record<string, boolean>;
   onToggleNode: (id: string) => void;
 }) {
   const T = TT_TEXT.statsUi;
   const shell = desktop ? "desktop" : "mobile";
+  const showAvg = dailyAvg.isMultiDay;
+  const denom = dailyAvg.elapsedDays;
 
   return (
     <>
@@ -123,9 +128,14 @@ function RouteTreeRows({
                   <span>{tn.name}</span>
                 </span>
               )}
-              <span className="ns-tt-stats-rv ns-tt-num">
-                {fmtDur(tn.ms)}
-                <em className="ns-tt-stats-rc">· {T.countTimes(tn.count)}</em>
+              <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                <span className="ns-tt-stats-rv-line">
+                  {fmtDur(tn.ms)}
+                  <em className="ns-tt-stats-rc">· {T.countTimes(tn.count)}</em>
+                </span>
+                {showAvg && (
+                  <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(tn.ms / denom))}</small>
+                )}
               </span>
               <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(tn.ms, rec)}</span>
               <span className="ns-tt-stats-rd ns-tt-num">
@@ -152,6 +162,7 @@ function RouteTreeRows({
                   depth={depth + 1}
                   rec={rec}
                   desktop={desktop}
+                  dailyAvg={dailyAvg}
                   openNodes={openNodes}
                   onToggleNode={onToggleNode}
                 />
@@ -177,6 +188,8 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
   const T = TT_TEXT.statsUi;
   const rec = r.cur.recordedMs;
   const shell = desktop ? "desktop" : "mobile";
+  const showAvg = r.dailyAvg.isMultiDay;
+  const denom = r.dailyAvg.elapsedDays;
 
   const sortedRoutes = useMemo(() => sortRouteShares(r.routes, sortBy), [r.routes, sortBy]);
 
@@ -294,9 +307,14 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                     <span>{name}</span>
                   </span>
                 )}
-                <span className="ns-tt-stats-rv ns-tt-num">
-                  {fmtDur(row.ms)}
-                  <em className="ns-tt-stats-rc">· {T.countTimes(row.count)}</em>
+                <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                  <span className="ns-tt-stats-rv-line">
+                    {fmtDur(row.ms)}
+                    <em className="ns-tt-stats-rc">· {T.countTimes(row.count)}</em>
+                  </span>
+                  {showAvg && (
+                    <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(row.ms / denom))}</small>
+                  )}
                 </span>
                 <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(row.ms, rec)}</span>
                 <span className="ns-tt-stats-rd ns-tt-num">
@@ -323,6 +341,7 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                     depth={1}
                     rec={rec}
                     desktop={desktop}
+                    dailyAvg={r.dailyAvg}
                     openNodes={openNodes}
                     onToggleNode={toggleNode}
                   />

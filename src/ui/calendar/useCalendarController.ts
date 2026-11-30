@@ -116,6 +116,13 @@ export interface CalendarControllerApi {
    * 年份夾在 1970–2100、月份夾在 1–12（呼叫端不必自己夾）。
    */
   jumpTo(year: number, month: number): void;
+  /**
+   * 跳到指定週（v1.40 D-1.40-3）：週／時段視圖直接切到所選那一週，不強制拉回該月 1 日。
+   * 年份夾在 1970–2100。
+   */
+  jumpToWeek(weekStartKey: string): void;
+  /** 全域每週起始星期（0＝週日，1＝週一） */
+  firstDow: 0 | 1;
   /** 回到今天所在的月／週，並選取今天 */
   goToday(): void;
   /** 這個視圖要載的資料區間（月＝1 日～月底；週＝一～日） */
@@ -456,6 +463,29 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   }, [view]);
 
   /**
+   * 跳到指定週（v1.40 D-1.40-3）：直接把錨點日落到所選週的週首（不強制拉回月初 1 日）。
+   */
+  const jumpToWeek = useCallback(
+    (weekStartKey: string) => {
+      const rawYear = Number(weekStartKey.slice(0, 4));
+      const y = clamp(Math.round(rawYear), YEAR_MIN, YEAR_MAX);
+      const target =
+        y === rawYear
+          ? weekStartKey
+          : `${String(y).padStart(4, "0")}${weekStartKey.slice(4)}`;
+      setPopTarget(null);
+      setTipTarget(null);
+      if (view === "stream") {
+        requestScroll(target);
+        return;
+      }
+      setAnchor(target);
+      setSelectedDay(null);
+    },
+    [view],
+  );
+
+  /**
    * Ctrl+←→（±1 月）／Ctrl+↑↓（±1 年）——**月／年為單位，兩個視圖同語義**（拍板文字）。
    * 與 `jumpTo` 不同的是這裡保留日數（1/31 → 2/28 由 clampToMonth 夾），週視圖才會落在「下個月的同一天那一週」
    * 而不是每次都被拉回月初。年份出界就原地不動（不靜默繞回 1970）。
@@ -621,6 +651,8 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
     cursor,
     go,
     jumpTo,
+    jumpToWeek,
+    firstDow,
     goToday,
     range,
     days,

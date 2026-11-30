@@ -52,9 +52,16 @@ import { DayPopover } from "./DayPopover";
 import { DueTip } from "./DueTip";
 import { MonthGrid } from "./MonthGrid";
 import { MonthMarginNote, MonthStats } from "./MonthHeaderNotes";
-import { MonthJump } from "./MonthJump";
+import { PeriodJump } from "../common/periodJump/PeriodJump";
 import { WeekGrid } from "./WeekGrid";
-import { CalendarProvider, dateOf, useCalendarController, type CalendarViewMode } from "./useCalendarController";
+import {
+  CalendarProvider,
+  YEAR_MAX,
+  YEAR_MIN,
+  dateOf,
+  useCalendarController,
+  type CalendarViewMode,
+} from "./useCalendarController";
 import { useCalendarKeyboard } from "./useCalendarKeyboard";
 import { dismissOnBlankClick } from "../common/selection/desktopSelection";
 import "./calendar.css";
@@ -180,8 +187,18 @@ export function CalendarView() {
               <DateNav
                 unit={c.view === "month" ? "month" : "week"}
                 label={c.view === "month" ? "翻月份" : "翻週"}
-                // 標題＝月／年快速跳轉的入口（⑤-b 追加 1）；說明掛在字上（DateNav 的標題鈕不收 title）
-                title={<span title={`跳到其他月份（${capsOfHotkey("calendar.month.prev")} ${capsOfHotkey("calendar.month.next")} 換月・${capsOfHotkey("calendar.year.prev")} ${capsOfHotkey("calendar.year.next")} 換年）`}>{titleText}</span>}
+                // 標題＝月／週快速跳轉入口（v1.40 D-1.40-3：週／時段視圖直接開精準選週面板，不再強制回月初 1 日）
+                title={
+                  <span
+                    title={
+                      week
+                        ? `跳到指定週（${capsOfHotkey("calendar.month.prev")} ${capsOfHotkey("calendar.month.next")} 換月・${capsOfHotkey("calendar.year.prev")} ${capsOfHotkey("calendar.year.next")} 換年）`
+                        : `跳到其他月份（${capsOfHotkey("calendar.month.prev")} ${capsOfHotkey("calendar.month.next")} 換月・${capsOfHotkey("calendar.year.prev")} ${capsOfHotkey("calendar.year.next")} 換年）`
+                    }
+                  >
+                    {titleText}
+                  </span>
+                }
                 onPrev={() => c.go(-1)}
                 onNext={() => c.go(1)}
                 // 換年（磨光⑤ K4、D-主-60）：月、週才有「« »」；時段、串流不加（串流按週捲）
@@ -285,8 +302,37 @@ export function CalendarView() {
         )}
         {/* 〆 hover 明細（WP5 填內容） */}
         {c.tipTarget && <DueTip day={c.tipTarget.day} anchor={c.tipTarget.anchor} />}
-        {/* 月／年快速跳轉小卡（⑤-b 追加 1；錨＝DateNav 的標題鈕） */}
-        {c.jumpOpen && <MonthJump anchor={c.jumpAnchor} />}
+        {/* 期間快速跳轉（v1.40 D-1.40-3：月／串流選月份、週／時段選整週） */}
+        {c.jumpOpen &&
+          (weekView || timeView ? (
+            <PeriodJump
+              unit="week"
+              anchor={c.jumpAnchor}
+              value={c.cursor}
+              today={c.today}
+              weekStart={c.firstDow}
+              minDate={`${YEAR_MIN}-01-01`}
+              maxDate={`${YEAR_MAX}-12-31`}
+              onPickWeek={(wk) => c.jumpToWeek(wk)}
+              onToday={c.goToday}
+              onClose={c.closeJump}
+              shell="desktop"
+            />
+          ) : (
+            <PeriodJump
+              unit="month"
+              anchor={c.jumpAnchor}
+              value={c.cursor.slice(0, 7)}
+              currentMonth={c.today.slice(0, 7)}
+              today={c.today}
+              minMonth={`${YEAR_MIN}-01`}
+              maxMonth={`${YEAR_MAX}-12`}
+              onPickMonth={(ym) => c.jumpTo(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)))}
+              onToday={c.goToday}
+              onClose={c.closeJump}
+              shell="desktop"
+            />
+          ))}
       </CalendarProvider>
     </section>
   );

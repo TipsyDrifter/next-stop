@@ -11,7 +11,7 @@ import { fmtDur } from "../../../domain/timetable";
 import { type StatsResult } from "../../../domain/timetableStats";
 import { TT_TEXT } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
-import { catColor, trendLabel, trendTick, useCatById, useTagNameOf } from "./format";
+import { catColor, trendLabel, trendNoteText, trendTick, useCatById, useTagNameOf } from "./format";
 import { MiniBar } from "./parts";
 import { stackOf, stackOrder, type SegGroup } from "./stack";
 
@@ -53,7 +53,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
   useEffect(() => {
     setPicked(null);
     setHover(null);
-  }, [r.period, r.key, filter, tagKey]);
+  }, [r.mode, r.key, r.endKey, filter, tagKey]);
 
   const order = stackOrder(r.groups);
   const stacks: SegGroup[][] =
@@ -78,7 +78,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
   const slot = n ? iw / n : 0;
   const bw = Math.min(26, slot * 0.62);
   const y = (v: number): number => padT + ih - (v / top) * ih;
-  const every = !desktop && r.period === "day" ? 2 : 1;
+  const every = !desktop && n > 10 ? Math.max(2, Math.ceil(n / 8)) : n > 16 ? Math.ceil(n / 12) : 1;
 
   const grid: ReactNode[] = [];
   for (let v = 0; v <= top + 1; v += stepH * HOUR) {
@@ -139,7 +139,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
         {b.inProgress && acc > 0 && <line className="tr-live" x1={x - 4} x2={x + bw + 4} y1={yt - 5} y2={yt - 5} pointerEvents="none" />}
         {(n - 1 - i) % every === 0 && (
           <text className={"tr-x" + (b.isCurrent ? " is-cur" : "")} x={cx} y={H - 6} textAnchor="middle">
-            {trendTick(r.period, b.key)}
+            {trendTick(r.trendUnit, b.key)}
           </text>
         )}
       </g>
@@ -164,7 +164,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
     <section className="ns-tt-stats-card ns-tt-stats-trend">
       <div className="ns-tt-stats-ch">
         <h3>{T.trendTitle}</h3>
-        <span className="ns-tt-stats-ch-note">{T.trendNote(r.period)}</span>
+        <span className="ns-tt-stats-ch-note">{trendNoteText(r)}</span>
         {tagKey !== null && (
           <button type="button" className="ns-tt-stats-fchip is-tag" title={T.filterClear} onClick={() => setFilter(null)}>
             <i className={"ns-tt-stats-tglyph" + (tagRow && !tagRow.real ? " is-hollow" : "")} aria-hidden="true" />
@@ -187,7 +187,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
       {sb && (
         <div className="ns-tt-stats-tdet" aria-live="polite">
           <span className="ns-tt-stats-tlbl ns-tt-num">
-            {trendLabel(r.period, sb.key)}
+            {trendLabel(r.trendUnit, sb.key)}
             {sb.inProgress && <em>{T.toNow}</em>}
           </span>
           <b className="ns-tt-num ns-tt-stats-tsum">{fmtDur(totals[sel] ?? 0)}</b>

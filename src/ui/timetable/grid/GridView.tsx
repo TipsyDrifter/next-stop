@@ -29,6 +29,7 @@ import { useTimetableGridStore, type GridSel } from "../../../store/timetableGri
 import { useUiStore } from "../../../store/uiStore";
 import { addDays } from "../../../lib/date";
 import { DateNav } from "../../common/DateNav";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { DaySummary } from "../parts/DaySummary";
 import { DnTitle } from "../parts/DateNavTitle";
 import { SCHED_UI, mdw } from "../schedule/scheduleModel";
@@ -77,12 +78,15 @@ function GridNav({ day, read }: { day: GridDay; read: ReactNode }) {
   const setDayKey = useTimetableStore((s) => s.setDayKey);
   const setCellMin = useTimetableGridStore((s) => s.setCellMin);
   const { dayKey, todayKey, isToday, isDesk } = day;
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
+  const jumpOpen = jumpAnchor !== null;
+  useEffect(() => {
+    setJumpAnchor(null);
+  }, [dayKey]);
   // 手機頂列橫向放不下「今天／昨天」小籤（‹ 日期 › ＋今天 chip ＋格子大小，360 寬量過）：日期留星期、小籤只在桌機
   const tag = !isDesk ? null : isToday ? TT_TEXT.schedToday : dayKey === addDays(todayKey, -1) ? SCHED_UI.yesterday : null;
   return (
     <div className="ns-tt-grid-nav ns-washi-strip">
-      {/* UI 丙-4 D9：‹ 日期 › ＋「回到今天」膠囊換共用 DateNav（兩殼都有「今天」chip；手機原本「點日期回今天」的替身退役）。
-          動作＝鍵盤 ←／→／T 的同一支 setDayKey；方眼照軸、不記未來 ⇒ 看今天時 › 停用 */}
       <DateNav
         className="ns-tt-dnav"
         title={<DnTitle text={mdw(dayKey)} tag={tag} />}
@@ -93,7 +97,21 @@ function GridNav({ day, read }: { day: GridDay; read: ReactNode }) {
           if (!isToday) void setDayKey(todayKey);
         }}
         isToday={isToday}
+        onTitle={(el) => setJumpAnchor((cur) => (cur ? null : el))}
+        titleExpanded={jumpOpen}
       />
+      {jumpOpen && (
+        <PeriodJump
+          unit="day"
+          anchor={jumpAnchor}
+          value={dayKey}
+          today={todayKey}
+          maxDate={todayKey}
+          onPickDay={(d) => void setDayKey(d)}
+          onClose={() => setJumpAnchor(null)}
+          backId="timetable.grid.jumpDay"
+        />
+      )}
       <span className={"ns-tt-grid-read" + (read ? " is-on" : "")} aria-live="polite">
         {read}
       </span>

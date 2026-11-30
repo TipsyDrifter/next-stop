@@ -159,3 +159,34 @@
   .ns-tk-ac-card { transition: none; }
   .ns-tk-ac-card:hover { transform: none; }
 }
+
+/* ═══ 五、v1.40 統計頁五段式期間選擇器（日｜週｜月｜年｜自訂）與日均／前期對比 ═══ */
+.ns-tk-st-pbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--color-line);
+}
+.ns-tk-st-psub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 30px; }
+.ns-tk-st-pspan {
+  font-family: var(--font-latin); font-size: var(--fs-xs); letter-spacing: .05em;
+  color: var(--color-ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ns-tk-st-presets { display: inline-flex; align-items: center; gap: 6px; }
+.ns-tk-st-datebtn {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ns-tk-st-tilde { color: var(--color-ink-faint); font-size: var(--fs-xs); user-select: none; }
+
+.ns-tk-st-top { flex-wrap: wrap; }
+.ns-tk-st-over { flex-wrap: wrap; row-gap: 6px; }
+.ns-tk-st-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  padding: 0 0 3px 10px; font-size: var(--fs-xs); letter-spacing: .06em; color: var(--color-ink-faint);
+}
+.ns-tk-st-meta b {
+  font-family: var(--font-display); font-weight: 600; color: var(--color-ink-soft); font-variant-numeric: tabular-nums;
+}
+.ns-tk-st-meta .sub { font-size: var(--fs-micro); color: var(--color-ink-faint); }
+.ns-tk-st-trend .tr-sub {
+  font-family: var(--font-body); font-size: var(--fs-micro); letter-spacing: .02em; fill: var(--color-ink-faint); opacity: .82;
+}

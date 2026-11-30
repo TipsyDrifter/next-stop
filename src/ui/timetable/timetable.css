@@ -3176,3 +3176,245 @@ button.ns-tt-dock-cat:active { background: color-mix(in srgb, var(--accent) 16%,
 [data-shell="mobile"] .ns-tt-stats-pbar.ns-washi-strip { padding: 6px 10px; }
 .ns-tt-grid-nav.ns-washi-strip { padding: var(--sp-1) 10px; }
 .ns-tt-grid.is-phone .ns-tt-grid-nav.ns-washi-strip .ns-tt-grid-read { inset: 0; }
+
+/* ═══ v1.40 B 線（D-1.40-4／回饋 12 ＆ 回饋 13）：彩色圓牌階層挑選器 ＆ 溫和一鍵「確認到站時刻」 ═══ */
+
+/* 1. 路線樹內節點種類小章（對齊 AttachPicker：支／列／廂虛線圓、票實線圓） */
+.ns-tt-node-kind {
+  width: 18px; height: 18px; flex: none; border-radius: var(--radius-pill);
+  border: 1.2px dashed currentColor;
+  display: inline-grid; place-items: center; line-height: 1;
+  font-family: var(--font-display); font-weight: 600; font-size: var(--fs-micro);
+}
+.ns-tt-node-kind.is-ticket { border-style: solid; }
+[data-shell="mobile"] .ns-tt-node-kind { width: 20px; height: 20px; }
+
+.ns-tt-roundel.is-add,
+[data-theme="dark"] .ns-tt-roundel.is-add {
+  border: 1px dashed var(--accent); color: var(--accent); background: var(--sel-bg);
+  font-family: var(--font-body); font-weight: 500; font-size: var(--fs-sm);
+}
+
+/* 2. LinkPicker 幹線膠囊、幹線分組標頭與路線階層展開樹 */
+.ns-tt-link-linechips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1);
+  margin: var(--sp-1) 0 var(--sp-2);
+}
+.ns-tt-link-rtgroups {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+}
+.ns-tt-link-rtgrp {
+  display: flex; flex-direction: column; gap: 2px;
+}
+.ns-tt-link-rtgrp + .ns-tt-link-rtgrp {
+  margin-top: var(--sp-1); padding-top: var(--sp-1);
+  border-top: 1px dashed var(--color-line);
+}
+.ns-tt-link-linehead {
+  padding: var(--sp-1) var(--sp-2) 2px;
+  font-size: var(--fs-micro); font-weight: 500; letter-spacing: .14em;
+  color: var(--color-ink-faint);
+}
+.ns-tt-link-rtwrap {
+  display: flex; flex-direction: column;
+}
+.ns-tt-link-rtrow {
+  display: flex; align-items: stretch; gap: 2px;
+  border: 1px solid transparent; border-radius: var(--radius-card);
+  transition: background var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft);
+}
+.ns-tt-link-rtrow:hover { background: var(--hover-bg); }
+.ns-tt-link-rtrow.is-on { border-color: var(--sel-fg); background: var(--sel-bg); }
+.ns-tt-link-rtmain {
+  flex: 1; min-width: 0; min-height: 42px;
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 0; border-radius: var(--radius-card) 0 0 var(--radius-card); background: transparent;
+  font-family: inherit; font-size: var(--fs-body); color: var(--color-ink); text-align: left; cursor: pointer;
+}
+[data-shell="mobile"] .ns-tt-link-rtmain { min-height: 46px; }
+.ns-tt-link-rtmain:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ns-tt-link-rtname {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: .04em;
+}
+.ns-tt-link-rthint {
+  flex: none; font-size: var(--fs-micro); letter-spacing: .08em; color: var(--color-ink-faint);
+}
+.ns-tt-link-rtrow.is-on .ns-tt-link-rthint { color: var(--sel-fg); font-weight: 500; }
+.ns-tt-link-rtexp {
+  flex: none; width: 36px; min-height: 42px;
+  display: grid; place-items: center;
+  border: 0; border-left: 1px dashed var(--color-line);
+  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  background: transparent; color: var(--color-ink-faint); font-size: var(--fs-sm); cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+[data-shell="mobile"] .ns-tt-link-rtexp { width: 44px; min-height: 46px; }
+.ns-tt-link-rtexp:hover,
+.ns-tt-link-rtexp.is-open { color: var(--accent); background: var(--sel-bg); }
+.ns-tt-link-rtexp:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+
+.ns-tt-link-tree {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 2px 0 var(--sp-2) var(--sp-3); padding-left: var(--sp-2);
+  border-left: 1px dashed var(--color-dash);
+}
+.ns-tt-link-tnode {
+  width: 100%; min-height: 36px;
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent; border-radius: var(--radius-ctl); background: transparent;
+  font-family: inherit; font-size: var(--fs-ui); color: var(--color-ink); text-align: left; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft);
+}
+[data-shell="mobile"] .ns-tt-link-tnode { min-height: 44px; }
+.ns-tt-link-tnode:hover { background: var(--hover-bg); }
+.ns-tt-link-tnode:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ns-tt-link-tnode.is-on { border-color: var(--sel-fg); background: var(--sel-bg); }
+.ns-tt-link-tnode.is-settled .ns-tt-link-tnode-nm { color: var(--color-ink-soft); }
+.ns-tt-link-tnode-nm {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: .03em;
+}
+.ns-tt-link-tree-empty {
+  padding: var(--sp-2); font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .06em;
+}
+.ns-tt-link-tree-more {
+  align-self: flex-start; margin: 2px 0 2px var(--sp-2); padding: 2px var(--sp-2);
+  min-height: var(--ctl-h-sm);
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-ctl); background: transparent;
+  font-family: inherit; font-size: var(--fs-xs); color: var(--color-ink-faint); cursor: pointer;
+}
+.ns-tt-link-tree-more:hover { border-color: var(--accent); color: var(--color-ink); }
+
+/* 3. RoutePickerField ／ RouteScopePicker（PlanPanel、AdhocPanel、GoalPanel、TopicPanel 共用） */
+.ns-tt-rtfield-btn {
+  width: 100%; min-width: 0; min-height: var(--ctl-h);
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-card);
+  background: transparent; font-family: inherit; font-size: var(--fs-ui); color: var(--color-ink);
+  text-align: left; cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+[data-shell="mobile"] .ns-tt-rtfield-btn { min-height: 44px; }
+.ns-tt-rtfield-btn:hover:not(:disabled),
+.ns-tt-rtfield-btn.is-open { border-style: solid; border-color: var(--accent); background: var(--sel-bg); }
+.ns-tt-rtfield-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ns-tt-rtfield-btn:disabled { opacity: var(--disabled); cursor: not-allowed; }
+.ns-tt-rtfield-btn.is-empty .ns-tt-rtfield-txt { color: var(--color-ink-soft); }
+.ns-tt-rtfield-txt {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: .04em;
+}
+.ns-tt-rtfield-chev { flex: none; font-size: var(--fs-xs); color: var(--color-ink-faint); }
+
+.ns-tt-rtpop {
+  position: fixed; z-index: 90;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: var(--sp-2);
+  background: linear-gradient(var(--float-bg), var(--float-bg)), var(--color-paper);
+}
+.ns-tt-rtpop.is-wide { max-width: min(420px, calc(100vw - 24px)); }
+.ns-tt-rtpop-body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.ns-tt-rtpop-search {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-height: var(--ctl-input); padding: 0 var(--sp-2);
+  border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  color: var(--color-ink-faint); background: transparent;
+}
+.ns-tt-rtpop-search:focus-within { border-color: var(--accent); color: var(--color-ink); }
+.ns-tt-rtpop-search > input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  font-family: inherit; font-size: var(--fs-ui); color: var(--color-ink);
+}
+.ns-tt-rtpop-search > input::placeholder { color: var(--color-ink-faint); }
+[data-shell="mobile"] .ns-tt-rtpop-search > input { font-size: var(--fs-h3); }
+.ns-tt-rtpop-scroll {
+  max-height: 280px; overflow-y: auto; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: 2px;
+}
+[data-shell="mobile"] .ns-tt-rtpop-scroll { max-height: none; }
+.ns-tt-rtpop-opt {
+  width: 100%; min-height: var(--row-menu);
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent; border-radius: var(--radius-ctl); background: transparent;
+  font-family: inherit; font-size: var(--fs-ui); color: var(--color-ink); text-align: left; cursor: pointer;
+}
+.ns-tt-rtpop-opt.is-branch { padding-left: calc(var(--sp-4) + var(--sp-2)); }
+.ns-tt-rtpop-opt:hover { background: var(--hover-bg); }
+.ns-tt-rtpop-opt:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ns-tt-rtpop-opt.is-on { border-color: var(--sel-fg); background: var(--sel-bg); }
+.ns-tt-rtpop-nm {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: .03em;
+}
+.ns-tt-rtpop-sub { flex: none; font-size: var(--fs-micro); color: var(--color-ink-faint); letter-spacing: .06em; }
+.ns-tt-rtpop-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  padding-top: var(--sp-2); border-top: 1px dashed var(--color-line);
+}
+.ns-tt-rtpop-count { font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .06em; }
+
+.ns-tt-scope-picker { display: flex; flex-direction: column; gap: var(--sp-2); width: 100%; min-width: 0; }
+.ns-tt-scope-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.ns-tt-link-rk.ns-tt-scope-chip {
+  min-height: 34px; padding: 2px var(--sp-2); max-width: 100%;
+}
+[data-shell="mobile"] .ns-tt-link-rk.ns-tt-scope-chip { min-height: 40px; }
+
+/* 4. LongRunPanel（「確認到站時刻」兩段式溫和一鍵版） */
+.ns-tt-panel-longrun { gap: var(--sp-2); }
+.ns-tt-lr-keep {
+  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--stamp-ink); border-radius: var(--radius-card);
+  background: var(--stamp-ink); color: var(--color-on-ink);
+  box-shadow: var(--shadow-card);
+  font-family: inherit; text-align: left; cursor: pointer;
+  transition: box-shadow var(--dur-fast) var(--ease-soft), transform var(--dur-fast) var(--ease-soft);
+}
+.ns-tt-lr-keep:hover { box-shadow: var(--shadow-card-hover); }
+.ns-tt-lr-keep:active { transform: scale(.99); }
+.ns-tt-lr-keep:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.ns-tt-lr-keep-main {
+  display: flex; align-items: center; gap: var(--sp-2);
+  font-size: var(--fs-body); font-weight: 500; letter-spacing: .08em;
+}
+.ns-tt-lr-keep-check { font-weight: 700; }
+.ns-tt-lr-keep-sub {
+  padding-left: calc(1em + var(--sp-2));
+  font-size: var(--fs-xs); letter-spacing: .04em; opacity: .85;
+}
+.ns-tt-lr-div {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-micro); letter-spacing: .16em; color: var(--color-ink-faint);
+}
+.ns-tt-lr-div::after { content: ""; flex: 1; border-top: 1px dashed var(--color-dash); }
+.ns-btn.ns-tt-lr-gap {
+  width: 100%; min-height: 40px;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3); margin-top: 2px;
+}
+[data-shell="mobile"] .ns-btn.ns-tt-lr-gap { min-height: 46px; }
+.ns-tt-lr-gap-main { font-size: var(--fs-ui); color: var(--color-ink); letter-spacing: .06em; }
+.ns-tt-lr-gap-sub { font-size: var(--fs-micro); color: var(--color-ink-faint); letter-spacing: .06em; }
+.ns-tt-lr-catsec {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+  margin-top: var(--sp-1); padding-top: var(--sp-2);
+  border-top: 1px dashed var(--color-line);
+}
+.ns-tt-lr-catlbl {
+  font-size: var(--fs-xs); letter-spacing: .08em; color: var(--color-ink-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns-tt-link-rtrow,
+  .ns-tt-link-rtexp,
+  .ns-tt-link-tnode,
+  .ns-tt-rtfield-btn,
+  .ns-tt-lr-keep { transition: none; }
+}

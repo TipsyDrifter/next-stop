@@ -37,6 +37,28 @@ import { addDays, dayWindow, toDateKey, todayKey } from "../lib/date.ts";
 /* ───────────────────────── 1. 型別 ───────────────────────── */
 
 export type StatsPeriod = "day" | "week" | "month";
+/** v1.40 D-1.40-4：時刻表統計頁可翻期的四種尺度（含年） */
+export type TimetableStatsStepMode = StatsPeriod | "year";
+/** v1.40 D-1.40-4：時刻表統計頁完整五段期間模式（日｜週｜月｜年｜自訂） */
+export type TimetableStatsMode = TimetableStatsStepMode | "custom";
+/** 自訂區間（含頭含尾，日界線日 `YYYY-MM-DD`） */
+export interface CustomStatsRange {
+  from: string;
+  to: string;
+}
+/** 趨勢直條的粒度（自訂區間依天數自動選日／週／月） */
+export type TrendGranularity = "day" | "week" | "month" | "year";
+/** v1.40 D-1.40-4 回饋 9：多日期間的日均分母資訊 */
+export interface StatsDailyAvgInfo {
+  /** 是否為多日期間（`day` 或自訂同日 1 天時為 `false`） */
+  isMultiDay: boolean;
+  /** 該期間完整總天數（至少 1） */
+  totalDays: number;
+  /** 計算日均的分母天數：已結束期間＝`totalDays`；進行中期間＝起日算至業務今日已過天數（至少 1） */
+  elapsedDays: number;
+  /** 是否為包含業務今日的進行中多日期間（顯示「按已過 N 日計」） */
+  isOngoingPartial: boolean;
+}
 /** 期間型態（D-時-42 修訂）：day／week／month＝週期重複；since＝從某天起；until＝到某天為止；range＝單一區間 */
 export type GoalPeriod = StatsPeriod | "since" | "until" | "range";
 export type GoalDirection = "atLeast" | "atMost";
@@ -615,50 +637,118 @@ function monthFirstKey(key: string): string {
   return key.slice(0, 7) + "-01";
 }
 
+function yearFirstKey(key: string): string {
+  return key.slice(0, 4) + "-01-01";
+}
+
 function addMonthsKey(firstKey: string, n: number): string {
   const y = Number(firstKey.slice(0, 4));
   const m = Number(firstKey.slice(5, 7));
   return toDateKey(new Date(y, m - 1 + n, 1));
 }
 
+function addYearsKey(firstKey: string, n: number): string {
+  const y = Number(firstKey.slice(0, 4)) + n;
+  return `${String(y).padStart(4, "0")}-01-01`;
+}
+
+function utcDayIndex(key: string): number {
+  const y = Number(key.slice(0, 4));
+  const m = Number(key.slice(5, 7));
+  const d = Number(key.slice(8, 10));
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+/** 兩個日界線日（含頭含尾）跨越的天數，至少為 1 */
+export function daySpanCount(fromKey: string, toKey: string): number {
+  if (toKey < fromKey) return 1;
+  return Math.max(1, utcDayIndex(toKey) - utcDayIndex(fromKey) + 1);
+}
+
+/**
+ * v1.40 D-1.40-4 回饋 9：計算多日期間的日均分母與進行中狀態（純函式）。
+ * - 單日（`mode === "day"` 或 `totalDays <= 1`）：`isMultiDay: false`（不重複顯示日均）。
+ * - 已結束的過去期間（`toKeyInclusive < todayKeyStr`）：分母＝`totalDays`，`isOngoingPartial: false`。
+ * - 包含業務今日的進行中期間（`fromKey <= todayKeyStr <= toKeyInclusive`）：分母＝`max(1, daySpanCount(fromKey, todayKeyStr))`，`isOngoingPartial: true`。
+ */
+export function computeStatsDailyAvg(
+  mode: TimetableStatsMode,
+  fromKey: string,
+  toKeyInclusive: string,
+  todayKeyStr: string,
+): StatsDailyAvgInfo {
+  const totalDays = daySpanCount(fromKey, toKeyInclusive);
+  if (mode === "day" || totalDays <= 1) {
+    return { isMultiDay: false, totalDays: 1, elapsedDays: 1, isOngoingPartial: false };
+  }
+  if (todayKeyStr < fromKey) {
+    return { isMultiDay: true, totalDays, elapsedDays: 1, isOngoingPartial: false };
+  }
+  if (todayKeyStr <= toKeyInclusive) {
+    const elapsedDays = Math.max(1, daySpanCount(fromKey, todayKeyStr));
+    return { isMultiDay: true, totalDays, elapsedDays, isOngoingPartial: elapsedDays < totalDays };
+  }
+  return { isMultiDay: true, totalDays, elapsedDays: totalDays, isOngoingPartial: false };
+}
+
+/** 正規化自訂區間：確保合法日期、`from <= to`、且迄日不超過業務今日 `today` */
+export function normalizeCustomStatsRange(
+  raw: CustomStatsRange | undefined,
+  today: string,
+): CustomStatsRange {
+  let from = raw && isRealDateKey(raw.from) ? raw.from : addDays(today, -6);
+  let to = raw && isRealDateKey(raw.to) ? raw.to : today;
+  if (to > today) to = today;
+  if (from > today) from = today;
+  if (from > to) {
+    const tmp = from;
+    from = to;
+    to = tmp;
+  }
+  return { from, to };
+}
+
 /** 該日界線日所在的期的第一天 */
-function periodFirstKey(p: StatsPeriod, dateKey: string, weekStart: 0 | 1): string {
+function periodFirstKey(p: TimetableStatsStepMode, dateKey: string, weekStart: 0 | 1): string {
   if (p === "day") return dateKey;
   if (p === "week") return weekStartKey(dateKey, weekStart);
+  if (p === "year") return yearFirstKey(dateKey);
   return monthFirstKey(dateKey);
 }
 
-function nextPeriodFirstKey(p: StatsPeriod, firstKey: string): string {
+function nextPeriodFirstKey(p: TimetableStatsStepMode, firstKey: string): string {
   if (p === "day") return addDays(firstKey, 1);
   if (p === "week") return addDays(firstKey, 7);
+  if (p === "year") return addYearsKey(firstKey, 1);
   return addMonthsKey(firstKey, 1);
 }
 
 const startMsOfKey = (key: string, h: number): number => msOf(dayWindow(key, h).start);
 
 /**
- * 期的窗（0-9）：日＝日界線日；週＝`weekStartKey` 起 7 天；月＝當月 1 日起到下月 1 日。
+ * 期的窗（0-9）：日＝日界線日；週＝`weekStartKey` 起 7 天；月＝當月 1 日起到下月 1 日；年＝當年 1/1 到隔年 1/1。
  * 窗是整期 `[start, end)`；「有效段」（`min(end, now)`）由 `windowTotals` 套。
  */
-export function periodWindow(p: StatsPeriod, dateKey: string, h: number, weekStart: 0 | 1): PeriodWindow {
+export function periodWindow(p: TimetableStatsStepMode, dateKey: string, h: number, weekStart: 0 | 1): PeriodWindow {
   const key = periodFirstKey(p, dateKey, weekStart);
   return { key, start: startMsOfKey(key, h), end: startMsOfKey(nextPeriodFirstKey(p, key), h) };
 }
 
 /** 前後翻 `delta` 期；回新的期的第一天（`key` 沒對齊期的開頭也行，先對齊） */
-export function shiftPeriod(p: StatsPeriod, key: string, delta: number, weekStart: 0 | 1): string {
+export function shiftPeriod(p: TimetableStatsStepMode, key: string, delta: number, weekStart: 0 | 1): string {
   const first = periodFirstKey(p, key, weekStart);
   if (p === "day") return addDays(first, delta);
   if (p === "week") return addDays(first, 7 * delta);
+  if (p === "year") return addYearsKey(first, delta);
   return addMonthsKey(first, delta);
 }
 
 /**
  * 環比的上期窗（D-時-45）：本期進行中（`now` 落在窗內）⇒ 上期取「上期開始 ＋ (now − 本期開始)」為截止，夾在上期結尾
- * （月份天數不同時一樣用經過的毫秒數，夾到上月月底），`compare:"sameSpan"`；本期已過完（或還沒開始）⇒ 上期整期，`"whole"`。
+ * （月份／年份天數不同時一樣用經過的毫秒數，夾到上期結尾），`compare:"sameSpan"`；本期已過完（或還沒開始）⇒ 上期整期，`"whole"`。
  */
 export function compareWindow(
-  p: StatsPeriod,
+  p: TimetableStatsStepMode,
   cur: PeriodWindow,
   now: number,
   h: number,
@@ -671,15 +761,60 @@ export function compareWindow(
   return { prev: { start: prev.start, end: prev.end }, compare: "whole" };
 }
 
-export const TREND_COUNT: Readonly<Record<StatsPeriod, number>> = { day: 14, week: 8, month: 6 };
+export const TREND_COUNT: Readonly<Record<TimetableStatsStepMode, number>> = { day: 14, week: 8, month: 6, year: 5 };
 
-/** 趨勢的各期第一天：日 14、週 8、月 6 個，由舊到新，最後一個＝key 所在的期 */
-export function trendKeys(p: StatsPeriod, key: string, weekStart: 0 | 1): string[] {
+/** 趨勢的各期第一天：日 14、週 8、月 6、年 5 個，由舊到新，最後一個＝key 所在的期 */
+export function trendKeys(p: TimetableStatsStepMode, key: string, weekStart: 0 | 1): string[] {
   const n = TREND_COUNT[p];
   const last = periodFirstKey(p, key, weekStart);
   const out: string[] = [];
   for (let i = n - 1; i >= 0; i--) out.push(shiftPeriod(p, last, -i, weekStart));
   return out;
+}
+
+/** 自訂區間的窗與等長前期環比窗 */
+export function customPeriodWindows(
+  range: CustomStatsRange,
+  now: number,
+  h: number,
+): {
+  cur: PeriodWindow;
+  endKey: string;
+  prevKey: string;
+  prevEndKey: string;
+  prev: { start: number; end: number };
+  compare: "sameSpan" | "whole";
+} {
+  const days = daySpanCount(range.from, range.to);
+  const cur: PeriodWindow = {
+    key: range.from,
+    start: startMsOfKey(range.from, h),
+    end: startMsOfKey(addDays(range.to, 1), h),
+  };
+  const prevKey = addDays(range.from, -days);
+  const prevEndKey = addDays(range.from, -1);
+  const prevFull = {
+    start: startMsOfKey(prevKey, h),
+    end: startMsOfKey(range.from, h),
+  };
+  if (now >= cur.start && now < cur.end) {
+    return {
+      cur,
+      endKey: range.to,
+      prevKey,
+      prevEndKey,
+      prev: { start: prevFull.start, end: Math.min(prevFull.end, prevFull.start + (now - cur.start)) },
+      compare: "sameSpan",
+    };
+  }
+  return {
+    cur,
+    endKey: range.to,
+    prevKey,
+    prevEndKey,
+    prev: prevFull,
+    compare: "whole",
+  };
 }
 
 /* ───────────────────────── 4. 碎塊、待確認、一個窗的數字 ───────────────────────── */
@@ -1029,8 +1164,15 @@ export type StatsTagRowInput = Omit<StatsTagRow, "count" | "prevCount"> & {
 
 export interface StatsResult {
   period: StatsPeriod;
+  /** v1.40 D-1.40-4：五段期間模式（日｜週｜月｜年｜自訂） */
+  mode: TimetableStatsMode;
   /** 正在看的期的第一天 */
   key: string;
+  /** 正在看的期的最後一天（含，YYYY-MM-DD） */
+  endKey: string;
+  /** 上一期比較窗的第一天與最後一天（含，YYYY-MM-DD） */
+  prevKey: string;
+  prevEndKey: string;
   window: PeriodWindow;
   /** 算的時候的「今天」（日界線日）與 now */
   todayKey: string;
@@ -1045,6 +1187,11 @@ export interface StatsResult {
   prev: WindowTotals;
   prevWindow: { start: number; end: number };
   compare: "sameSpan" | "whole";
+  /** v1.40 D-1.40-4 回饋 9：多日期間的日均分母與每日平均已記錄毫秒 */
+  dailyAvg: StatsDailyAvgInfo;
+  dailyAvgMs: number;
+  /** 趨勢直條粒度 */
+  trendUnit: TrendGranularity;
   groups: ShareGroup[];
   trend: TrendBar[];
   routes: RouteShare[];
@@ -1069,6 +1216,10 @@ export interface StatsInput {
   /** 沒封存的目標 */
   goals: readonly Goal[];
   period: StatsPeriod;
+  /** v1.40 D-1.40-4：五段期間模式（省略時等於 `period`，向下相容既有呼叫） */
+  mode?: TimetableStatsMode;
+  /** `mode === "custom"` 時的自訂區間 */
+  customRange?: CustomStatsRange;
   /** 正在看的期的第一天（或該期內任一天，會對齊） */
   key: string;
   now: number;
@@ -1092,9 +1243,28 @@ export interface StatsInput {
  * **不含目標**（評審 #4）：目標跟正在看的期無關，另用 `goalsFromMs` 算、另讀；since 目標起點可能是一年前，
  * 不能讓它把整段歷史（連同節點查詢）拉進每次翻期的重算。
  */
-export function statsFromMs(period: StatsPeriod, key: string, h: number, weekStart: 0 | 1): number {
+export function statsFromMs(period: TimetableStatsStepMode, key: string, h: number, weekStart: 0 | 1): number {
   const keys = trendKeys(period, key, weekStart);
   return periodWindow(period, keys[0], h, weekStart).start;
+}
+
+/** v1.40 D-1.40-4：涵蓋 `year` 與 `custom` 模式的資料查詢最早時間戳 */
+export function statsFromMsForMode(
+  mode: TimetableStatsMode,
+  key: string,
+  h: number,
+  weekStart: 0 | 1,
+  customRange?: CustomStatsRange,
+  todayStr?: string,
+): number {
+  if (mode === "custom") {
+    const fallbackToday = todayStr ?? key;
+    const norm = normalizeCustomStatsRange(customRange, fallbackToday);
+    const days = daySpanCount(norm.from, norm.to);
+    const prevKey = addDays(norm.from, -days);
+    return startMsOfKey(prevKey, h);
+  }
+  return statsFromMs(mode, key, h, weekStart);
 }
 
 /** 各目標要用到的最早時刻（週期重複＝上一整期的開頭、其餘＝有效窗的開頭）；沒有目標 ⇒ null */
@@ -1498,33 +1668,125 @@ function routeRows(
   return sortRouteShares(rows, "ms");
 }
 
-/** 一整頁統計的計算（純函式；效能量測的對象就是它裡面的 `windowTotals`） */
-export function buildStats(input: StatsInput): StatsResult {
-  const { spans, cats, period, now, h, weekStart } = input;
-  const cls = classifySpans(spans, now, input.thresholdMin);
-  const today = todayKey(h, new Date(now));
-  const curWin = periodWindow(period, input.key, h, weekStart);
-  const cmp = compareWindow(period, curWin, now, h, weekStart);
-  const cur = windowTotals(spans, cls, curWin, now, input.routeOf);
-  const prev = windowTotals(spans, cls, cmp.prev, now, input.routeOf);
+function endKeyOfStepMode(p: TimetableStatsStepMode, alignedFirstKey: string): string {
+  return addDays(nextPeriodFirstKey(p, alignedFirstKey), -1);
+}
 
-  const keys = trendKeys(period, curWin.key, weekStart);
-  const trend: TrendBar[] = keys.map((k, i) => {
-    const w = i === keys.length - 1 ? curWin : periodWindow(period, k, h, weekStart);
-    const t = i === keys.length - 1 ? cur : windowTotals(spans, cls, w, now, input.routeOf);
+function buildCustomTrend(
+  spans: readonly StatsSpan[],
+  cls: Classified,
+  cats: readonly TimeCategoryRow[],
+  range: CustomStatsRange,
+  curWin: PeriodWindow,
+  now: number,
+  h: number,
+  weekStart: 0 | 1,
+  routeOf: (s: StatsSpan) => string,
+): { trend: TrendBar[]; trendUnit: TrendGranularity } {
+  const days = daySpanCount(range.from, range.to);
+  const trendUnit: TrendGranularity = days <= 31 ? "day" : days <= 120 ? "week" : "month";
+  const bucketStarts: string[] = [];
+  if (trendUnit === "day") {
+    let cur = range.from;
+    let guard = 0;
+    while (cur <= range.to && guard++ < 40) {
+      bucketStarts.push(cur);
+      cur = addDays(cur, 1);
+    }
+  } else if (trendUnit === "week") {
+    let cur = weekStartKey(range.from, weekStart);
+    let guard = 0;
+    while (cur <= range.to && guard++ < 30) {
+      bucketStarts.push(cur);
+      cur = addDays(cur, 7);
+    }
+  } else {
+    let cur = monthFirstKey(range.from);
+    let guard = 0;
+    while (cur <= range.to && guard++ < 60) {
+      bucketStarts.push(cur);
+      cur = addMonthsKey(cur, 1);
+    }
+  }
+  const trend: TrendBar[] = bucketStarts.map((bk, i) => {
+    const rawW = periodWindow(trendUnit, bk, h, weekStart);
+    const start = Math.max(curWin.start, rawW.start);
+    const end = Math.min(curWin.end, rawW.end);
+    const t = windowTotals(spans, cls, { start, end }, now, routeOf);
     return {
-      key: w.key,
-      start: w.start,
-      end: w.end,
+      key: bk < range.from ? range.from : bk,
+      start,
+      end,
       byCategory: t.byCategory,
       byGroup: totalsByGroup(t.byCategory, cats),
       byTag: t.byTag,
       recordedMs: t.recordedMs,
       recordedCount: t.recordedCount,
-      isCurrent: i === keys.length - 1,
-      inProgress: now >= w.start && now < w.end,
+      isCurrent: i === bucketStarts.length - 1,
+      inProgress: now >= start && now < end,
     };
   });
+  return { trend, trendUnit };
+}
+
+/** 一整頁統計的計算（純函式；效能量測的對象就是它裡面的 `windowTotals`） */
+export function buildStats(input: StatsInput): StatsResult {
+  const { spans, cats, period, now, h, weekStart } = input;
+  const mode: TimetableStatsMode = input.mode ?? period;
+  const cls = classifySpans(spans, now, input.thresholdMin);
+  const today = todayKey(h, new Date(now));
+
+  let curWin: PeriodWindow;
+  let endKey: string;
+  let prevKey: string;
+  let prevEndKey: string;
+  let cmp: { prev: { start: number; end: number }; compare: "sameSpan" | "whole" };
+  let trend: TrendBar[];
+  let trendUnit: TrendGranularity;
+  let cur: WindowTotals;
+
+  if (mode === "custom") {
+    const norm = normalizeCustomStatsRange(input.customRange, today);
+    const cw = customPeriodWindows(norm, now, h);
+    curWin = cw.cur;
+    endKey = cw.endKey;
+    prevKey = cw.prevKey;
+    prevEndKey = cw.prevEndKey;
+    cmp = { prev: cw.prev, compare: cw.compare };
+    cur = windowTotals(spans, cls, curWin, now, input.routeOf);
+    const ct = buildCustomTrend(spans, cls, cats, norm, curWin, now, h, weekStart, input.routeOf);
+    trend = ct.trend;
+    trendUnit = ct.trendUnit;
+  } else {
+    curWin = periodWindow(mode, input.key, h, weekStart);
+    endKey = endKeyOfStepMode(mode, curWin.key);
+    prevKey = shiftPeriod(mode, curWin.key, -1, weekStart);
+    prevEndKey = endKeyOfStepMode(mode, prevKey);
+    cmp = compareWindow(mode, curWin, now, h, weekStart);
+    cur = windowTotals(spans, cls, curWin, now, input.routeOf);
+    trendUnit = mode;
+    const keys = trendKeys(mode, curWin.key, weekStart);
+    trend = keys.map((k, i) => {
+      const w = i === keys.length - 1 ? curWin : periodWindow(mode, k, h, weekStart);
+      const t = i === keys.length - 1 ? cur : windowTotals(spans, cls, w, now, input.routeOf);
+      return {
+        key: w.key,
+        start: w.start,
+        end: w.end,
+        byCategory: t.byCategory,
+        byGroup: totalsByGroup(t.byCategory, cats),
+        byTag: t.byTag,
+        recordedMs: t.recordedMs,
+        recordedCount: t.recordedCount,
+        isCurrent: i === keys.length - 1,
+        inProgress: now >= w.start && now < w.end,
+      };
+    });
+  }
+
+  const prev = windowTotals(spans, cls, cmp.prev, now, input.routeOf);
+  const dailyAvg = computeStatsDailyAvg(mode, curWin.key, endKey, today);
+  const dailyAvgMs = dailyAvg.elapsedDays > 0 ? Math.round(cur.recordedMs / dailyAvg.elapsedDays) : 0;
 
   // 待確認清單：切進這一期的待確認塊，由新到舊（目標由 buildGoals 另算——目標跟正在看的期無關）
   const inWindow = new Set(cur.pendingIds);
@@ -1542,7 +1804,11 @@ export function buildStats(input: StatsInput): StatsResult {
 
   return {
     period,
+    mode,
     key: curWin.key,
+    endKey,
+    prevKey,
+    prevEndKey,
     window: curWin,
     todayKey: today,
     now,
@@ -1553,6 +1819,9 @@ export function buildStats(input: StatsInput): StatsResult {
     prev,
     prevWindow: cmp.prev,
     compare: cmp.compare,
+    dailyAvg,
+    dailyAvgMs,
+    trendUnit,
     groups: groupRows(cats, cur.byCategory, prev.byCategory, cur.countByCategory, prev.countByCategory),
     trend,
     routes: routeRows(cur.byRoute, prev.byRoute, cur.countByRoute, prev.countByRoute),
@@ -1711,8 +1980,15 @@ export interface StatTopicView {
   /** 實際採用的切日整點（`topic.dayStartHour ?? globalH`） */
   effectiveDayStartHour: number;
   period: StatsPeriod;
+  /** v1.40 D-1.40-4：五段期間模式 */
+  mode: TimetableStatsMode;
   /** 依專題切日線對齊後的本期第一天 */
   key: string;
+  /** 依專題切日線對齊後的本期最後一天（含） */
+  endKey: string;
+  totalDays: number;
+  isMultiDay: boolean;
+  isOngoingPartial: boolean;
   window: PeriodWindow;
   prevWindow: { start: number; end: number };
   compare: "sameSpan" | "whole";
@@ -1893,50 +2169,104 @@ export function statTopicToInput(t: StatTopic): StatTopicInput {
   };
 }
 
-function topicDayKeysFor(period: StatsPeriod, alignedFirstKey: string): string[] {
-  if (period === "day") {
+function topicDayKeysFor(
+  mode: TimetableStatsMode,
+  alignedFirstKey: string,
+  endKeyInclusive: string,
+  topicToday: string,
+): string[] {
+  if (mode === "day") {
     const keys: string[] = [];
     for (let i = 6; i >= 0; i--) keys.push(addDays(alignedFirstKey, -i));
     return keys;
   }
-  if (period === "week") {
+  if (mode === "week") {
     const keys: string[] = [];
     for (let i = 0; i < 7; i++) keys.push(addDays(alignedFirstKey, i));
     return keys;
   }
-  const endKey = nextPeriodFirstKey("month", alignedFirstKey);
+  if (mode === "month") {
+    const keys: string[] = [];
+    let cur = alignedFirstKey;
+    let guard = 0;
+    while (cur <= endKeyInclusive && guard++ < 35) {
+      keys.push(cur);
+      cur = addDays(cur, 1);
+    }
+    return keys;
+  }
+  // year 或自訂長區間：若區間 <= 31 日則完整列出，否則列出至業務今日（或迄日）為止最近 31 日以兼顧效能與迷你條清晰度
+  const capEnd = topicToday < endKeyInclusive ? (topicToday < alignedFirstKey ? alignedFirstKey : topicToday) : endKeyInclusive;
+  const span = daySpanCount(alignedFirstKey, capEnd);
+  const start = span > 31 ? addDays(capEnd, -30) : alignedFirstKey;
   const keys: string[] = [];
-  let cur = alignedFirstKey;
+  let cur = start;
   let guard = 0;
-  while (cur < endKey && guard++ < 35) {
+  while (cur <= capEnd && guard++ < 35) {
     keys.push(cur);
     cur = addDays(cur, 1);
   }
   return keys;
 }
 
+function resolveTopicWindow(
+  mode: TimetableStatsMode,
+  followCurrent: boolean,
+  ref: string,
+  customRange: CustomStatsRange | undefined,
+  topicToday: string,
+  th: number,
+  weekStart: 0 | 1,
+): {
+  curWin: PeriodWindow;
+  endKey: string;
+  cmp: { prev: { start: number; end: number }; compare: "sameSpan" | "whole" };
+} {
+  if (mode === "custom") {
+    const norm = normalizeCustomStatsRange(customRange, topicToday);
+    const cw = customPeriodWindows(norm, Date.now(), th);
+    return { curWin: cw.cur, endKey: cw.endKey, cmp: { prev: cw.prev, compare: cw.compare } };
+  }
+  const topicKey = resolveViewKey(mode, followCurrent, ref, topicToday, th, weekStart);
+  const curWin = periodWindow(mode, topicKey, th, weekStart);
+  const endKey = endKeyOfStepMode(mode, curWin.key);
+  const cmp = compareWindow(mode, curWin, Number.MAX_SAFE_INTEGER, th, weekStart);
+  return { curWin, endKey, cmp };
+}
+
 /** 計算所有啟用中專題所需的最早查詢時間戳（涵蓋獨立切日線的上期與近 7 日趨勢）；無專題回 null */
 export function topicsFromMs(
   topics: readonly StatTopic[],
-  period: StatsPeriod,
+  period: TimetableStatsMode,
   followCurrent: boolean,
   ref: string,
   now: number,
   globalH: number,
   weekStart: 0 | 1,
+  customRange?: CustomStatsRange,
 ): number | null {
   if (!topics.length) return null;
   let earliest: number | null = null;
   for (const t of topics) {
     const th = t.dayStartHour ?? globalH;
     const topicToday = todayKey(th, new Date(now));
-    const topicKey = resolveViewKey(period, followCurrent, ref, topicToday, th, weekStart);
-    const curWin = periodWindow(period, topicKey, th, weekStart);
-    const cmp = compareWindow(period, curWin, now, th, weekStart);
-    const dayKeys = topicDayKeysFor(period, curWin.key);
-    const firstTrendStart = dayKeys.length > 0 ? startMsOfKey(dayKeys[0], th) : curWin.start;
-    const minStart = Math.min(curWin.start, cmp.prev.start, firstTrendStart);
-    earliest = earliest === null ? minStart : Math.min(earliest, minStart);
+    if (period === "custom") {
+      const norm = normalizeCustomStatsRange(customRange, topicToday);
+      const cw = customPeriodWindows(norm, now, th);
+      const dayKeys = topicDayKeysFor("custom", cw.cur.key, cw.endKey, topicToday);
+      const firstTrendStart = dayKeys.length > 0 ? startMsOfKey(dayKeys[0], th) : cw.cur.start;
+      const minStart = Math.min(cw.cur.start, cw.prev.start, firstTrendStart);
+      earliest = earliest === null ? minStart : Math.min(earliest, minStart);
+    } else {
+      const topicKey = resolveViewKey(period, followCurrent, ref, topicToday, th, weekStart);
+      const curWin = periodWindow(period, topicKey, th, weekStart);
+      const endKey = endKeyOfStepMode(period, curWin.key);
+      const cmp = compareWindow(period, curWin, now, th, weekStart);
+      const dayKeys = topicDayKeysFor(period, curWin.key, endKey, topicToday);
+      const firstTrendStart = dayKeys.length > 0 ? startMsOfKey(dayKeys[0], th) : curWin.start;
+      const minStart = Math.min(curWin.start, cmp.prev.start, firstTrendStart);
+      earliest = earliest === null ? minStart : Math.min(earliest, minStart);
+    }
   }
   return earliest;
 }
@@ -1944,20 +2274,20 @@ export function topicsFromMs(
 /** 計算所有啟用中專題所需的最晚查詢時間戳；無專題回 null */
 export function topicsEndMs(
   topics: readonly StatTopic[],
-  period: StatsPeriod,
+  period: TimetableStatsMode,
   followCurrent: boolean,
   ref: string,
   now: number,
   globalH: number,
   weekStart: 0 | 1,
+  customRange?: CustomStatsRange,
 ): number | null {
   if (!topics.length) return null;
   let latest: number | null = null;
   for (const t of topics) {
     const th = t.dayStartHour ?? globalH;
     const topicToday = todayKey(th, new Date(now));
-    const topicKey = resolveViewKey(period, followCurrent, ref, topicToday, th, weekStart);
-    const curWin = periodWindow(period, topicKey, th, weekStart);
+    const { curWin } = resolveTopicWindow(period, followCurrent, ref, customRange, topicToday, th, weekStart);
     latest = latest === null ? curWin.end : Math.max(latest, curWin.end);
   }
   return latest;
@@ -1975,6 +2305,8 @@ export function buildStatTopics(
   cats: readonly TimeCategoryRow[],
   opts: {
     period: StatsPeriod;
+    mode?: TimetableStatsMode;
+    customRange?: CustomStatsRange;
     followCurrent: boolean;
     ref: string;
     now: number;
@@ -1988,6 +2320,7 @@ export function buildStatTopics(
   },
 ): StatTopicView[] {
   if (!topics.length) return [];
+  const mode: TimetableStatsMode = opts.mode ?? opts.period;
   const cls = classifySpans(spans, opts.now, opts.thresholdMin);
   const catById = new Map<string, TimeCategoryRow>();
   for (const c of cats) catById.set(c.id, c);
@@ -2000,9 +2333,21 @@ export function buildStatTopics(
   return ordered.map((topic): StatTopicView => {
     const th = topic.dayStartHour ?? opts.h;
     const topicToday = todayKey(th, new Date(opts.now));
-    const topicKey = resolveViewKey(opts.period, opts.followCurrent, opts.ref, topicToday, th, opts.weekStart);
-    const curWin = periodWindow(opts.period, topicKey, th, opts.weekStart);
-    const cmp = compareWindow(opts.period, curWin, opts.now, th, opts.weekStart);
+    let curWin: PeriodWindow;
+    let endKey: string;
+    let cmp: { prev: { start: number; end: number }; compare: "sameSpan" | "whole" };
+    if (mode === "custom") {
+      const norm = normalizeCustomStatsRange(opts.customRange, topicToday);
+      const cw = customPeriodWindows(norm, opts.now, th);
+      curWin = cw.cur;
+      endKey = cw.endKey;
+      cmp = { prev: cw.prev, compare: cw.compare };
+    } else {
+      const topicKey = resolveViewKey(mode, opts.followCurrent, opts.ref, topicToday, th, opts.weekStart);
+      curWin = periodWindow(mode, topicKey, th, opts.weekStart);
+      endKey = endKeyOfStepMode(mode, curWin.key);
+      cmp = compareWindow(mode, curWin, opts.now, th, opts.weekStart);
+    }
 
     const catSet = expandScope(topic.categoryIds, cats);
     const liveRoutes = topic.routeIds.filter((id) => !opts.liveRouteIds || opts.liveRouteIds.has(id));
@@ -2044,7 +2389,7 @@ export function buildStatTopics(
 
     const cur = measure(curWin);
     const prev = measure(cmp.prev);
-    const dayKeys = topicDayKeysFor(opts.period, curWin.key);
+    const dayKeys = topicDayKeysFor(mode, curWin.key, endKey, topicToday);
     const days: StatTopicDayRow[] = dayKeys.map((dk) => {
       const dw = periodWindow("day", dk, th, opts.weekStart);
       const m = measure(dw);
@@ -2060,12 +2405,12 @@ export function buildStatTopics(
       };
     });
 
+    const dailyAvg = computeStatsDailyAvg(mode, curWin.key, endKey, topicToday);
     let elapsedDays: number;
-    if (opts.period === "day") {
+    if (!dailyAvg.isMultiDay) {
       elapsedDays = opts.now > curWin.start ? 1 : cur.ms > 0 ? 1 : 0;
     } else {
-      const started = days.filter((d) => !d.future).length;
-      elapsedDays = started > 0 ? started : cur.ms > 0 ? 1 : 0;
+      elapsedDays = dailyAvg.elapsedDays;
     }
     const avgDayMs = elapsedDays > 0 ? Math.round(cur.ms / elapsedDays) : 0;
 
@@ -2078,7 +2423,12 @@ export function buildStatTopics(
       topic,
       effectiveDayStartHour: th,
       period: opts.period,
+      mode,
       key: curWin.key,
+      endKey,
+      totalDays: dailyAvg.totalDays,
+      isMultiDay: dailyAvg.isMultiDay,
+      isOngoingPartial: dailyAvg.isOngoingPartial,
       window: curWin,
       prevWindow: cmp.prev,
       compare: cmp.compare,
@@ -2161,7 +2511,14 @@ export function buildWeek(input: {
  * 參考日是「使用者翻到的那一期裡的某一天」，store 只存它、不把這裡算出來的對齊後的 key 寫回去——
  * 週起點／日界線設定來回改，才會回到原來那一期而不漂移（評審 #7：10/5 週一 → 週日起 → 週一起 ＝ 同一週）。
  */
-export function resolveViewKey(p: StatsPeriod, follow: boolean, ref: string, today: string, h: number, weekStart: 0 | 1): string {
+export function resolveViewKey(
+  p: TimetableStatsStepMode,
+  follow: boolean,
+  ref: string,
+  today: string,
+  h: number,
+  weekStart: 0 | 1,
+): string {
   const cur = periodWindow(p, today, h, weekStart).key;
   if (follow) return cur;
   const k = periodWindow(p, ref, h, weekStart).key;
@@ -2173,7 +2530,7 @@ export function resolveViewKey(p: StatsPeriod, follow: boolean, ref: string, tod
  * 回新的參考日（＝新那一期的第一天）、是否停在本期、新那一期的第一天；沒變 ⇒ null。
  */
 export function stepView(
-  p: StatsPeriod,
+  p: TimetableStatsStepMode,
   follow: boolean,
   ref: string,
   today: string,
@@ -2195,14 +2552,18 @@ export function stepView(
  * `cur`＝現在 store 裡的狀態。`today` 用開算時的今天（跨日的重算由 checkDay／rev 另排）。
  */
 export function viewChangedSince(
-  computed: { period: StatsPeriod; follow: boolean; key: string },
-  cur: { period: StatsPeriod; follow: boolean; ref: string },
+  computed: { period: TimetableStatsMode; follow: boolean; key: string; customTo?: string },
+  cur: { period: TimetableStatsMode; follow: boolean; ref: string; customFrom?: string; customTo?: string },
   today: string,
   h: number,
   weekStart: 0 | 1,
 ): boolean {
+  if (cur.period !== computed.period) return true;
+  if (cur.period === "custom") {
+    const norm = normalizeCustomStatsRange({ from: cur.customFrom ?? "", to: cur.customTo ?? "" }, today);
+    return norm.from !== computed.key || norm.to !== (computed.customTo ?? norm.to);
+  }
   return (
-    cur.period !== computed.period ||
     cur.follow !== computed.follow ||
     resolveViewKey(cur.period, cur.follow, cur.ref, today, h, weekStart) !== computed.key
   );

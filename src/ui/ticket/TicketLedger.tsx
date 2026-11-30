@@ -80,6 +80,7 @@ import {
   isFilterActive,
   isInMonthFilterActive,
   pageResults,
+  resolveTicketStatsRange,
   resultSummary,
   routeCtx,
 } from "../../domain/ticketView";
@@ -87,6 +88,7 @@ import { TK_TAG_ENTRY, TK_TAG_REPEAT, entityTagMap, tagNameOf } from "../../doma
 import { installmentBadgeText } from "../../domain/ticketInstallment";
 import { PageHeader } from "../common/PageHeader";
 import { DateNav } from "../common/DateNav";
+import { PeriodJump } from "../common/periodJump/PeriodJump";
 import { EmptyState } from "../common/EmptyState";
 import { TagPills, useMergedEntityTagKeys } from "../common/TagPills";
 import { IconBack, IconPlus } from "../common/icons";
@@ -280,10 +282,10 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
   const catById = useTicketStore((s) => s.catById);
   const curByCode = useTicketStore((s) => s.curByCode);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const weekStart = useUiStore((s) => s.weekStart);
   const routes = useNodeStore((s) => s.routes);
   const view = useTicketStore((s) => s.view);
-  const span = useTicketStore((s) => s.span);
-  const period = useTicketStore((s) => s.period);
+  const statsSpec = useTicketStore((s) => s.statsSpec);
   const searchOpen = useTicketStore((s) => s.searchOpen);
   const filter = useTicketStore((s) => s.filter);
   const results = useTicketStore((s) => s.results);
@@ -387,8 +389,16 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
     () => (inMonthActive ? inMonthSummary(monthFilteredRows, mainDec, { masked, currency: mainCode }) : null),
     [inMonthActive, monthFilteredRows, mainDec, masked, mainCode],
   );
-  const yearMode = view === "stats" && span === "year";
+  const statsMode = view === "stats";
   const acctMode = view === "accounts"; // 第二輪（D-票-79）：帳戶分頁——大標「帳戶」、頁首那行帳戶數與資產負債、「＋ 帳戶」
+  const [monthJumpAnchor, setMonthJumpAnchor] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setMonthJumpAnchor(null);
+  }, [view, searching]);
+  const statsRangeInfo = useMemo(
+    () => (statsMode ? resolveTicketStatsRange(statsSpec, today, weekStart, monthStartDay) : null),
+    [statsMode, statsSpec, today, weekStart, monthStartDay],
+  );
   const liveAccounts = accounts.filter((a) => a.deleted_at === null && a.archived_at === null).length;
   const emptyBook = view === "list" && ready && !hasAny && !searching; // A5：EmptyState 出現時頁首不給「＋ 記一筆」
   const tabItems = useMemo(() => viewTabItems(), []);
@@ -408,12 +418,7 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
     focusTicketSearch();
   };
 
-  /* 統計年模式「今年」：store 只有一步一年的 stepMonth，往後走到今年（年模式不動 month） */
   const thisYear = thisMonth.slice(0, 4);
-  const toThisYear = async () => {
-    for (let n = 0; n < 50 && useTicketStore.getState().period.key < thisYear; n++) await store().stepMonth(1);
-    for (let n = 0; n < 50 && useTicketStore.getState().period.key > thisYear; n++) await store().stepMonth(-1);
-  };
   const monthNo = `${Number(month.slice(5, 7))}月`;
   const backLabel = month.slice(0, 4) === thisYear ? monthNo : monthTitle(month); // 「‹ 回 10 月」；別年才帶年
 
@@ -644,18 +649,8 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
             "搜尋結果"
           ) : acctMode ? (
             "帳戶"
-          ) : yearMode ? (
-            <DateNav
-              unit="year"
-              label="翻年份"
-              title={`${period.key} 年`}
-              todayLabel="今年"
-              isToday={period.key === thisYear}
-              nextDisabled={period.key >= thisYear}
-              onPrev={() => void store().stepMonth(-1)}
-              onNext={() => void store().stepMonth(1)}
-              onToday={() => void toThisYear()}
-            />
+          ) : statsMode ? (
+            "統計"
           ) : (
             <DateNav
               unit="month"
@@ -666,6 +661,8 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
               onPrev={() => void store().stepMonth(-1)}
               onNext={() => void store().stepMonth(1)}
               onToday={() => void store().setMonth(thisMonth)}
+              onTitle={(el) => setMonthJumpAnchor(el)}
+              titleExpanded={monthJumpAnchor !== null}
             />
           )
         }
@@ -683,7 +680,9 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
               <IconBack size={12} />
               <span className="ns-tk-backlbl">回 {backLabel}</span>
             </button>
-          ) : yearMode || acctMode ? undefined : (
+          ) : acctMode ? undefined : statsMode ? (
+            statsRangeInfo ? <span className="ns-tk-headyear">{statsRangeInfo.title}</span> : undefined
+          ) : (
             <>
               <span className="ns-tk-headyear">{month.slice(0, 4)}年</span>
               {rangeLabel && (
@@ -759,6 +758,20 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
           onClick: () => store().openDialog({ kind: "manage", tab: "categories" }),
         }}
       />
+      {monthJumpAnchor !== null && (
+        <PeriodJump
+          unit="month"
+          anchor={monthJumpAnchor}
+          value={month}
+          currentMonth={thisMonth}
+          maxMonth={thisMonth}
+          today={today}
+          onPickMonth={(ym) => void store().setMonth(ym)}
+          onToday={() => void store().setMonth(thisMonth)}
+          onClose={() => setMonthJumpAnchor(null)}
+          shell="desktop"
+        />
+      )}
 
       {/* v1.32 2B-2：頁首下一列在清單視圖常駐篩選膠囊列與排序切換（免先點搜尋即可當月直篩） */}
       {view === "list" && !(error && !ready) && !(emptyBook && !inMonthActive && !searchOpen) && (

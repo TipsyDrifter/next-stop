@@ -26,8 +26,10 @@ const {
   NO_TAG_KEY,
   TICKET_MANAGE_TABS,
   breakdown,
+  buildRangeTicketStats,
   calendarCells,
   cellText,
+  defaultTicketStatsSpec,
   isTicketManageTab,
   hasInMonthFacets,
   isInMonthFilterActive,
@@ -35,8 +37,12 @@ const {
   inMonthSummary,
   monthlyTrend,
   periodRange,
+  resolveTicketStatsRange,
   resultSummary,
   routeBreakdownEntries,
+  stepTicketStatsSpec,
+  ticketStatsFetchRange,
+  ticketStatsTrendBars,
   trendMonths,
   trendRange,
 } = await import("./ticketView.ts");
@@ -336,4 +342,55 @@ test("3B-G5 — 統計摘要、預算文字與月曆格在隱私遮罩開啟時�
   const cells = calendarCells(entries, "2026-11", 1, "2026-11-05", 1).flat();
   const nov5 = cells.find((c) => c.dayKey === "2026-11-05")!;
   assert.deepEqual(cellText(nov5, 0, false, true), { expense: "", income: "＋****" });
+});
+
+test("v1.40 D-1.40-4 — 售票口統計五段式期間（日／週／月／年／自訂）解析、翻期、日均支出與任意區間聚合", () => {
+  const today = "2026-11-18"; // 週三
+  const base = defaultTicketStatsSpec(today, 1, 1, "week");
+  assert.equal(base.week, "2026-11-16");
+
+  // 1) 本週進行中（週一 11/16 ～ 週日 11/22，今天週三 11/18 ⇒ 已過 3 天，同期比較上週一～三）
+  const wkRange = resolveTicketStatsRange(base, today, 1, 1);
+  assert.equal(wkRange.from, "2026-11-16");
+  assert.equal(wkRange.to, "2026-11-22");
+  assert.equal(wkRange.toExcl, "2026-11-23");
+  assert.equal(wkRange.elapsedDays, 3);
+  assert.equal(wkRange.isOngoingPartial, true);
+  assert.equal(wkRange.prevFrom, "2026-11-09");
+  assert.equal(wkRange.prevToExcl, "2026-11-12");
+  assert.equal(wkRange.cmpLabel, "比上週同期");
+
+  // 前後翻期：本週不能再往未來翻，往回翻一週得 2026-11-09（完整 7 日）
+  assert.equal(stepTicketStatsSpec(base, 1, today, 1, 1), null);
+  const prevWkSpec = stepTicketStatsSpec(base, -1, today, 1, 1)!;
+  assert.equal(prevWkSpec.week, "2026-11-09");
+  const prevWkRange = resolveTicketStatsRange(prevWkSpec, today, 1, 1);
+  assert.equal(prevWkRange.elapsedDays, 7);
+  assert.equal(prevWkRange.isOngoingPartial, false);
+  assert.equal(prevWkRange.cmpLabel, "比上週");
+
+  // 2) 自訂區間聚合 [2026-11-01, 2026-11-12]（12 天）：涵蓋 e_nov_ramen(280)、e_nov_lunch(150)、e_nov_transit(45)、e_nov_salary(+32000)，排除轉帳與 10 月／12 月
+  const customSpec = {
+    ...base,
+    mode: "custom" as const,
+    customFrom: "2026-11-12",
+    customTo: "2026-11-01", // 故意顛倒驗證自動正規化
+  };
+  const customStats = buildRangeTicketStats(entries, customSpec, today, 1, 1, "category", "expense", ctx);
+  assert.equal(customStats.rangeInfo?.from, "2026-11-01");
+  assert.equal(customStats.rangeInfo?.to, "2026-11-12");
+  assert.equal(customStats.rangeInfo?.totalDays, 12);
+  assert.equal(customStats.overview.expense, 475);
+  assert.equal(customStats.overview.income, 32000);
+  assert.equal(customStats.dailyAvgExpense, Math.round(475 / 12));
+  assert.equal(customStats.trendBars?.length, 12, "<=31 日自訂區間產出每日趨勢長條");
+
+  // 3) 單日模式與撈取窗涵蓋檢查
+  const daySpec = { ...base, mode: "day" as const, day: "2026-11-10" };
+  const dayFetch = ticketStatsFetchRange(daySpec, today, 1, 1);
+  assert.ok(dayFetch.from <= "2026-10-28", "單日模式一次撈足近 14 日趨勢與前一日比較");
+  const dayBars = ticketStatsTrendBars(entries, daySpec, today, 1, 1);
+  assert.equal(dayBars.length, 14);
+  assert.equal(dayBars[dayBars.length - 1]?.key, "2026-11-10");
+  assert.equal(dayBars[dayBars.length - 1]?.expense, 150);
 });

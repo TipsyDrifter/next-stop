@@ -1,16 +1,17 @@
 /**
- * 手機詳情頁（v1.36 D-1.36-6「三段式大硬券・漸進式揭露」重構，與桌機側板 100% 雙端同等）：
- *   1. 第一段「票頭與歸屬帶」：票根列右側 `.m-dt-fare` 升級為可點擊切換按鈕（開 MSheet 切換乘車券／定期券／預留席，
- *      消滅下方兩整行低頻轉換列）、名稱下無框單行空概要（點擊展開多行）、緊湊歸屬帶（掛在／車站／荷札）。
- *   2. 第二段「行車排程與検印」：推進狀態 → 優先順序 → 結案雙印記（蓋済｜途中下車）→ 排程組
- *      （乘車日 → 單行「時段與預估」漸進式揭露膠囊 → 條件顯示其他時段 → 締切日）；定期券才展開重複規則與本班検印。
+ * 手機詳情頁（v1.36 D-1.36-6「三段式大硬券」＋ v1.40 D-1.40-1 / D-1.40-2 歸位重塑，與桌機側板 100% 雙端同等）：
+ *   1. 第一段「票頭與歸屬帶」：票根列右側 `.m-dt-fare` 回歸唯讀硬券票種角標、名稱下無框單行空概要（點擊展開多行）、
+ *      緊湊歸屬帶（掛在／車站／荷札）。
+ *   2. 第二段「行車排程」：首列明確「票種」模型選擇器選單（開 MSheet 三選一）→ 推進狀態 → 優先順序 → 統一圓形「( 検印 )」印鑑格
+ *      （一般票＝◯ 検印＋途中下車；定期券＝◯ 本班検印＋本班運休＋途中下車，緊接本班日期／時刻／內容／入座，廢除底部分裂検印區）
+ *      → 排程拆回「乘車日時（日期膠囊＋時刻鈕）」與單行可直敲可收合「預計時長（DurationField）」→ 締切日；定期券接重複規則。
  *   3. 第三段「旅途足跡與關聯」：直屬子車票清單（列車／車廂，支援原地蓋済與新增）→ 時刻表累計時數與進度 → 關聯旅客筆記
  *      → 心情三燈（順暢／平穩／吃力）→ 乘務記錄 → 競合 → 轉種類 → 刪除。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_LABEL, WORK_LOG_EVENT_LABEL, describeConflict, isTaskKind, parseRule, type NodeKind, type NodeRow } from "../../../domain";
 import { REPEATABLE_KINDS, nodeRepo } from "../../../data";
-import { isMultiDayTicket } from "../../../domain/dateRange";
+import { isFlexibleRangeTicket, isMultiDayTicket } from "../../../domain/dateRange";
 import { effectiveTime, isTimeOverridden } from "../../../domain/scheduledTime";
 import { currentDest, moveTargetRule } from "../../../domain/moveTo";
 import type { AttachTarget } from "../../../domain/notes";
@@ -30,7 +31,7 @@ import { dateChipRangeText } from "../../common/DateChip";
 import { dueQuickSet, scheduledQuickSet } from "../../common/datePickRules";
 import { MobileSeatSheet, canActAsSeatSlot, releaseSeatedFlow } from "../../common/seating";
 import "../../common/seating/flexible-seating.css";
-import { IconClose } from "../../common/icons";
+import { IconCalendar, IconClose } from "../../common/icons";
 import { reattachTo } from "../../common/quickadd/reattach";
 import { useNodeLocationInfo, type NodeLocationInfo } from "../../panel/MoveTo";
 import "../../common/moveTo.css";
@@ -40,18 +41,25 @@ import { convertKindFlow, moveRunFlow, resetRunTimeFlow } from "../../outline/no
 import { useMinuteTick } from "../../schedule/useMinuteTick";
 import { MobileTimeSheet, timeReceipt } from "../MobileTimeSheet";
 import { confirmAndDeleteNode } from "../../common/deleteNodeFlow";
-import { fareModeOf, mdwText, runDateBounds, switchFare, teikiState, type FareMode } from "../../panel/panelRules";
+import {
+  fareModeOf,
+  fareOptionsOf,
+  mdwText,
+  runDateBounds,
+  unifiedStampViewOf,
+  type FareMode,
+} from "../../panel/panelRules";
 import { spanEnd } from "../../panel/clockValue";
 import { LengthField } from "../../panel/TimeField";
-import { ScheduleSummaryChip, useHasExtraSlots } from "../../panel/ScheduleSummaryRow";
+import { TimeTriggerPill, useExtraSlotsState } from "../../panel/ScheduleSummaryRow";
 import { ChildTicketsSection } from "../../panel/ChildTicketsSection";
-import { useRepeatDraft } from "../../panel/useRepeatDraft";
+import { applyFareFlow, useRepeatDraft } from "../../panel/useRepeatDraft";
 import type { PanelRepeat } from "../../panel/RepeatRuleEditor";
 import { fmtLogStamp, splitLogs, timeCardOf } from "./detailModel";
 import { MobileRepeatSection } from "./MobileRepeatSection";
 import { MobileRouteBody } from "./MobileRouteBody";
 import { useMobileDetailStore } from "./mobileDetailStore";
-import { AmountRows, DoneAt, Row, StampRows, StatusRows } from "./MobileStateRows";
+import { AmountRows, DoneAt, Row, StatusRows, TeikiRunMobileRows } from "./MobileStateRows";
 import { MobileStationRow } from "./MobileStationRow";
 import "./detail.css";
 
@@ -160,17 +168,9 @@ function DetailBody({ node, onClose }: { node: NodeRow; onClose: () => void }) {
   const applyFare = (next: FareMode) => {
     closeSub();
     if (!repeatable) return;
-    if (next === "plain") {
-      if (repeat.draft.mode !== "none") repeat.push(switchFare(repeat.draft, false));
-      if (node.is_placeholder) void updateNode(node.id, { is_placeholder: null });
-    } else if (next === "teiki") {
-      repeat.push(switchFare(repeat.draft, true));
-      setRepOpen(true);
-      if (node.is_placeholder) void updateNode(node.id, { is_placeholder: null });
-    } else if (next === "seat") {
-      if (repeat.draft.mode !== "none") repeat.push(switchFare(repeat.draft, false));
-      if (!node.is_placeholder) void updateNode(node.id, { is_placeholder: 1 });
-    }
+    void applyFareFlow(node, repeat, next).then((ok) => {
+      if (ok && next === "teiki") setRepOpen(true);
+    });
   };
 
   const startMove = async () => {
@@ -198,16 +198,17 @@ function DetailBody({ node, onClose }: { node: NodeRow; onClose: () => void }) {
     locInfo.parentKind !== "train" &&
     locInfo.parentKind !== "car";
 
+  const fareOptions = fareOptionsOf(plainFare);
+
   return (
     <div className="m-dt">
-      {/* 第一段：票頭（票根・可點票種角標・名稱・完成於・單行空概要） */}
+      {/* 第一段：票頭（票根・唯讀票種角標・名稱・完成於・單行空概要） */}
       <header className="m-dt-head">
         <Stub
           node={node}
           parentKind={locInfo.parentKind ?? undefined}
           fareMode={repeatable ? fareMode : undefined}
           plainFare={plainFare}
-          onOpenFare={repeatable ? () => setSub({ kind: "fare" }) : undefined}
         />
         <CommitInput
           value={node.name}
@@ -282,30 +283,25 @@ function DetailBody({ node, onClose }: { node: NodeRow; onClose: () => void }) {
       {/* ── 疊在頁上的子 sheet（同一時間一張；返回鍵＝關這一張） ── */}
       {sub?.kind === "fare" && repeatable && (
         <MSheet list title="切換票種" overline={node.name} backId={SUB_LAYER} backKind="dialog" onClose={closeSub}>
-          <MSheetItem
-            ariaLabel={fareMode === "plain" ? `${plainFare}（目前）` : plainFare}
-            onClick={() => applyFare("plain")}
-          >
-            {plainFare}
-            {fareMode === "plain" && <span className="m-tks-aside">✓</span>}
-            <small>一般單次待辦</small>
-          </MSheetItem>
-          <MSheetItem
-            ariaLabel={fareMode === "teiki" ? "定期券（目前）" : "定期券"}
-            onClick={() => applyFare("teiki")}
-          >
-            定期券
-            {fareMode === "teiki" && <span className="m-tks-aside">✓</span>}
-            <small>依重複規則自動排班</small>
-          </MSheetItem>
-          <MSheetItem
-            ariaLabel={fareMode === "seat" ? "預留席（目前）" : "預留席"}
-            onClick={() => applyFare("seat")}
-          >
-            預留席
-            {fareMode === "seat" && <span className="m-tks-aside">✓</span>}
-            <small>虛線空位，可讓其他待辦入座</small>
-          </MSheetItem>
+          {fareOptions.map((o) => {
+            const on = fareMode === o.mode;
+            return (
+              <MSheetItem
+                key={o.mode}
+                className={"m-dt-fare-opt" + (on ? " is-on" : "")}
+                ariaLabel={on ? `${o.label}（目前）` : o.label}
+                onClick={() => applyFare(o.mode)}
+              >
+                <span className="m-dt-fare-opt-title">{o.label}</span>
+                {on && (
+                  <span className="m-dt-fare-opt-check" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
+                <small>{o.menuHint}</small>
+              </MSheetItem>
+            );
+          })}
         </MSheet>
       )}
       {sub?.kind === "date" && (
@@ -481,20 +477,18 @@ function LocationPickRow({ info, onOpen }: { info: NodeLocationInfo; onOpen: () 
   );
 }
 
-/* ───────────── 票根列（右上可點票種角標） ───────────── */
+/* ───────────── 票根列（右上唯讀硬券票種角標，D-1.40-1） ───────────── */
 
 function Stub({
   node,
   parentKind,
   fareMode,
   plainFare,
-  onOpenFare,
 }: {
   node: NodeRow;
   parentKind?: NodeKind;
   fareMode?: FareMode;
   plainFare?: string;
-  onOpenFare?: () => void;
 }) {
   const route = useNodeStore((s) => (node.route_id ? s.routes.find((r) => r.id === node.route_id) : undefined));
   const todaySerial = useNodeStore((s) => s.today.byId[node.id]?.serial);
@@ -523,34 +517,15 @@ function Stub({
       </span>
       <span className="m-dt-route-name">{route ? route.name : "無路線"}</span>
       {serial && <span className="m-dt-serial">No.{serial}</span>}
-      {onOpenFare ? (
-        <button
-          type="button"
-          className={
-            "m-dt-fare is-pickable" +
-            (displayFare.teiki ? " is-teiki" : "") +
-            (displayFare.seat ? " is-seat" : "")
-          }
-          aria-haspopup="dialog"
-          aria-label={`票種：${displayFare.label}（點擊切換票種）`}
-          onClick={onOpenFare}
-        >
-          <span>{displayFare.label}</span>
-          <span className="m-dt-fare-caret" aria-hidden="true">
-            ▾
-          </span>
-        </button>
-      ) : (
-        <span
-          className={
-            "m-dt-fare" +
-            (displayFare.teiki ? " is-teiki" : "") +
-            (displayFare.seat ? " is-seat" : "")
-          }
-        >
-          {displayFare.label}
-        </span>
-      )}
+      <span
+        className={
+          "m-dt-fare" +
+          (displayFare.teiki ? " is-teiki" : "") +
+          (displayFare.seat ? " is-seat" : "")
+        }
+      >
+        {displayFare.label}
+      </span>
     </div>
   );
 }
@@ -578,26 +553,43 @@ function TaskFields({
 }) {
   const updateNode = useNodeStore((s) => s.updateNode);
   const runOverrides = useNodeStore((s) => s.runOverrides);
+  const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
   const weekStart = useUiStore((s) => s.weekStart);
   const repeatable = REPEATABLE_KINDS.includes(node.kind);
   const { draft, push } = repeat;
-  const { teiki, retired } = teikiState(node);
-  const ruled = teiki || retired;
-  const [schedOpen, setSchedOpen] = useState(false);
-  const hasExtraSlots = useHasExtraSlots(node, "mobile");
+
+  const fareMode: FareMode = fareModeOf(node, repeatable ? draft.mode : undefined);
+  const isTeikiMode = fareMode === "teiki";
+  const plainFare = fareClass({ ...node, repeat_rule: null, is_placeholder: null }, locInfo.parentKind ?? undefined).label;
+  const fareOptions = fareOptionsOf(plainFare);
+  const curFareOpt = fareOptions.find((o) => o.mode === fareMode) ?? fareOptions[0];
+
+  const usv = unifiedStampViewOf(node, occ, repeatable ? draft.mode : undefined);
+  const isFlexRange = isFlexibleRangeTicket(node);
+
+  const [timeOpen, setTimeOpen] = useState(false);
+  const [ruleTimeOpen, setRuleTimeOpen] = useState(false);
+  const [slotsOpen, setSlotsOpen] = useState(false);
+  const { canHaveExtraSlots, hasExtraSlots } = useExtraSlotsState(node, "mobile");
+
+  useEffect(() => {
+    setTimeOpen(false);
+    setRuleTimeOpen(false);
+    setSlotsOpen(false);
+  }, [node.id]);
 
   const syncDueTarget = node.scheduled_end ?? node.scheduled_on;
   const isDueSynced = Boolean(syncDueTarget && node.due_on === syncDueTarget);
 
   const seatedOvr =
-    !ruled && node.scheduled_on
+    !isTeikiMode && node.scheduled_on
       ? runOverrides.find((o) => !o.deleted_at && o.seated_node_id === node.id && o.due_on === node.scheduled_on)
       : undefined;
   const hostOvr =
-    !ruled && node.is_placeholder && node.scheduled_on
+    !isTeikiMode && node.is_placeholder && node.scheduled_on
       ? runOverrides.find((o) => !o.deleted_at && o.node_id === node.id && o.due_on === node.scheduled_on && o.seated_node_id)
       : undefined;
-  const canHostSeat = !ruled && canActAsSeatSlot(node, node.status === "done") && Boolean(node.scheduled_on);
+  const canHostSeat = !isTeikiMode && canActAsSeatSlot(node, node.status === "done") && Boolean(node.scheduled_on);
 
   const pickDate = (
     title: string,
@@ -627,192 +619,325 @@ function TaskFields({
       <section className="m-dt-band">
         <h3 className="m-dt-band-title">行車排程</h3>
         <div className="m-dt-group">
-          <StatusRows node={node} />
-
-          {seatedOvr && (
-            <Row label="入座席次">
-              <div className="ns-range-row-acts">
-                <span className="ns-seat-badge">已入座（{seatedOvr.due_on.slice(5).replace("-", "/")}）</span>
-                <button
-                  type="button"
-                  className="ns-seat-release"
-                  onClick={() => void releaseSeatedFlow(seatedOvr.node_id, seatedOvr.due_on, node.id)}
-                >
-                  釋出預留席
-                </button>
-              </div>
+          {repeatable && (
+            <Row label="票種">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={`票種：${curFareOpt.label}（${curFareOpt.shortSub}，點擊切換票種）`}
+                className={
+                  "m-dt-fare-picker" +
+                  (fareMode === "teiki" ? " is-teiki" : "") +
+                  (fareMode === "seat" ? " is-seat" : "")
+                }
+                onClick={() => setSub({ kind: "fare" })}
+              >
+                <span className="m-dt-fare-picker-name">{curFareOpt.label}</span>
+                <span className="m-dt-fare-picker-sub">{curFareOpt.shortSub}</span>
+                <span className="m-dt-fare-picker-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </button>
             </Row>
           )}
 
-          {canHostSeat && node.scheduled_on && (
-            <Row label="待辦入座">
-              {hostOvr?.seated_node_id ? (
-                <div className="ns-range-row-acts">
-                  <span className="ns-seat-badge">已有車票入座</span>
-                  <button
-                    type="button"
-                    className="ns-seat-release"
-                    onClick={() => void releaseSeatedFlow(node.id, node.scheduled_on!, hostOvr.seated_node_id ?? undefined)}
-                  >
-                    釋出預留席
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="ns-seat-dropbtn"
-                  onClick={() => setSub({ kind: "seat", slotId: node.id, slotName: node.name, dueOn: node.scheduled_on! })}
-                >
-                  ⇄ 配對待辦入座…
-                </button>
+          <StatusRows node={node} draftMode={repeatable ? draft.mode : undefined} />
+
+          {isTeikiMode ? (
+            <>
+              {usv.railDate && (
+                <TeikiRunMobileRows
+                  node={node}
+                  railDate={usv.railDate}
+                  locked={usv.stamped || usv.runSuspended || usv.paused}
+                  onRunTime={() => {
+                    if (usv.railDate) setSub({ kind: "run", railDate: usv.railDate });
+                  }}
+                  onRunDate={(railDate) => {
+                    const { min, max } = runDateBounds(parseRule(node.repeat_rule), today);
+                    const quick = scheduledQuickSet(today, weekStart).filter((q) => q.day >= min && (!max || q.day <= max));
+                    pickDate(
+                      "本班日期",
+                      railDate,
+                      quick,
+                      (d) => {
+                        if (!isSettling(node.id)) void moveRunFlow(node.id, railDate, d);
+                      },
+                      { min, max },
+                    );
+                  }}
+                  onRunSeat={(railDate, slotName) => setSub({ kind: "seat", slotId: node.id, slotName, dueOn: railDate })}
+                />
               )}
-            </Row>
-          )}
+              {node.due_on && (
+                <Row label="締切日">
+                  <div className="m-dt-due-row">
+                    <DatePick
+                      value={node.due_on}
+                      empty="未設定"
+                      label="締切日"
+                      onOpen={() =>
+                        pickDate("締切日", node.due_on, dueQuickSet(today, { weekStart }), (d) =>
+                          void updateNode(node.id, { due_on: d }),
+                        )
+                      }
+                      onClear={() => void updateNode(node.id, { due_on: null })}
+                    />
+                  </div>
+                </Row>
+              )}
+            </>
+          ) : (
+            <>
+              {seatedOvr && (
+                <Row label="入座席次">
+                  <div className="ns-range-row-acts">
+                    <span className="ns-seat-badge">已入座（{seatedOvr.due_on.slice(5).replace("-", "/")}）</span>
+                    <button
+                      type="button"
+                      className="ns-seat-release"
+                      onClick={() => void releaseSeatedFlow(seatedOvr.node_id, seatedOvr.due_on, node.id)}
+                    >
+                      釋出預留席
+                    </button>
+                  </div>
+                </Row>
+              )}
 
-          <Row label="乘車日">
-            {ruled ? (
-              <span className="m-dt-locked">
-                {node.scheduled_on ? mdwText(node.scheduled_on) : "—"}
-                <span className="m-dt-sub">・依重複設定排班</span>
-              </span>
-            ) : (
-              <DatePick
-                value={node.scheduled_on}
-                endValue={node.scheduled_end}
-                isMultiDay={isMultiDayTicket(node)}
-                empty="沒排日期"
-                label="乘車日"
-                onOpen={() =>
-                  pickDate(
-                    "乘車日",
-                    node.scheduled_on,
-                    scheduledQuickSet(today, weekStart),
-                    (d) => {
-                      const syncDue = Boolean(node.scheduled_on && node.due_on === (node.scheduled_end ?? node.scheduled_on));
-                      void updateNode(
-                        node.id,
-                        syncDue
-                          ? { scheduled_on: d, scheduled_end: null, is_multi_day: null, due_on: d }
-                          : { scheduled_on: d, scheduled_end: null, is_multi_day: null },
-                        { backfill: true },
-                      );
-                    },
-                    {
-                      endValue: node.scheduled_end,
-                      isMultiDay: isMultiDayTicket(node),
-                      allowRange: true,
-                      onPickRange: (s, e, multi) => {
-                        const syncDue = Boolean(node.scheduled_on && node.due_on === (node.scheduled_end ?? node.scheduled_on));
-                        const nextMulti = e && multi ? 1 : null;
+              {canHostSeat && node.scheduled_on && (
+                <Row label="待辦入座">
+                  {hostOvr?.seated_node_id ? (
+                    <div className="ns-range-row-acts">
+                      <span className="ns-seat-badge">已有車票入座</span>
+                      <button
+                        type="button"
+                        className="ns-seat-release"
+                        onClick={() => void releaseSeatedFlow(node.id, node.scheduled_on!, hostOvr.seated_node_id ?? undefined)}
+                      >
+                        釋出預留席
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ns-seat-dropbtn"
+                      onClick={() => setSub({ kind: "seat", slotId: node.id, slotName: node.name, dueOn: node.scheduled_on! })}
+                    >
+                      ⇄ 配對待辦入座…
+                    </button>
+                  )}
+                </Row>
+              )}
+
+              {/* 第一組：乘車日時（日期膠囊 ＋ 時刻膠囊） */}
+              <Row
+                label="乘車日時"
+                tall={timeOpen || (!isFlexRange && canHaveExtraSlots && Boolean(node.scheduled_time) && !hasExtraSlots && !slotsOpen)}
+              >
+                <div className="m-dt-dt-wrap">
+                  <div className="m-dt-dt-bar">
+                    <ScheduledDateChipMobile
+                      value={node.scheduled_on}
+                      endValue={node.scheduled_end}
+                      isMultiDay={isMultiDayTicket(node)}
+                      onOpen={() =>
+                        pickDate(
+                          "乘車日",
+                          node.scheduled_on,
+                          scheduledQuickSet(today, weekStart),
+                          (d) => {
+                            const syncDue = Boolean(node.scheduled_on && node.due_on === (node.scheduled_end ?? node.scheduled_on));
+                            void updateNode(
+                              node.id,
+                              syncDue
+                                ? { scheduled_on: d, scheduled_end: null, is_multi_day: null, due_on: d }
+                                : { scheduled_on: d, scheduled_end: null, is_multi_day: null },
+                              { backfill: true },
+                            );
+                          },
+                          {
+                            endValue: node.scheduled_end,
+                            isMultiDay: isMultiDayTicket(node),
+                            allowRange: true,
+                            onPickRange: (s, e, multi) => {
+                              const syncDue = Boolean(node.scheduled_on && node.due_on === (node.scheduled_end ?? node.scheduled_on));
+                              const nextMulti = e && multi ? 1 : null;
+                              const clearTimeForFlex = Boolean(e && e > s && !nextMulti);
+                              if (clearTimeForFlex) setTimeOpen(false);
+                              void updateNode(
+                                node.id,
+                                {
+                                  scheduled_on: s,
+                                  scheduled_end: e,
+                                  is_multi_day: nextMulti,
+                                  ...(clearTimeForFlex ? { scheduled_time: null } : {}),
+                                  ...(syncDue ? { due_on: e ?? s } : {}),
+                                },
+                                { backfill: !e },
+                              );
+                            },
+                          },
+                        )
+                      }
+                      onClear={() => {
+                        setTimeOpen(false);
                         void updateNode(
                           node.id,
-                          syncDue
-                            ? { scheduled_on: s, scheduled_end: e, is_multi_day: nextMulti, due_on: e ?? s }
-                            : { scheduled_on: s, scheduled_end: e, is_multi_day: nextMulti },
-                          { backfill: !e },
+                          { scheduled_on: null, scheduled_end: null, is_multi_day: null, scheduled_time: null },
+                          { backfill: true },
                         );
-                      },
-                    },
-                  )
-                }
-                onClear={() =>
-                  void updateNode(node.id, { scheduled_on: null, scheduled_end: null, is_multi_day: null }, { backfill: true })
-                }
-              />
-            )}
-          </Row>
+                      }}
+                    />
 
-          {/* 單行「時段與預估」漸進式揭露膠囊（收合省下 ~150px；點擊原地展開 SpanButtons ＋ DurationPicker） */}
-          <Row label="時段" tall={schedOpen}>
-            <ScheduleSummaryChip
-              start={node.scheduled_time}
-              estimateMin={node.estimate_min}
-              lockedDate={ruled}
-              expanded={schedOpen}
-              onToggle={() => setSchedOpen((o) => !o)}
-              variant="mobile"
-            >
-              <div className="m-dt-sched-edit-block">
-                <SpanButtons node={node} ruled={ruled} onStart={() => setSub({ kind: "time" })} onEnd={() => setSub({ kind: "end" })} />
+                    {isFlexRange ? (
+                      <span className="m-dt-flex-hint">跨日自由券不綁單日時刻</span>
+                    ) : (
+                      <TimeTriggerPill
+                        start={node.scheduled_time}
+                        estimateMin={node.estimate_min}
+                        expanded={timeOpen}
+                        onToggle={() => {
+                          if (!node.scheduled_time && !timeOpen) {
+                            setTimeOpen(true);
+                            setSub({ kind: "time" });
+                          } else {
+                            setTimeOpen((o) => !o);
+                          }
+                        }}
+                        variant="mobile"
+                      />
+                    )}
+                  </div>
+
+                  {timeOpen && !isFlexRange && (
+                    <div className="m-dt-span-drawer">
+                      <SpanButtons
+                        node={node}
+                        ruled={false}
+                        onStart={() => setSub({ kind: "time" })}
+                        onEnd={() => setSub({ kind: "end" })}
+                        onClear={
+                          node.scheduled_time
+                            ? () => {
+                                setTimeOpen(false);
+                                void updateNode(node.id, { scheduled_time: null });
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {!isFlexRange && canHaveExtraSlots && Boolean(node.scheduled_time) && !hasExtraSlots && !slotsOpen && (
+                    <div className="m-dt-add-slot-row">
+                      <button type="button" className="m-dt-add-slot" onClick={() => setSlotsOpen(true)}>
+                        ＋ 加時段
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </Row>
+
+              {!isFlexRange && (hasExtraSlots || slotsOpen) && <ScheduleLineRows node={node} />}
+
+              {/* 第二組：單行可直敲可收合『預計時長』（DurationField） */}
+              <Row label="預計時長" tall>
                 <LengthField value={node.estimate_min} onCommit={(v) => void updateNode(node.id, { estimate_min: v })} compact={false} />
-              </div>
-            </ScheduleSummaryChip>
-          </Row>
+              </Row>
 
-          {/* 其他時段（timetable.slots）：僅在有資料或展開編輯時顯示 */}
-          {(hasExtraSlots || schedOpen) && <ScheduleLineRows node={node} />}
-
-          <Row label="締切日">
-            <div className="m-dt-due-row">
-              <DatePick
-                value={node.due_on}
-                empty="未設定"
-                label="締切日"
-                onOpen={() =>
-                  pickDate(
-                    "締切日",
-                    node.due_on,
-                    dueQuickSet(today, { scheduledOn: syncDueTarget, weekStart }),
-                    (d) => void updateNode(node.id, { due_on: d }),
-                  )
-                }
-                onClear={() => void updateNode(node.id, { due_on: null })}
-              />
-              {syncDueTarget && (
-                <button
-                  type="button"
-                  className={"ns-qa-chip" + (isDueSynced ? " is-on" : "")}
-                  aria-pressed={isDueSynced}
-                  title="將締切日設為與乘車日（或期間訖日）同一天"
-                  onClick={() =>
-                    void updateNode(node.id, {
-                      due_on: isDueSynced ? null : syncDueTarget,
-                    })
-                  }
-                >
-                  <span className="k">＝同乘車日</span>
-                </button>
-              )}
-            </div>
-          </Row>
+              <Row label="締切日">
+                <div className="m-dt-due-row">
+                  <DatePick
+                    value={node.due_on}
+                    empty="未設定"
+                    label="締切日"
+                    onOpen={() =>
+                      pickDate(
+                        "締切日",
+                        node.due_on,
+                        dueQuickSet(today, { scheduledOn: syncDueTarget, weekStart }),
+                        (d) => void updateNode(node.id, { due_on: d }),
+                      )
+                    }
+                    onClear={() => void updateNode(node.id, { due_on: null })}
+                  />
+                  {syncDueTarget && (
+                    <button
+                      type="button"
+                      className={"ns-qa-chip" + (isDueSynced ? " is-on" : "")}
+                      aria-pressed={isDueSynced}
+                      title="將締切日設為與乘車日（或期間訖日）同一天"
+                      onClick={() =>
+                        void updateNode(node.id, {
+                          due_on: isDueSynced ? null : syncDueTarget,
+                        })
+                      }
+                    >
+                      <span className="k">＝同乘車日</span>
+                    </button>
+                  )}
+                </div>
+              </Row>
+            </>
+          )}
         </div>
 
-        {/* 定期券專屬：重複規則與本班検印 */}
+        {/* 定期券專屬：重複規則 ＋ 每班時刻與單行預計時長 */}
         {repeatable && draft.mode !== "none" && (
-          <MobileRepeatSection
-            node={node}
-            draft={draft}
-            push={push}
-            open={repOpen}
-            onToggle={onToggleRep}
-            onPickDate={(title, cur, done, min) => pickDate(title, cur, [], done, { min })}
-          />
-        )}
-
-        {teiki && (
-          <div className="m-dt-group is-after-sec">
-            <StampRows
+          <>
+            <MobileRepeatSection
               node={node}
-              onRunTime={() => {
-                const day = useNodeStore.getState().currentOccurrences[node.id]?.due_on ?? node.scheduled_on;
-                if (day) setSub({ kind: "run", railDate: day });
-              }}
-              onRunDate={(railDate) => {
-                const { min, max } = runDateBounds(parseRule(node.repeat_rule), today);
-                const quick = scheduledQuickSet(today, weekStart).filter((q) => q.day >= min && (!max || q.day <= max));
-                pickDate(
-                  "本班日期",
-                  railDate,
-                  quick,
-                  (d) => {
-                    if (!isSettling(node.id)) void moveRunFlow(node.id, railDate, d);
-                  },
-                  { min, max },
-                );
-              }}
-              onRunSeat={(railDate, slotName) => setSub({ kind: "seat", slotId: node.id, slotName, dueOn: railDate })}
+              draft={draft}
+              push={push}
+              open={repOpen}
+              onToggle={onToggleRep}
+              onPickDate={(title, cur, done, min) => pickDate(title, cur, [], done, { min })}
             />
-          </div>
+            <div className="m-dt-group is-after-sec">
+              <Row label="每班時刻" tall={ruleTimeOpen}>
+                <div className="m-dt-dt-wrap">
+                  <div className="m-dt-dt-bar">
+                    <TimeTriggerPill
+                      start={node.scheduled_time}
+                      estimateMin={node.estimate_min}
+                      prefix="每班"
+                      expanded={ruleTimeOpen}
+                      onToggle={() => {
+                        if (!node.scheduled_time && !ruleTimeOpen) {
+                          setRuleTimeOpen(true);
+                          setSub({ kind: "time" });
+                        } else {
+                          setRuleTimeOpen((o) => !o);
+                        }
+                      }}
+                      variant="mobile"
+                    />
+                  </div>
+                  {ruleTimeOpen && (
+                    <div className="m-dt-span-drawer">
+                      <SpanButtons
+                        node={node}
+                        ruled
+                        onStart={() => setSub({ kind: "time" })}
+                        onEnd={() => setSub({ kind: "end" })}
+                        onClear={
+                          node.scheduled_time
+                            ? () => {
+                                setRuleTimeOpen(false);
+                                void updateNode(node.id, { scheduled_time: null });
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              </Row>
+              <Row label="預計時長" tall>
+                <LengthField value={node.estimate_min} onCommit={(v) => void updateNode(node.id, { estimate_min: v })} compact={false} />
+              </Row>
+            </div>
+          </>
         )}
       </section>
 
@@ -866,6 +991,51 @@ function BranchFootprintMobile({ node }: { node: NodeRow }) {
   );
 }
 
+/** 手機「乘車日時」列內的緊湊日期膠囊＋清除鈕（與右側時刻膠囊同列並排） */
+function ScheduledDateChipMobile({
+  value,
+  endValue,
+  isMultiDay = false,
+  onOpen,
+  onClear,
+}: {
+  value: string | null;
+  endValue?: string | null;
+  isMultiDay?: boolean;
+  onOpen(): void;
+  onClear(): void;
+}) {
+  const shown = value
+    ? endValue && endValue > value
+      ? dateChipRangeText(value, endValue, isMultiDay)
+      : mdwText(value)
+    : null;
+  return (
+    <span className="m-dt-datechip-wrap">
+      <button
+        type="button"
+        className={"m-dt-datechip" + (shown ? " has-val" : " is-empty")}
+        aria-label={`乘車日：${shown ?? "無日期"}`}
+        onClick={onOpen}
+      >
+        <IconCalendar size={14} />
+        <span>{shown ?? "無日期"}</span>
+      </button>
+      {value && (
+        <button
+          type="button"
+          className="ns-iconbtn m-dt-datechip-x"
+          aria-label="清除乘車日時"
+          title="清除乘車日時"
+          onClick={onClear}
+        >
+          <IconClose />
+        </button>
+      )}
+    </span>
+  );
+}
+
 /** 日期列：整列可點開日期 sheet；有值時右邊一顆 × */
 function DatePick({
   value,
@@ -906,8 +1076,20 @@ function DatePick({
   );
 }
 
-/** 時段兩格：開始 → 結束 */
-function SpanButtons({ node, ruled, onStart, onEnd }: { node: NodeRow; ruled: boolean; onStart(): void; onEnd(): void }) {
+/** 時段兩格：開始 → 結束 〔×〕 */
+function SpanButtons({
+  node,
+  ruled,
+  onStart,
+  onEnd,
+  onClear,
+}: {
+  node: NodeRow;
+  ruled: boolean;
+  onStart(): void;
+  onEnd(): void;
+  onClear?(): void;
+}) {
   const start = node.scheduled_time;
   const end = spanEnd(start, node.estimate_min);
   return (
@@ -928,6 +1110,11 @@ function SpanButtons({ node, ruled, onStart, onEnd }: { node: NodeRow; ruled: bo
       >
         {end ? <b className="m-dt-hm">{end}</b> : <span className="is-empty">—</span>}
       </button>
+      {onClear && (
+        <button type="button" className="ns-iconbtn m-dt-span-x" aria-label="清除時刻" title="清除時刻" onClick={onClear}>
+          <IconClose />
+        </button>
+      )}
     </div>
   );
 }

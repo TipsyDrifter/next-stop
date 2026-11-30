@@ -1,0 +1,130 @@
+/**
+ * statsPeriod.css —— v1.40 D-1.40-4 時刻表統計頁五段期間列（日｜週｜月｜年｜自訂）與多日「日均時數」樣式
+ * 全面使用語意層 CSS Tokens，零裸色碼；獨立檔案避免觸碰 timetable.css。
+ */
+
+/* 自訂區間快捷膠囊與起迄日挑選列 */
+.ns-tt-stats-custom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ns-tt-stats-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ns-tt-preset {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  border-radius: var(--radius-ctl);
+}
+
+.ns-tt-preset.is-on {
+  background: var(--sel-bg);
+  border-color: var(--accent);
+  color: var(--sel-fg);
+  font-weight: 600;
+}
+
+.ns-tt-stats-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ns-tt-datebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 9px;
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-ctl);
+}
+
+.ns-tt-datebtn.is-on {
+  background: var(--sel-bg);
+  border-color: var(--accent);
+  color: var(--sel-fg);
+}
+
+.ns-tt-range-tilde {
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+/* 摘要卡：日均時數與「按已過 N 日計」溫和註記 */
+.ns-tt-stats-cavg {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 3px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  color: var(--color-ink-soft);
+}
+
+.ns-tt-stats-cavg b {
+  font-size: var(--fs-sm) !important;
+  font-weight: 600 !important;
+  color: var(--color-ink);
+}
+
+.ns-tt-stats-cavg-note {
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  color: var(--color-ink-faint);
+  letter-spacing: 0.04em;
+}
+
+/* 分類／荷札／路線各列右側：總時數·次數 ＋ 日均微字雙層對齊 */
+.ns-tt-stats-rv.has-avg {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+  gap: 1px;
+}
+
+.ns-tt-stats-rv-line {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.ns-tt-stats-ravg {
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: var(--color-ink-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 專題卡日均進行中註記 */
+.ns-tt-topic-avg-note {
+  margin-left: 3px;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  color: var(--color-ink-faint);
+}
+
+/* 手機（375px）觸控區與換行優化 */
+[data-shell="mobile"] .ns-tt-stats-custom {
+  width: 100%;
+  gap: 6px 8px;
+}
+
+[data-shell="mobile"] .ns-tt-preset,
+[data-shell="mobile"] .ns-tt-datebtn {
+  min-height: 34px;
+}

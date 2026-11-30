@@ -20,9 +20,7 @@
  *   起日可以挑過去（目標可以從上週算起，同舊行為）；迄日 `min`＝起日。
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { KIND_LABEL, type NodeRow } from "../../../domain/node";
 import type { TimeCategoryRow } from "../../../domain/timetable";
-import { LINKABLE_KINDS } from "../../../domain/timetableLink";
 import { GOAL_NAME_MAX, parseGoal, type Goal, type GoalDirection, type GoalInput, type GoalPeriod } from "../../../domain/timetableStats";
 import { timetableRepo } from "../../../data/timetableRepository";
 import { todayKey } from "../../../lib/date";
@@ -33,16 +31,14 @@ import { useUiStore } from "../../../store/uiStore";
 import { catColor, goalPeriodText, md, scopeText } from "../stats/format";
 import { Actions, Row, Sub, type PanelProps } from "./controls";
 import { Segmented } from "../../common/Segmented";
-import { Select } from "../../common/Select";
 import { DateChip } from "../../common/DateChip";
 import { DurationPicker } from "../../common/DurationPicker";
-import { groupRoutesByLine } from "../../notes/useAttachOptions";
 import { TT_TAG_GOAL } from "../../../domain/timetableTags";
 import { useTagStore } from "../../../store/tagStore";
 import { EntityTagField } from "../../common/EntityTagField"; // 不經 ui/notes/desktop.ts（barrel 跟 lines/mounts 成圈；偏差記錄 10-20）
 import { useShell } from "../../mobile/useShell";
 import { MobileTagDraft, tagNameOf } from "../parts/TimetableTagChips";
-import { RouteRoundel, useLiveBranches, useRouteById } from "../parts/LinkPicker";
+import { RouteScopePicker, useLiveBranches, useRouteById } from "../parts/LinkPicker";
 
 type Kind = "repeat" | "since" | "until" | "range";
 type Rep = "day" | "week" | "month";
@@ -102,22 +98,10 @@ export function GoalPanel({ onDone }: PanelProps) {
   const archived = useTimetableStatsStore((s) => s.archivedGoals);
   const statRouteNames = useTimetableStatsStore((s) => s.routeNames);
   const statNodeNames = useTimetableStatsStore((s) => s.goalNodeNames);
-  const liveLines = useNodeStore((s) => s.liveLines);
   const liveRoutes = useNodeStore((s) => s.liveRoutes);
   const treeById = useNodeStore((s) => s.tree.byId);
   const routeById = useRouteById();
   const liveBranches = useLiveBranches(liveRoutes);
-  const routeGroups = useMemo(() => groupRoutesByLine(liveRoutes, liveLines), [liveRoutes, liveLines]);
-  const branchesByRoute = useMemo(() => {
-    const m = new Map<string, NodeRow[]>();
-    for (const b of liveBranches) {
-      if (!b.route_id) continue;
-      const list = m.get(b.route_id);
-      if (list) list.push(b);
-      else m.set(b.route_id, [b]);
-    }
-    return m;
-  }, [liveBranches]);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const T = TT_TEXT.statsUi;
 
@@ -238,30 +222,7 @@ export function GoalPanel({ onDone }: PanelProps) {
     // f.cats 只影響「封存的已勾分類要不要列」：掛上與補填時各算一次就夠（避免勾掉後立刻消失）
   }, [categories, filledFor]);
 
-  const [nodeQuery, setNodeQuery] = useState("");
-  const [nodeResults, setNodeResults] = useState<NodeRow[]>([]);
   const [pickedNodes, setPickedNodes] = useState<Record<string, { name: string; kind: string; routeId: string | null }>>({});
-  useEffect(() => {
-    const q = nodeQuery.trim();
-    if (!q) {
-      setNodeResults([]);
-      return;
-    }
-    let alive = true;
-    const t = setTimeout(() => {
-      void useNodeStore
-        .getState()
-        .searchNodes(q)
-        .then((ns) => {
-          if (!alive) return;
-          setNodeResults(ns.filter((n) => LINKABLE_KINDS.includes(n.kind) && n.deleted_at === null).slice(0, 12));
-        });
-    }, 150);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [nodeQuery]);
 
   if (goalId && !goal) {
     const loading = fetched === "loading" || fetched === null;
@@ -420,121 +381,16 @@ export function GoalPanel({ onDone }: PanelProps) {
       {(liveRoutes.length > 0 || f.routes.length > 0 || f.nodes.length > 0) && (
         <Row k="路線／任務" top>
           <div className="ns-tt-goal-links">
-            {(f.routes.length > 0 || f.nodes.length > 0) && (
-              <div className="ns-tt-link-routes">
-                {f.routes.map((rid) => {
-                  const r = routeById[rid] ?? null;
-                  const label = r?.name ?? statRouteNames[rid]?.name ?? "路線";
-                  return (
-                    <button
-                      type="button"
-                      key={`r:${rid}`}
-                      className="ns-tt-link-rk is-on"
-                      aria-pressed={true}
-                      onClick={() => toggleRoute(rid)}
-                      title="點擊移除"
-                    >
-                      <RouteRoundel route={r} />
-                      <span>{label}</span>
-                      <small className="ns-tt-goal-rm" aria-hidden="true">×</small>
-                    </button>
-                  );
-                })}
-                {f.nodes.map((nid) => {
-                  const info = resolveNodeLabel(nid);
-                  const r = info.routeId ? (routeById[info.routeId] ?? null) : null;
-                  const display = info.kind === "branch" && r ? `${r.name} › ${info.name}` : info.name;
-                  return (
-                    <button
-                      type="button"
-                      key={`n:${nid}`}
-                      className="ns-tt-link-rk is-on"
-                      aria-pressed={true}
-                      onClick={() => toggleNode({ id: nid })}
-                      title="點擊移除"
-                    >
-                      <RouteRoundel route={r} />
-                      <span>{display}</span>
-                      <small className="ns-tt-goal-rm" aria-hidden="true">×</small>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {liveRoutes.length > 0 && (
-              <span className="ns-select-wrap ns-tt-goal-select">
-                <Select
-                  className="techo-input"
-                  aria-label="選擇路線或支線加入目標"
-                  value=""
-                  onChange={(val) => {
-                    if (!val) return;
-                    if (val.startsWith("r:")) {
-                      toggleRoute(val.slice(2));
-                    } else if (val.startsWith("b:")) {
-                      const bid = val.slice(2);
-                      const b = liveBranches.find((x) => x.id === bid);
-                      if (b) toggleNode(b);
-                      else toggleNode({ id: bid, kind: "branch" });
-                    }
-                  }}
-                >
-                  <option value="">＋ 選擇路線或支線加入目標…</option>
-                  {routeGroups.map((g) => (
-                    <optgroup key={g.lineId ?? "other"} label={g.header}>
-                      {g.routes.flatMap((r) => [
-                        <option key={`r:${r.id}`} value={`r:${r.id}`}>
-                          {`${f.routes.includes(r.id) ? "✓ " : ""}${r.code ? `${r.code} ` : ""}${r.name}`}
-                        </option>,
-                        ...(branchesByRoute.get(r.id) ?? []).map((b) => (
-                          <option key={`b:${b.id}`} value={`b:${b.id}`}>
-                            {`${f.nodes.includes(b.id) ? "✓ " : ""}　› ${b.name}（支線）`}
-                          </option>
-                        )),
-                      ])}
-                    </optgroup>
-                  ))}
-                </Select>
-              </span>
-            )}
-            <div className="ns-tt-goal-search-wrap">
-              <input
-                type="search"
-                className="ns-tt-input"
-                value={nodeQuery}
-                placeholder="搜尋列車、車廂、車票加入目標…"
-                aria-label="搜尋任務加入目標"
-                onChange={(e) => setNodeQuery(e.target.value)}
-              />
-              {nodeResults.length > 0 && (
-                <div className="ns-tt-link-list" style={{ marginTop: 4, maxHeight: 160, overflowY: "auto" }}>
-                  {nodeResults.map((n) => {
-                    const on = f.nodes.includes(n.id);
-                    const r = n.route_id ? (routeById[n.route_id] ?? null) : null;
-                    return (
-                      <button
-                        type="button"
-                        key={n.id}
-                        className={"ns-tt-link-pk" + (on ? " is-on" : "")}
-                        onClick={() => {
-                          toggleNode(n);
-                          setNodeQuery("");
-                        }}
-                      >
-                        <RouteRoundel route={r} />
-                        <span className="ns-tt-link-pk-main">
-                          <span className="ns-tt-link-pk-t">{n.name}</span>
-                          <span className="ns-tt-link-pk-s">
-                            {KIND_LABEL[n.kind]}・{r?.name ?? "臨時車票"}
-                          </span>
-                        </span>
-                        {on && <span className="ns-tt-link-pk-on">✓</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <RouteScopePicker
+              selectedRoutes={f.routes}
+              selectedNodes={f.nodes}
+              onToggleRoute={toggleRoute}
+              onToggleNode={toggleNode}
+              resolveNodeLabel={resolveNodeLabel}
+              statRouteNames={statRouteNames}
+              buttonLabel="＋ 選擇路線、支線或任務加入目標…"
+              dialogTitle="選擇目標的路線或任務範圍"
+            />
             <span className="ns-tt-tag-hint">選路線／支線／列車／車廂時，底下所有子項目的時間塊都會自動向上匯總計入。</span>
           </div>
         </Row>

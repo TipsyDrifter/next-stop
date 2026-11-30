@@ -355,7 +355,7 @@ async function yearAgoFacts(today: string, h: number): Promise<ReportFacts["year
 export async function loadReportFacts(o: LoadReportOpts): Promise<ReportFacts> {
   const { today, dayStartHour: h } = o;
   const spec: ReportPeriodSpec = o.period ?? { mode: o.days === 30 ? "30d" : "7d" };
-  const range = resolveReportRange(today, spec);
+  const range = resolveReportRange(today, spec, o.weekStart);
   const win = reportFetchWindow(today, o.weekStart, range);
   const tagIdx = await loadTagIndexSafe();
   const nodeTags = entityTagMap(tagIdx, "node");

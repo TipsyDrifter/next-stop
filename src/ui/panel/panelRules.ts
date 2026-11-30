@@ -398,9 +398,9 @@ export function kidCountOf(
   return slice.child_total > 0 ? null : 0;
 }
 
-/* ───────────── 五、v1.36 三段式大硬券：票種三態與單行時段摘要（D-1.36-6） ───────────── */
+/* ───────────── 五、v1.36 / v1.40 詳情面板：票種模型選單、上方合一検印與排程觸發器（D-1.40-1 / D-1.40-2） ───────────── */
 
-/** 詳情面板右上角票種角標可切換的三種模式：一般單次／定期券／預留席 */
+/** 詳情面板「票種」欄可切換的三種模式：一般單次／定期券／預留席 */
 export type FareMode = "plain" | "teiki" | "seat";
 
 /** 依節點現況與重複草稿判定目前票種模式（定期券優先於預留席，與 fareClass 口徑一致） */
@@ -412,6 +412,190 @@ export function fareModeOf(
   if (isTeiki) return "teiki";
   if (node.is_placeholder) return "seat";
   return "plain";
+}
+
+export interface FareOptionMeta {
+  mode: FareMode;
+  label: string;
+  /** 票種欄位膠囊上的簡短副字 */
+  shortSub: string;
+  /** 展開模型選擇器選單（PopMenu / MSheet）內的完整說明 */
+  menuHint: string;
+}
+
+/** 票種模型選擇器三選項（桌機 PopMenu 與手機 MSheet 共用同一份文案契約，D-1.40-1） */
+export function fareOptionsOf(plainLabel: string): readonly FareOptionMeta[] {
+  return [
+    { mode: "plain", label: plainLabel, shortSub: "一般單次待辦", menuHint: "一般單次待辦" },
+    { mode: "teiki", label: "定期券", shortSub: "自動重複排班", menuHint: "依重複規則自動排班" },
+    { mode: "seat", label: "預留席", shortSub: "虛線空位待入座", menuHint: "虛線空位，可讓其他待辦入座" },
+  ];
+}
+
+export interface UnifiedStampView {
+  /** 介面是否處於定期券模式（含剛切換草稿尚未落庫的瞬間） */
+  isTeiki: boolean;
+  /** 資料庫已有合法重複規則且整張尚未 done 退役 */
+  teikiLive: boolean;
+  /** 資料庫有重複規則但整張已 done 退役 */
+  retired: boolean;
+  /** 是否蓋上途中下車（一般票＝暫封退出待辦；定期券＝停開整張定期券） */
+  paused: boolean;
+  /** 左側圓形印鑑格是否呈現朱印「済」 */
+  stamped: boolean;
+  /** 左側圓形印鑑格是否停用（例如已途中下車，或定期券草稿尚未生效） */
+  stampDisabled: boolean;
+  /** 圓形印鑑格讀屏名稱 */
+  stampAria: string;
+  /** 圓形印鑑格懸停說明（含停用原因） */
+  stampTitle: string;
+  /** 是否顯示「本班運休」按鈕（D-1.40-1 鐵律：僅定期券為 true，一般單次車票嚴禁出現運休） */
+  showRunSuspend: boolean;
+  /** 本班是否已運休 */
+  runSuspended: boolean;
+  /** 本班運休鈕是否停用 */
+  runSuspendDisabled: boolean;
+  /** 定期券當前班次日期（僅活著的定期券有值） */
+  railDate: string | null;
+  /** 検印列下方的精簡狀態說明（無特殊狀態時為 null，保持清爽） */
+  statusNote: string | null;
+  /** 退役定期券的恢復指路說明 */
+  retiredNote: string | null;
+}
+
+/**
+ * D-1.40-1 上方合一「検印」欄位狀態計算（桌機側板與手機詳情頁 100% 共用）：
+ * - 一般單次任務（!isTeiki）：圓形印鑑格 ◯ 検印(済) ＋［途中下車］，絕不出現運休。
+ * - 定期券（isTeiki）：圓形印鑑格 ◯ 本班検印(済) ＋［本班運休］＋［途中下車（停開整張）］。
+ */
+export function unifiedStampViewOf(
+  node: Pick<NodeRow, "repeat_rule" | "is_placeholder" | "status" | "scheduled_on" | "completed_at">,
+  occ: CurrentOccurrence | undefined,
+  draftMode?: EditMode,
+): UnifiedStampView {
+  const mode = fareModeOf(node, draftMode);
+  const isTeiki = mode === "teiki";
+  const { teiki: teikiLive, retired } = teikiState(node);
+  const paused = node.status === "paused";
+
+  if (isTeiki) {
+    const runDone = teikiLive && !paused && occ?.status === "done";
+    const runSuspended = teikiLive && !paused && occ?.status === "skipped";
+    const noSeal = retired && node.completed_at === null;
+    const stamped = retired ? !noSeal : runDone;
+    const pendingRule = !teikiLive && !retired;
+    const stampDisabled = paused || pendingRule;
+
+    const stampAria = paused
+      ? "整張定期券已途中下車，請先解除途中下車"
+      : retired
+        ? "解除定期券結案，恢復排班"
+        : runSuspended
+          ? "取消本班運休"
+          : runDone
+            ? "取消本班済章"
+            : "蓋本班済章";
+
+    const stampTitle = paused
+      ? "整張定期券已途中下車停開，請先點右側「途中下車 ✓」恢復排班"
+      : pendingRule
+        ? "重複規則儲存中或尚未填寫完整"
+        : retired
+          ? "點一下解除結案，重新啟用定期排班"
+          : runSuspended
+            ? "本班運休中——點一下先取消本班運休"
+            : runDone
+              ? "再按一次取消本班済章"
+              : "蓋章：本班完成";
+
+    const statusNote = paused
+      ? "整張定期券已途中下車（暫停排班・退出待辦）"
+      : retired
+        ? noSeal
+          ? "整張已跑完（最後一班運休）"
+          : "整張定期券已跑完結案"
+        : runSuspended
+          ? "本班已運休"
+          : runDone
+            ? "本班已済"
+            : null;
+
+    return {
+      isTeiki: true,
+      teikiLive,
+      retired,
+      paused,
+      stamped,
+      stampDisabled,
+      stampAria,
+      stampTitle,
+      showRunSuspend: true,
+      runSuspended,
+      runSuspendDisabled: !teikiLive || paused,
+      railDate: teikiLive ? (occ?.due_on ?? node.scheduled_on) : null,
+      statusNote,
+      retiredNote: retired ? "定期券跑完或已停用——點圓章並放寬結束條件即可重新排班" : null,
+    };
+  }
+
+  const stamped = node.status === "done";
+  const stampDisabled = paused;
+  const stampAria = paused ? "已途中下車，請先解除途中下車" : stamped ? "取消蓋済" : "蓋章完成";
+  const stampTitle = paused
+    ? "已蓋途中下車印記，請先點右側「途中下車 ✓」恢復待辦再蓋済"
+    : stamped
+      ? "再按一次取消蓋済"
+      : "蓋済結案（完成）";
+  const statusNote = paused ? "已途中下車（暫封・退出誤點與待辦）" : stamped ? "已済" : null;
+
+  return {
+    isTeiki: false,
+    teikiLive: false,
+    retired: false,
+    paused,
+    stamped,
+    stampDisabled,
+    stampAria,
+    stampTitle,
+    showRunSuspend: false,
+    runSuspended: false,
+    runSuspendDisabled: true,
+    railDate: null,
+    statusNote,
+    retiredNote: null,
+  };
+}
+
+export interface TimeTriggerSummary {
+  hasTime: boolean;
+  text: string;
+}
+
+/**
+ * D-1.40-2「乘車日時」與定期券「每班時刻」按鈕文案：
+ * - 有開始＋預計時長：`14:00–15:30`（附 prefix 時為 `每班 08:00–08:30`）
+ * - 只有開始：`14:00 発`（附 prefix 時為 `每班 08:00 発`）
+ * - 未排時刻：`排時刻`（附 prefix 時為 `排每班時刻`）
+ */
+export function formatTimeTrigger(input: {
+  start: string | null;
+  estimateMin: number | null;
+  prefix?: string;
+}): TimeTriggerSummary {
+  const start = input.start;
+  const est = input.estimateMin !== null && input.estimateMin > 0 ? input.estimateMin : null;
+  const pre = input.prefix ? `${input.prefix} ` : "";
+  if (start) {
+    const end = est !== null ? arrivalClock(start, est) : null;
+    return {
+      hasTime: true,
+      text: `${pre}${end ? `${start}–${end}` : `${start} 発`}`,
+    };
+  }
+  return {
+    hasTime: false,
+    text: input.prefix ? `排${input.prefix}時刻` : "排時刻",
+  };
 }
 
 /** 緊湊時長字樣（例：90 → "1h30m"、60 → "1h"、30 → "30m"） */
@@ -429,11 +613,7 @@ export interface ScheduleSummary {
 }
 
 /**
- * 單行「時段與預估」膠囊摘要文案（D-1.36-6 雙端共用）：
- * - 開始＋預估：`14:00–15:30 · 1h30m`（定期券帶 `每班 ` 前綴）
- * - 只有開始：`14:00 発`（定期券 `每班 14:00 発`）
- * - 只有預估：`預估 1h30m`
- * - 都未設定：`＋ 排時段／預估長度`
+ * 單行「時段與預估」膠囊摘要文案（相容保留）：
  */
 export function formatScheduleSummary(input: {
   start: string | null;

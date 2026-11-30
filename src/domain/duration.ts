@@ -165,6 +165,22 @@ export function formatDurationShort(min: number): string {
 }
 
 /**
+ * 將正整數分鐘格式化為自然繁體中文欄位字串（亦能直接被 `parseDurationInput` 解析回同一分鐘數）：
+ * - `30` → `"30 分"`
+ * - `60` → `"1 小時"`
+ * - `90` → `"1 小時 30 分"`
+ */
+export function formatDurationZh(min: number): string {
+  if (!Number.isFinite(min) || min <= 0) return "0 分";
+  const rounded = Math.round(min);
+  if (rounded < 60) return `${rounded} 分`;
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (m === 0) return `${h} 小時`;
+  return `${h} 小時 ${m} 分`;
+}
+
+/**
  * 將分鐘數拆解為雙排矩陣對應的 `{ hours, mins, isCustomMin }`。
  * - `null` 或 `<= 0` → `{ hours: null, mins: null, isCustomMin: false }`
  * - `30` → `{ hours: 0, mins: 30, isCustomMin: false }`
@@ -230,4 +246,135 @@ export function composeMatrixMinute(
     return allowNull ? null : Math.min(maxMin, 15);
   }
   return Math.min(maxMin, total);
+}
+
+/* ───────────── v1.40「時、分」雙數字格與四碼連敲跳格純函式 ───────────── */
+
+/** 將全形數字轉為半形，僅保留數字字元 */
+export function normalizeDigitsOnly(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code >= 0xff10 && code <= 0xff19) {
+      out += String.fromCharCode(code - 0xfee0);
+    } else if (code >= 0x30 && code <= 0x39) {
+      out += raw[i];
+    }
+  }
+  return out;
+}
+
+/** 將分鐘數拆成「時、分」雙格顯示字串（`null` 時兩格皆為空字串） */
+export function splitHourMinuteSlots(min: number | null): { hText: string; mText: string } {
+  if (min === null || !Number.isFinite(min) || min <= 0) {
+    return { hText: "", mText: "" };
+  }
+  const rounded = Math.round(min);
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return {
+    hText: String(h),
+    mText: String(m).padStart(2, "0"),
+  };
+}
+
+/**
+ * 處理「時」格輸入變動（支援連敲四碼如 `0010` → `00` 自動跳格把 `10` 送進「分」格，或一次貼上 `0130`／`130`）：
+ * - 輸入分隔符（`:`、`：`、`.`、`h`、`時`、空白）且已有數字時：立即跳至「分」格
+ * - 輸入達 2 位數（如 `00`、`01`、`12`）：保留 2 位數並回傳 `jumpToMin: true` 自動跳至「分」格
+ * - 一次貼上 ≥3 位數（如 `0010`、`0130`、`130`）：末 2 位拆入 `spillMin`，前段留於 `hText` 並跳至「分」格
+ */
+export function applyHourSlotTyping(raw: string): {
+  hText: string;
+  spillMin: string | null;
+  jumpToMin: boolean;
+} {
+  const norm = normalizeDurationText(raw);
+  const hasSep = /[:.h時\s]/.test(norm);
+  const digits = normalizeDigitsOnly(raw);
+
+  if (digits.length >= 3) {
+    const clipped = digits.slice(0, 6);
+    return {
+      hText: clipped.slice(0, -2),
+      spillMin: clipped.slice(-2),
+      jumpToMin: true,
+    };
+  }
+  if (digits.length === 2) {
+    return {
+      hText: digits,
+      spillMin: null,
+      jumpToMin: true,
+    };
+  }
+  return {
+    hText: digits,
+    spillMin: null,
+    jumpToMin: hasSep && digits.length > 0,
+  };
+}
+
+/** 處理「分」格輸入變動（保留最多 2 位數；若一次貼上 ≥3 位數如 `0130` 則自動拆出小時與分鐘） */
+export function applyMinuteSlotTyping(raw: string): {
+  hSpill: string | null;
+  mText: string;
+} {
+  const digits = normalizeDigitsOnly(raw);
+  if (digits.length >= 3) {
+    const clipped = digits.slice(0, 6);
+    return {
+      hSpill: clipped.slice(0, -2),
+      mText: clipped.slice(-2),
+    };
+  }
+  return {
+    hSpill: null,
+    mText: digits.slice(0, 2),
+  };
+}
+
+/**
+ * 解析「時、分」雙格草稿為總分鐘數：
+ * - 兩格皆空 → `allowNull !== false ? null : undefined`
+ * - 單填「分」（如 `""` + `"25"`）→ `25`（免補 `00`）
+ * - 單填「時」（如 `"2"` + `""`）→ `120`
+ * - 連敲四碼後（如 `"00"` + `"10"`）→ `10`；（`"01"` + `"30"`）→ `90`
+ * - 兩格合計為 `0`（如 `"00"` + `"00"`）：`allowZero` 為 `0`，否則 `allowNull !== false` 視為清除 `null`
+ * - 當小時 `> 0` 且分鐘 `>= 60`（如 `1` 小時 `75` 分）→ `undefined`（提示修正）
+ */
+export function parseHourMinuteSlots(
+  hRaw: string,
+  mRaw: string,
+  opts?: ParseDurationOptions & { allowNull?: boolean },
+): number | null | undefined {
+  const allowNull = opts?.allowNull ?? true;
+  const allowZero = opts?.allowZero ?? false;
+  const maxMin = opts?.maxMin ?? DURATION_DEFAULT_MAX;
+
+  const hTrim = normalizeDurationText(hRaw);
+  const mTrim = normalizeDurationText(mRaw);
+
+  if (hTrim === "" && mTrim === "") {
+    return allowNull ? null : undefined;
+  }
+  if (!/^\d*$/.test(hTrim) || !/^\d*$/.test(mTrim)) {
+    return undefined;
+  }
+
+  const hours = hTrim === "" ? 0 : Number(hTrim);
+  const mins = mTrim === "" ? 0 : Number(mTrim);
+  if (!Number.isFinite(hours) || !Number.isFinite(mins)) {
+    return undefined;
+  }
+  if (hours > 0 && mins >= 60) {
+    return undefined;
+  }
+
+  const total = hours * 60 + mins;
+  if (total === 0) {
+    if (allowZero) return 0;
+    return allowNull ? null : undefined;
+  }
+  return Math.min(maxMin, Math.round(total));
 }

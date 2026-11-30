@@ -174,16 +174,13 @@ function thresholdWith(
   };
 }
 
-function normalizePeriod(spec: ReportPeriodSpec, today: string): ReportPeriodSpec {
-  if (spec.mode === "month") {
-    const r = resolveReportRange(today, spec);
-    return { mode: "month", month: r.month };
-  }
-  if (spec.mode === "custom") {
-    const r = resolveReportRange(today, spec);
-    return { mode: "custom", customFrom: r.from, customTo: r.to };
-  }
-  return { mode: spec.mode };
+function normalizePeriod(spec: ReportPeriodSpec, today: string, weekStart: 0 | 1 = 1): ReportPeriodSpec {
+  const r = resolveReportRange(today, spec, weekStart);
+  if (r.mode === "day") return { mode: "day", day: r.day };
+  if (r.mode === "week") return { mode: "week", week: r.week };
+  if (r.mode === "month") return { mode: "month", month: r.month };
+  if (r.mode === "year") return { mode: "year", year: r.year };
+  return { mode: "custom", customFrom: r.from, customTo: r.to };
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -238,7 +235,7 @@ let spreadSeq = 0;
 
 export const useReportStore = create<ReportState>((set, get) => ({
   days: 7,
-  period: { mode: "7d" },
+  period: { mode: "week" },
   filter: DEFAULT_REPORT_FILTER,
   rankSort: "seals",
   historyQuery: "",
@@ -259,16 +256,17 @@ export const useReportStore = create<ReportState>((set, get) => ({
     set({ loading: true, lastShell: shell });
     try {
       const today = todayNow();
+      const ui = useUiStore.getState();
       if (!prefLoaded) {
         prefLoaded = true;
         const [rawPeriod, rawDays] = await Promise.all([
           settingsRepo.get(KEY_PERIOD).catch(() => null),
           settingsRepo.get(KEY_DAYS).catch(() => null),
         ]);
-        const parsed = parseReportPeriodPref(rawPeriod ?? rawDays, today);
+        const parsed = parseReportPeriodPref(rawPeriod ?? rawDays, today, ui.weekStart);
         set({
           period: parsed,
-          days: parsed.mode === "30d" ? 30 : 7,
+          days: parsed.mode === "custom" && parsed.customFrom === today ? 7 : 7,
         });
       }
       const open = openOf(shell);
@@ -276,16 +274,15 @@ export const useReportStore = create<ReportState>((set, get) => ({
         const ts = useTagStore.getState();
         if (!ts.index && !ts.loading) void ts.loadIndex();
       }
-      const ui = useUiStore.getState();
       const now = Date.now();
-      const curPeriod = normalizePeriod(get().period, today);
+      const curPeriod = normalizePeriod(get().period, today, ui.weekStart);
       const curFilter = get().filter;
       const [facts] = await Promise.all([
         loadReportFacts({
           today,
           dayStartHour: ui.dayStartHour,
           weekStart: ui.weekStart,
-          days: curPeriod.mode === "30d" ? 30 : 7,
+          days: 7,
           period: curPeriod,
           filter: curFilter,
           now,
@@ -321,12 +318,10 @@ export const useReportStore = create<ReportState>((set, get) => ({
 
   setPeriod(spec, shell) {
     const today = get().facts?.today ?? todayNow();
-    const norm = normalizePeriod(spec, today);
-    const nextDays: ReportDays = norm.mode === "30d" ? 30 : 7;
-    void settingsRepo.set(KEY_PERIOD, serializeReportPeriodPref(norm)).catch(() => undefined);
-    if (norm.mode === "7d" || norm.mode === "30d") {
-      void settingsRepo.set(KEY_DAYS, String(nextDays)).catch(() => undefined);
-    }
+    const weekStart = get().facts?.weekStart ?? useUiStore.getState().weekStart;
+    const norm = normalizePeriod(spec, today, weekStart);
+    const nextDays: ReportDays = spec.mode === "30d" ? 30 : 7;
+    void settingsRepo.set(KEY_PERIOD, serializeReportPeriodPref(norm, today, weekStart)).catch(() => undefined);
 
     const f = get().facts;
     if (!f) {
@@ -334,7 +329,7 @@ export const useReportStore = create<ReportState>((set, get) => ({
       return;
     }
 
-    const range = resolveReportRange(f.today, norm);
+    const range = resolveReportRange(f.today, norm, f.weekStart);
     const needWin = reportFetchWindow(f.today, f.weekStart, range);
     const loadedFrom = f.loadedFrom ?? f.today;
 

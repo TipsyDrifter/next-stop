@@ -71,6 +71,7 @@ import { WeekStrip, type DayMark } from "../schedule/WeekStrip";
 import { useMinuteTick } from "../schedule/useMinuteTick";
 import { MobileTimeDays, pageStartOf, type MobileTimeDaysHandle } from "./MobileTimeDays";
 import { MonthOverlay } from "../schedule/MonthOverlay";
+import { PeriodJump } from "../common/periodJump/PeriodJump";
 import { MobileTicket } from "./MobileTicket";
 import { MobileTicketSheet } from "./MobileTicketSheet";
 import { NodeCrumb } from "../common/NodeCrumb";
@@ -222,6 +223,8 @@ export function MobileSchedule() {
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetRef | null>(null);
   const [calOpen, setCalOpen] = useState(false);
+  const [weekJumpAnchor, setWeekJumpAnchor] = useState<HTMLElement | null>(null);
+  const [monthJumpAnchor, setMonthJumpAnchor] = useState<HTMLElement | null>(null);
   const [label, setLabel] = useState<YearMonth>(() => ymOf(today));
 
   // 跳到「還沒載進來」的日子（誤點列、週條、月曆都可能）：useStream.goTo 會先擴視窗、在空白區間裡攤開並捲過去，
@@ -329,7 +332,7 @@ export function MobileSchedule() {
     } else if (calOpen) closeCal();
   });
   const shiftMonth = useCallback(
-    (n: 1 | -1) => {
+    (n: number) => {
       const first = `${label.y}-${String(label.m + 1).padStart(2, "0")}-01`;
       showMonth(ymOf(addMonths(first, n)));
     },
@@ -383,6 +386,7 @@ export function MobileSchedule() {
         tgMovedRef.current = false;
         setTgPage(pageStartOf(ui.focusDay ?? today, today));
       } else if (v === "week") {
+        if (calOpen) setCalOpen(false);
         weekMovedRef.current = false;
         const base = ui.mobileLayout === "time" ? tgPage : (ui.focusDay ?? today);
         setWeekAnchor(base);
@@ -612,6 +616,10 @@ export function MobileSchedule() {
         layout={layout}
         onLayout={onLayout}
         visibleDays={isTime ? tgVisible : null}
+        onOpenWeekJump={(el) => setWeekJumpAnchor(el)}
+        weekJumpOpen={weekJumpAnchor !== null}
+        onOpenMonthJump={(el) => setMonthJumpAnchor(el)}
+        monthJumpOpen={monthJumpAnchor !== null}
       />
       {/* 方針（戊 D-主-262；辛 §7）：串流看週條那一週；展開月曆看月曆翻到的那個月；週見開き已內嵌於第 8 卡，不重複顯示 */}
       {calOpen ? (
@@ -689,6 +697,8 @@ export function MobileSchedule() {
               weekMovedRef.current = true;
               setWeekAnchor((cur) => addDays(cur, delta * 7));
             }}
+            onOpenWeekJump={(el) => setWeekJumpAnchor(el)}
+            weekJumpOpen={weekJumpAnchor !== null}
             onOpenDay={openDayFromWeek}
             onOpenTicket={openSheet}
           />
@@ -726,6 +736,46 @@ export function MobileSchedule() {
     </div>
 
       {stationCard.node}
+
+      {monthJumpAnchor !== null && (
+        <PeriodJump
+          unit="month"
+          anchor={monthJumpAnchor}
+          value={`${label.y}-${String(label.m + 1).padStart(2, "0")}`}
+          currentMonth={today.slice(0, 7)}
+          today={today}
+          onPickMonth={(ym) => {
+            showMonth(ymOf(`${ym}-01`));
+          }}
+          onToday={() => {
+            showMonth(ymOf(today));
+          }}
+          onClose={() => setMonthJumpAnchor(null)}
+          shell="mobile"
+          backId="core.scheduleMonthJump"
+        />
+      )}
+
+      {weekJumpAnchor !== null && (
+        <PeriodJump
+          unit="week"
+          anchor={weekJumpAnchor}
+          value={activeWeekStart}
+          today={today}
+          weekStart={firstDow}
+          minDate="1970-01-01"
+          maxDate="2100-12-31"
+          onPickWeek={(wk) => {
+            weekMovedRef.current = true;
+            setWeekAnchor(wk);
+            ensureLoaded(wk, addDays(wk, 6));
+          }}
+          onToday={onToday}
+          onClose={() => setWeekJumpAnchor(null)}
+          shell="mobile"
+          backId="core.scheduleWeekJump"
+        />
+      )}
 
       {sheetView && (
         <MobileTicketSheet
@@ -1146,6 +1196,8 @@ function MobileWeekSpread({
   nodes,
   routeById,
   onShiftWeek,
+  onOpenWeekJump,
+  weekJumpOpen,
   onOpenDay,
   onOpenTicket,
 }: {
@@ -1157,6 +1209,8 @@ function MobileWeekSpread({
   nodes: Record<string, NodeRow>;
   routeById: ReadonlyMap<string, NodeRow>;
   onShiftWeek(delta: -1 | 1): void;
+  onOpenWeekJump(anchor: HTMLElement): void;
+  weekJumpOpen: boolean;
   onOpenDay(day: string): void;
   onOpenTicket(ref: SheetRef): void;
 }) {
@@ -1257,7 +1311,7 @@ function MobileWeekSpread({
 
   return (
     <div className="m-wk-spread" aria-label="本週精練見開き">
-      {/* 週區間翻頁列 */}
+      {/* 週區間翻頁列（點擊區間標題可精準選週） */}
       <div className="m-wk-bar">
         <button
           type="button"
@@ -1267,7 +1321,19 @@ function MobileWeekSpread({
         >
           <IconBack size={16} />
         </button>
-        <span className="m-wk-range-title">{rangeHeading}</span>
+        <button
+          type="button"
+          className="m-wk-range-title ns-pjump-ymbtn"
+          aria-haspopup="dialog"
+          aria-expanded={weekJumpOpen}
+          aria-label={`選擇週區間（目前 ${rangeHeading}）`}
+          onClick={(e) => onOpenWeekJump(e.currentTarget)}
+        >
+          <span>{rangeHeading}</span>
+          <span className="ns-pjump-caret" aria-hidden="true">
+            ▾
+          </span>
+        </button>
         <button
           type="button"
           className="m-wk-navbtn"

@@ -69,6 +69,47 @@ export function isTicketManageTab(x: string): x is TicketManageTab {
   return TICKET_MANAGE_TABS.some((t) => t.key === x);
 }
 export type StatsSpan = "month" | "year";
+/** v1.40 D-1.40-4：售票口 › 統計五段式期間模式（日 ｜ 週 ｜ 月 ｜ 年 ｜ 自訂） */
+export type TicketStatsMode = "day" | "week" | "month" | "year" | "custom";
+export const TICKET_STATS_MODES: readonly TicketStatsMode[] = ["day", "week", "month", "year", "custom"];
+export interface TicketStatsSpec {
+  mode: TicketStatsMode;
+  day: string; // YYYY-MM-DD
+  week: string; // 週起日 YYYY-MM-DD
+  month: string; // YYYY-MM
+  year: string; // YYYY
+  customFrom: string; // YYYY-MM-DD
+  customTo: string; // YYYY-MM-DD
+}
+export interface ResolvedTicketStatsRange {
+  mode: TicketStatsMode;
+  from: string;
+  to: string;
+  toExcl: string;
+  prevFrom: string;
+  prevTo: string;
+  prevToExcl: string;
+  title: string;
+  tag: string;
+  cmpLabel: string;
+  totalDays: number;
+  elapsedDays: number;
+  isMultiDay: boolean;
+  isOngoingPartial: boolean;
+  isCurrent: boolean;
+}
+export interface TicketTrendBar {
+  key: string;
+  label: string;
+  subLabel: string | null;
+  titlePrefix: string;
+  income: number;
+  expense: number;
+  isCurrent: boolean;
+  future: boolean;
+  pickMode: "day" | "week" | "month" | null;
+  pickValue: string | null;
+}
 /** 售票口④（D-票-73）：多「依荷札」 */
 export type Facet = "category" | "account" | "route" | "tag";
 /** v1.33 3B：統計各切面排序（依金額 ｜ 依筆數） */
@@ -137,6 +178,11 @@ export interface StatsData {
   overview: Overview;
   trend: TrendPoint[];
   breakdown: Breakdown;
+  statsMode?: TicketStatsMode;
+  rangeInfo?: ResolvedTicketStatsRange;
+  prevOverview?: Overview;
+  dailyAvgExpense?: number;
+  trendBars?: TicketTrendBar[];
 }
 export interface CalendarCell {
   dayKey: string;
@@ -322,6 +368,535 @@ export function monthlyTrend(
     p.expense += entryExpenseMain(e);
   }
   return out;
+}
+
+/* ───────────────────────── §4.3b v1.40 五段式統計期間與任意區間聚合（D-1.40-4） ───────────────────────── */
+
+const DOW_ZH = "日一二三四五六";
+const DAY_TREND_COUNT = 14;
+const WEEK_TREND_COUNT = 8;
+
+export function parseTicketStatsMode(raw: string | null | undefined, fallback: TicketStatsMode = "month"): TicketStatsMode {
+  return TICKET_STATS_MODES.find((m) => m === raw) ?? fallback;
+}
+
+/** 給定任意日期 `YYYY-MM-DD` 與週起始日 `0 | 1`，回傳所屬週起日 `YYYY-MM-DD` */
+export function weekStartOfDayKey(dayKey: string, weekStart: 0 | 1): string {
+  return dayStep(dayKey, -((weekdayOf(dayKey) - weekStart + 7) % 7));
+}
+
+export function defaultTicketStatsSpec(
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number = DEFAULT_MONTH_START_DAY,
+  mode: TicketStatsMode = "month",
+): TicketStatsSpec {
+  const curMonth = monthOf(today, startDay);
+  return {
+    mode,
+    day: today,
+    week: weekStartOfDayKey(today, weekStart),
+    month: curMonth,
+    year: curMonth.slice(0, 4),
+    customFrom: dayStep(today, -6),
+    customTo: today,
+  };
+}
+
+/**
+ * 解析售票口統計五段模式（日／週／月／年／自訂）對應之 `[from, to]`（與 `[from, toExcl)`）、
+ * 前一期比較區間 `[prevFrom, prevToExcl)`（當期進行中自動按已過天數對齊同期）與已過天數 `elapsedDays`（供日均支出計算）。
+ */
+export function resolveTicketStatsRange(
+  spec: TicketStatsSpec,
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number = DEFAULT_MONTH_START_DAY,
+): ResolvedTicketStatsRange {
+  const thisMonth = monthOf(today, startDay);
+  const thisYear = thisMonth.slice(0, 4);
+  const todayY = splitDay(today)[0];
+
+  if (spec.mode === "day") {
+    const d = spec.day || today;
+    const toExcl = dayStep(d, 1);
+    const prev = dayStep(d, -1);
+    const [y, m, dd] = splitDay(d);
+    const dow = DOW_ZH[weekdayOf(d)];
+    const title = y === todayY ? `${m}月${dd}日（${dow}）` : `${y}年${m}月${dd}日（${dow}）`;
+    const tag = d === today ? "今天" : d === prev ? "昨天" : `${m}/${dd}`;
+    return {
+      mode: "day",
+      from: d,
+      to: d,
+      toExcl,
+      prevFrom: prev,
+      prevTo: prev,
+      prevToExcl: d,
+      title,
+      tag,
+      cmpLabel: d === today ? "比昨天" : "比前一日",
+      totalDays: 1,
+      elapsedDays: 1,
+      isMultiDay: false,
+      isOngoingPartial: false,
+      isCurrent: d === today,
+    };
+  }
+
+  if (spec.mode === "week") {
+    const curWk = weekStartOfDayKey(today, weekStart);
+    const wk = weekStartOfDayKey(spec.week || today, weekStart);
+    const we = dayStep(wk, 6);
+    const toExcl = dayStep(wk, 7);
+    const totalDays = 7;
+    const ongoing = wk <= today && today < we;
+    const elapsedDays = wk > today ? totalDays : ongoing ? Math.max(1, dayDiff(wk, today) + 1) : totalDays;
+    const isOngoingPartial = ongoing && elapsedDays < totalDays;
+    const prevFrom = dayStep(wk, -7);
+    const prevToExcl = isOngoingPartial ? dayStep(prevFrom, elapsedDays) : wk;
+    const [y1, m1, d1] = splitDay(wk);
+    const [y2, m2, d2] = splitDay(we);
+    const sameThisYear = y1 === y2 && y1 === todayY;
+    const title = sameThisYear
+      ? m1 === m2
+        ? `${m1}/${d1} – ${d2}`
+        : `${m1}/${d1} – ${m2}/${d2}`
+      : y1 === y2
+        ? `${y1}/${m1}/${d1} – ${m2}/${d2}`
+        : `${y1}/${m1}/${d1} – ${y2}/${m2}/${d2}`;
+    const tag = wk === curWk ? "本週" : wk === dayStep(curWk, -7) ? "上週" : title;
+    return {
+      mode: "week",
+      from: wk,
+      to: we,
+      toExcl,
+      prevFrom,
+      prevTo: dayStep(prevToExcl, -1),
+      prevToExcl,
+      title,
+      tag,
+      cmpLabel: isOngoingPartial ? "比上週同期" : "比上週",
+      totalDays,
+      elapsedDays,
+      isMultiDay: true,
+      isOngoingPartial,
+      isCurrent: wk === curWk,
+    };
+  }
+
+  if (spec.mode === "month") {
+    const ym = spec.month || thisMonth;
+    const mr = monthRange(ym, startDay);
+    const to = dayStep(mr.toExcl, -1);
+    const totalDays = Math.max(1, dayDiff(mr.from, mr.toExcl));
+    const ongoing = mr.from <= today && today < to;
+    const elapsedDays = mr.from > today ? totalDays : ongoing ? Math.max(1, dayDiff(mr.from, today) + 1) : totalDays;
+    const isOngoingPartial = ongoing && elapsedDays < totalDays;
+    const pmr = monthRange(addMonths(ym, -1), startDay);
+    const candPrevExcl = dayStep(pmr.from, elapsedDays);
+    const prevToExcl = isOngoingPartial ? (candPrevExcl < pmr.toExcl ? candPrevExcl : pmr.toExcl) : pmr.toExcl;
+    const my = parseInt(ym.slice(0, 4), 10);
+    const mm = parseInt(ym.slice(5, 7), 10);
+    const title = my === parseInt(thisYear, 10) ? `${mm}月` : `${my}年${mm}月`;
+    const tag = ym === thisMonth ? "本月" : ym === addMonths(thisMonth, -1) ? "上個月" : `${mm}月`;
+    return {
+      mode: "month",
+      from: mr.from,
+      to,
+      toExcl: mr.toExcl,
+      prevFrom: pmr.from,
+      prevTo: dayStep(prevToExcl, -1),
+      prevToExcl,
+      title,
+      tag,
+      cmpLabel: isOngoingPartial ? "比上個月同期" : "比上個月",
+      totalDays,
+      elapsedDays,
+      isMultiDay: totalDays > 1,
+      isOngoingPartial,
+      isCurrent: ym === thisMonth,
+    };
+  }
+
+  if (spec.mode === "year") {
+    const yr = spec.year || thisYear;
+    const yrR = periodRange({ span: "year", key: yr }, startDay);
+    const to = dayStep(yrR.toExcl, -1);
+    const totalDays = Math.max(1, dayDiff(yrR.from, yrR.toExcl));
+    const ongoing = yrR.from <= today && today < to;
+    const elapsedDays = yrR.from > today ? totalDays : ongoing ? Math.max(1, dayDiff(yrR.from, today) + 1) : totalDays;
+    const isOngoingPartial = ongoing && elapsedDays < totalDays;
+    const prevYrKey = yearKey(parseInt(yr, 10) - 1);
+    const pyrR = periodRange({ span: "year", key: prevYrKey }, startDay);
+    const candPrevExcl = dayStep(pyrR.from, elapsedDays);
+    const prevToExcl = isOngoingPartial ? (candPrevExcl < pyrR.toExcl ? candPrevExcl : pyrR.toExcl) : pyrR.toExcl;
+    const title = `${parseInt(yr, 10)} 年`;
+    const tag = yr === thisYear ? "今年" : yr === prevYrKey ? "去年" : title;
+    return {
+      mode: "year",
+      from: yrR.from,
+      to,
+      toExcl: yrR.toExcl,
+      prevFrom: pyrR.from,
+      prevTo: dayStep(prevToExcl, -1),
+      prevToExcl,
+      title,
+      tag,
+      cmpLabel: isOngoingPartial ? "比去年同期" : "比去年",
+      totalDays,
+      elapsedDays,
+      isMultiDay: true,
+      isOngoingPartial,
+      isCurrent: yr === thisYear,
+    };
+  }
+
+  // custom
+  const rawFrom = spec.customFrom || dayStep(today, -6);
+  const rawTo = spec.customTo || today;
+  const [from, to] = rawFrom <= rawTo ? [rawFrom, rawTo] : [rawTo, rawFrom];
+  const toExcl = dayStep(to, 1);
+  const totalDays = Math.max(1, dayDiff(from, toExcl));
+  const ongoing = from <= today && today < to;
+  const elapsedDays = from > today ? totalDays : ongoing ? Math.max(1, dayDiff(from, today) + 1) : totalDays;
+  const isOngoingPartial = ongoing && elapsedDays < totalDays;
+  const prevFrom = dayStep(from, -totalDays);
+  const prevToExcl = isOngoingPartial ? dayStep(prevFrom, elapsedDays) : from;
+  const is7d = to === today && from === dayStep(today, -6);
+  const is30d = to === today && from === dayStep(today, -29);
+  const [y1, m1, d1] = splitDay(from);
+  const [y2, m2, d2] = splitDay(to);
+  const sameThisYear = y1 === y2 && y1 === todayY;
+  const title =
+    from === to
+      ? sameThisYear
+        ? `${m1}月${d1}日`
+        : `${y1}/${m1}/${d1}`
+      : sameThisYear
+        ? `${m1}/${d1} – ${m2}/${d2}`
+        : `${y1}/${m1}/${d1} – ${y2}/${m2}/${d2}`;
+  const tag = is7d ? "近 7 天" : is30d ? "近 30 天" : title;
+  return {
+    mode: "custom",
+    from,
+    to,
+    toExcl,
+    prevFrom,
+    prevTo: dayStep(prevToExcl, -1),
+    prevToExcl,
+    title,
+    tag,
+    cmpLabel: isOngoingPartial ? "比上一區間同期" : "比上一區間",
+    totalDays,
+    elapsedDays,
+    isMultiDay: totalDays > 1,
+    isOngoingPartial,
+    isCurrent: to === today,
+  };
+}
+
+/** 前後翻一格統計期間（自訂模式不翻期回傳 null；不超過當期） */
+export function stepTicketStatsSpec(
+  spec: TicketStatsSpec,
+  delta: 1 | -1,
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number = DEFAULT_MONTH_START_DAY,
+): TicketStatsSpec | null {
+  const thisMonth = monthOf(today, startDay);
+  const thisYear = thisMonth.slice(0, 4);
+  if (spec.mode === "day") {
+    const next = dayStep(spec.day || today, delta);
+    if (delta > 0 && next > today) return null;
+    return { ...spec, day: next };
+  }
+  if (spec.mode === "week") {
+    const curWk = weekStartOfDayKey(today, weekStart);
+    const wk = weekStartOfDayKey(spec.week || today, weekStart);
+    const next = dayStep(wk, delta * 7);
+    if (delta > 0 && next > curWk) return null;
+    return { ...spec, week: next };
+  }
+  if (spec.mode === "month") {
+    const next = addMonths(spec.month || thisMonth, delta);
+    if (delta > 0 && next > thisMonth) return null;
+    return { ...spec, month: next, year: next.slice(0, 4) };
+  }
+  if (spec.mode === "year") {
+    const next = yearKey(parseInt(spec.year || thisYear, 10) + delta);
+    if (delta > 0 && next > thisYear) return null;
+    return { ...spec, year: next };
+  }
+  return null;
+}
+
+/** 一次查足當期、前期比較與趨勢長條所需的帳務區間 `[from, toExcl)` */
+export function ticketStatsFetchRange(
+  spec: TicketStatsSpec,
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number = DEFAULT_MONTH_START_DAY,
+): { from: string; toExcl: string } {
+  const r = resolveTicketStatsRange(spec, today, weekStart, startDay);
+  let minFrom = r.prevFrom < r.from ? r.prevFrom : r.from;
+  let maxToExcl = r.toExcl;
+
+  if (spec.mode === "day") {
+    const trendStart = dayStep(r.from, -(DAY_TREND_COUNT - 1));
+    if (trendStart < minFrom) minFrom = trendStart;
+  } else if (spec.mode === "week") {
+    const trendStart = dayStep(r.from, -(WEEK_TREND_COUNT - 1) * 7);
+    if (trendStart < minFrom) minFrom = trendStart;
+  } else if (spec.mode === "month" || spec.mode === "year") {
+    const p: Period = spec.mode === "year" ? { span: "year", key: spec.year } : { span: "month", key: spec.month };
+    const tr = trendRange(p, startDay);
+    if (tr.from < minFrom) minFrom = tr.from;
+    if (tr.toExcl > maxToExcl) maxToExcl = tr.toExcl;
+  }
+  return { from: minFrom, toExcl: maxToExcl };
+}
+
+/** 依目前統計模式產出對應粒度的趨勢長條（日＝近14天、週＝近8週、月＝近12月、年＝1～12月、自訂＝依區間長度自動按日／週／月） */
+export function ticketStatsTrendBars(
+  entries: readonly EntryRow[],
+  spec: TicketStatsSpec,
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number = DEFAULT_MONTH_START_DAY,
+): TicketTrendBar[] {
+  const r = resolveTicketStatsRange(spec, today, weekStart, startDay);
+  const thisMonth = monthOf(today, startDay);
+
+  if (spec.mode === "day") {
+    const byDay: Record<string, { income: number; expense: number }> = {};
+    const days: string[] = [];
+    for (let i = DAY_TREND_COUNT - 1; i >= 0; i--) {
+      const d = dayStep(r.from, -i);
+      days.push(d);
+      byDay[d] = { income: 0, expense: 0 };
+    }
+    for (const e of entries) {
+      if (e.deleted_at !== null) continue;
+      const b = byDay[e.occurred_on];
+      if (!b) continue;
+      if (e.kind === "income") b.income += e.main_minor;
+      b.expense += entryExpenseMain(e);
+    }
+    return days.map((d, i) => {
+      const [y, m, dd] = splitDay(d);
+      const b = byDay[d];
+      return {
+        key: d,
+        label: i === 0 || dd === 1 ? `${m}/${dd}` : String(dd),
+        subLabel: DOW_ZH[weekdayOf(d)],
+        titlePrefix: `${y} 年 ${m} 月 ${dd} 日`,
+        income: b.income,
+        expense: b.expense,
+        isCurrent: d === r.from,
+        future: d > today,
+        pickMode: "day",
+        pickValue: d,
+      };
+    });
+  }
+
+  if (spec.mode === "week") {
+    const curWk = weekStartOfDayKey(today, weekStart);
+    const weeks: { wk: string; we: string; toExcl: string; income: number; expense: number }[] = [];
+    for (let i = WEEK_TREND_COUNT - 1; i >= 0; i--) {
+      const wk = dayStep(r.from, -i * 7);
+      weeks.push({ wk, we: dayStep(wk, 6), toExcl: dayStep(wk, 7), income: 0, expense: 0 });
+    }
+    const firstWk = weeks[0].wk;
+    const lastExcl = weeks[weeks.length - 1].toExcl;
+    for (const e of entries) {
+      if (e.deleted_at !== null || e.occurred_on < firstWk || e.occurred_on >= lastExcl) continue;
+      const idx = Math.floor(dayDiff(firstWk, e.occurred_on) / 7);
+      const slot = weeks[idx];
+      if (!slot) continue;
+      if (e.kind === "income") slot.income += e.main_minor;
+      slot.expense += entryExpenseMain(e);
+    }
+    return weeks.map((w) => {
+      const [y1, m1, d1] = splitDay(w.wk);
+      const [, m2, d2] = splitDay(w.we);
+      return {
+        key: w.wk,
+        label: `${m1}/${d1}`,
+        subLabel: m1 === m2 ? `–${d2}` : `–${m2}/${d2}`,
+        titlePrefix: `${y1} 年 ${m1}/${d1}–${m2}/${d2}`,
+        income: w.income,
+        expense: w.expense,
+        isCurrent: w.wk === r.from,
+        future: w.wk > curWk,
+        pickMode: "week",
+        pickValue: w.wk,
+      };
+    });
+  }
+
+  if (spec.mode === "month" || spec.mode === "year") {
+    const p: Period = spec.mode === "year" ? { span: "year", key: spec.year } : { span: "month", key: spec.month };
+    const pts = monthlyTrend(entries, trendMonths(p), startDay);
+    return pts.map((pt, i) => {
+      const y = parseInt(pt.month.slice(0, 4), 10);
+      const m = parseInt(pt.month.slice(5, 7), 10);
+      return {
+        key: pt.month,
+        label: String(m),
+        subLabel: spec.mode === "month" && (i === 0 || m === 1) ? `'${String(y).slice(2)}` : null,
+        titlePrefix: `${y} 年 ${m} 月`,
+        income: pt.income,
+        expense: pt.expense,
+        isCurrent: spec.mode === "month" && pt.month === spec.month,
+        future: pt.month > thisMonth,
+        pickMode: "month",
+        pickValue: pt.month,
+      };
+    });
+  }
+
+  // custom: <=31 天按日、<=120 天按週、其餘按帳務月
+  if (r.totalDays <= 31) {
+    const byDay: Record<string, { income: number; expense: number }> = {};
+    const days: string[] = [];
+    for (let i = 0; i < r.totalDays; i++) {
+      const d = dayStep(r.from, i);
+      days.push(d);
+      byDay[d] = { income: 0, expense: 0 };
+    }
+    for (const e of entries) {
+      if (e.deleted_at !== null) continue;
+      const b = byDay[e.occurred_on];
+      if (!b) continue;
+      if (e.kind === "income") b.income += e.main_minor;
+      b.expense += entryExpenseMain(e);
+    }
+    return days.map((d, i) => {
+      const [y, m, dd] = splitDay(d);
+      const b = byDay[d];
+      return {
+        key: d,
+        label: i === 0 || dd === 1 || r.totalDays <= 10 ? `${m}/${dd}` : String(dd),
+        subLabel: r.totalDays <= 14 ? DOW_ZH[weekdayOf(d)] : null,
+        titlePrefix: `${y} 年 ${m} 月 ${dd} 日`,
+        income: b.income,
+        expense: b.expense,
+        isCurrent: d === today,
+        future: d > today,
+        pickMode: "day",
+        pickValue: d,
+      };
+    });
+  }
+
+  if (r.totalDays <= 120) {
+    const firstWk = weekStartOfDayKey(r.from, weekStart);
+    const weeks: { wk: string; clipFrom: string; clipTo: string; income: number; expense: number }[] = [];
+    for (let wk = firstWk; wk <= r.to; wk = dayStep(wk, 7)) {
+      const we = dayStep(wk, 6);
+      weeks.push({
+        wk,
+        clipFrom: wk < r.from ? r.from : wk,
+        clipTo: we > r.to ? r.to : we,
+        income: 0,
+        expense: 0,
+      });
+    }
+    for (const e of entries) {
+      if (e.deleted_at !== null || !inRange(e.occurred_on, r)) continue;
+      const idx = Math.floor(dayDiff(firstWk, e.occurred_on) / 7);
+      const slot = weeks[idx];
+      if (!slot) continue;
+      if (e.kind === "income") slot.income += e.main_minor;
+      slot.expense += entryExpenseMain(e);
+    }
+    return weeks.map((w) => {
+      const [y1, m1, d1] = splitDay(w.clipFrom);
+      const [, m2, d2] = splitDay(w.clipTo);
+      return {
+        key: w.wk,
+        label: `${m1}/${d1}`,
+        subLabel: w.clipFrom === w.clipTo ? null : m1 === m2 ? `–${d2}` : `–${m2}/${d2}`,
+        titlePrefix: `${y1} 年 ${m1}/${d1}–${m2}/${d2}`,
+        income: w.income,
+        expense: w.expense,
+        isCurrent: w.clipFrom <= today && today <= w.clipTo,
+        future: w.clipFrom > today,
+        pickMode: "week",
+        pickValue: w.wk,
+      };
+    });
+  }
+
+  const startM = monthOf(r.from, startDay);
+  const endM = monthOf(r.to, startDay);
+  const months: string[] = [];
+  for (let m = startM, guard = 0; m <= endM && guard < 120; m = addMonths(m, 1), guard++) months.push(m);
+  const byMonth: Record<string, { income: number; expense: number }> = {};
+  for (const m of months) byMonth[m] = { income: 0, expense: 0 };
+  for (const e of entries) {
+    if (e.deleted_at !== null || !inRange(e.occurred_on, r)) continue;
+    const slot = byMonth[monthOf(e.occurred_on, startDay)];
+    if (!slot) continue;
+    if (e.kind === "income") slot.income += e.main_minor;
+    slot.expense += entryExpenseMain(e);
+  }
+  return months.map((mKey, i) => {
+    const y = parseInt(mKey.slice(0, 4), 10);
+    const m = parseInt(mKey.slice(5, 7), 10);
+    const slot = byMonth[mKey];
+    return {
+      key: mKey,
+      label: String(m),
+      subLabel: i === 0 || m === 1 ? `'${String(y).slice(2)}` : null,
+      titlePrefix: `${y} 年 ${m} 月`,
+      income: slot.income,
+      expense: slot.expense,
+      isCurrent: mKey === thisMonth,
+      future: mKey > thisMonth,
+      pickMode: "month",
+      pickValue: mKey,
+    };
+  });
+}
+
+/** 給定任意 `TicketStatsSpec`，純函式一次算齊總覽、前期比較、日均支出、趨勢長條與分類／帳戶／路線／荷札占比 */
+export function buildRangeTicketStats(
+  entries: readonly EntryRow[],
+  spec: TicketStatsSpec,
+  today: string,
+  weekStart: 0 | 1,
+  startDay: number,
+  facet: Facet,
+  kind: "expense" | "income",
+  ctx: ViewCtx,
+  opts?: { catRoot?: string | null; sort?: BreakdownSort; fallbackPeriod?: Period },
+): StatsData {
+  const rangeInfo = resolveTicketStatsRange(spec, today, weekStart, startDay);
+  const curRange = { from: rangeInfo.from, toExcl: rangeInfo.toExcl };
+  const prevRange = { from: rangeInfo.prevFrom, toExcl: rangeInfo.prevToExcl };
+  const overview = statsOverview(entries, curRange);
+  const prevOverview = statsOverview(entries, prevRange);
+  const dailyAvgExpense = Math.round(overview.expense / Math.max(1, rangeInfo.elapsedDays));
+  const legacyPeriod: Period =
+    spec.mode === "year"
+      ? { span: "year", key: spec.year }
+      : spec.mode === "month"
+        ? { span: "month", key: spec.month }
+        : (opts?.fallbackPeriod ?? { span: "month", key: monthOf(rangeInfo.to, startDay) });
+  return {
+    period: legacyPeriod,
+    overview,
+    trend: monthlyTrend(entries, trendMonths(legacyPeriod), startDay),
+    breakdown: breakdown(entries, curRange, facet, kind, ctx, { catRoot: opts?.catRoot, sort: opts?.sort }),
+    statsMode: spec.mode,
+    rangeInfo,
+    prevOverview,
+    dailyAvgExpense,
+    trendBars: ticketStatsTrendBars(entries, spec, today, weekStart, startDay),
+  };
 }
 
 interface Acc {

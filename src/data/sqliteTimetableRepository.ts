@@ -786,14 +786,19 @@ export class SqliteTimetableRepository implements TimetableRepository {
     return this.getBlockRow(db, ids[0]);
   }
 
-  async resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<void> {
+  async resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<PaintUndo> {
     const db = await getDb();
     const now = Date.now();
     const snap = await this.loadSnapshot(db, null);
     const plan = planResolveLongRun(snap.spans, { id, end: msOf(endIso), choice, categoryId2: categoryId2 ?? null, now });
     const b = newWriteBatch();
-    await this.applyPlan(b, plan, snap.rowsById, isoOf(now));
+    const ids = await this.applyPlan(b, plan, snap.rowsById, isoOf(now));
     await this.commit(db, b);
+    const after: Record<string, TimeBlockRow | null> = {};
+    for (const x of [...plan.patches.map((p) => p.id), ...plan.deletes, ...ids]) {
+      if (!(x in after)) after[x] = await this.getBlockRow(db, x);
+    }
+    return buildPaintUndo(plan, snap.rowsById, after, ids);
   }
 
   async softDelete(id: string): Promise<void> {

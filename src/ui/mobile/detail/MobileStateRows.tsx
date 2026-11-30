@@ -12,7 +12,7 @@
  *   AmountRows  列車／車廂：花費（別線登記了分量段欄位就讓位，同桌機）・進度（有子項＝自動彙總、沒有＝手動 %）
  *   DoneAt      列車／車廂已完成＝名稱下「完成於 MM/DD HH:mm」（桌機票頭同一個值；車票的在検印章旁）
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTaskKind, parseRule, runOrigin, type NodeRow } from "../../../domain";
 import { effectiveTime, isTimeOverridden } from "../../../domain/scheduledTime";
 import { lineNodeFields } from "../../../lines/runtime";
@@ -30,10 +30,9 @@ import {
   PRIORITY_OPTIONS,
   PROGRESS_OPTIONS,
   mdwText,
-  settlementViewOf,
-  stampViewOf,
+  unifiedStampViewOf,
+  type EditMode,
   type ProgressStatus,
-  type SettledSeal,
 } from "../../panel/panelRules";
 import "../routemap/routemap.css";
 
@@ -53,9 +52,9 @@ export function Row({ label, children, tall }: { label: string; children: ReactN
   );
 }
 
-/* ───────────── 現況・優先順序 ───────────── */
+/* ───────────── 推進狀態・優先順序・統一検印（D-1.40-1） ───────────── */
 
-/** 優先順序一列（列車／車廂在 StatusRows 裡；車票獨立一列放在検印之前，D-主-133；桌機同一份 PRIORITY_OPTIONS） */
+/** 優先順序一列（列車／車廂／車票共用 PRIORITY_OPTIONS） */
 export function PriorityRow({ node }: { node: NodeRow }) {
   const updateNode = useNodeStore((s) => s.updateNode);
   return (
@@ -71,36 +70,53 @@ export function PriorityRow({ node }: { node: NodeRow }) {
   );
 }
 
-export function StatusRows({ node }: { node: NodeRow }) {
-  const sv = settlementViewOf(node);
+export function StatusRows({ node, draftMode }: { node: NodeRow; draftMode?: EditMode }) {
+  const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
+  const usv = unifiedStampViewOf(node, occ, draftMode);
+
+  const progressValue: ProgressStatus | null =
+    node.status === "todo" || node.status === "doing" ? node.status : null;
+
   const lastProgressRef = useRef<{ id: string; status: ProgressStatus }>({
     id: node.id,
     status: node.status === "doing" ? "doing" : "todo",
   });
   if (lastProgressRef.current.id !== node.id) {
     lastProgressRef.current = { id: node.id, status: node.status === "doing" ? "doing" : "todo" };
-  } else if (sv.progressValue) {
-    lastProgressRef.current.status = sv.progressValue;
+  } else if (progressValue) {
+    lastProgressRef.current.status = progressValue;
   }
 
-  const [freshSeal, setFreshSeal] = useState<SettledSeal | null>(null);
+  const [justStamped, setJustStamped] = useState(false);
   const restoreTarget = lastProgressRef.current.status;
   const restoreLabel = restoreTarget === "doing" ? "退回進行中" : "退回未開始";
 
-  const applyStatus = (next: NodeRow["status"], seal?: SettledSeal) => {
+  useEffect(() => {
+    setJustStamped(false);
+  }, [node.id]);
+
+  const applyNodeStatus = (next: NodeRow["status"]) => {
     if (isSettling(node.id)) return;
-    if (seal) setFreshSeal(seal);
-    else setFreshSeal(null);
+    if (next !== "done") setJustStamped(false);
     changeStatusFlow(node, next, openKidsOf(node), RETRACT);
   };
 
-  const toggleSeal = (seal: SettledSeal) => {
-    if (seal === "done" && !sv.canStampDone) return;
-    if (sv.settled === seal) {
-      applyStatus(restoreTarget);
-    } else {
-      applyStatus(seal, seal);
+  const handleStampClick = () => {
+    if (isSettling(node.id) || usv.stampDisabled) return;
+    if (usv.teikiLive) {
+      const r = panelStampFlow(node, occ, RETRACT);
+      setJustStamped(r === true);
+      return;
     }
+    const next = usv.stamped || usv.retired ? restoreTarget : "done";
+    setJustStamped(next === "done");
+    changeStatusFlow(node, next, openKidsOf(node), RETRACT);
+  };
+
+  const handleStopoverClick = () => {
+    if (isSettling(node.id)) return;
+    setJustStamped(false);
+    changeStatusFlow(node, usv.paused ? restoreTarget : "paused", openKidsOf(node), RETRACT);
   };
 
   return (
@@ -109,74 +125,92 @@ export function StatusRows({ node }: { node: NodeRow }) {
         <Segmented
           compact
           options={PROGRESS_OPTIONS}
-          value={sv.progressValue}
-          onChange={(v) => applyStatus(v)}
+          value={progressValue}
+          onChange={(v) => applyNodeStatus(v)}
           aria-label="推進狀態"
         />
       </Row>
 
       <PriorityRow node={node} />
 
-      <Row label="結案印記" tall>
+      <Row label="検印" tall={Boolean(usv.statusNote || usv.retiredNote)}>
         <div className="m-dt-seals-wrap">
-          <div role="group" aria-label="結案印記" className="m-dt-seals-row">
+          <div role="group" aria-label="検印" className="m-dt-unin-row">
             <button
               type="button"
               className={
-                "m-dt-seal-btn is-sumi" +
-                (sv.settled === "done" && !sv.noSeal ? " is-on" : "") +
-                (freshSeal === "done" && sv.settled === "done" ? " is-fresh" : "")
+                "m-dt-unin-stamp" +
+                (usv.stamped ? " is-stamped" : "") +
+                (justStamped && usv.stamped ? " just-stamped" : "")
               }
-              aria-pressed={sv.settled === "done" && !sv.noSeal}
-              disabled={!sv.canStampDone}
-              title={sv.doneDisabledWhy ?? undefined}
-              onClick={() => toggleSeal("done")}
-              onAnimationEnd={() => setFreshSeal(null)}
+              aria-label={usv.stampAria}
+              aria-pressed={usv.stamped}
+              disabled={usv.stampDisabled}
+              title={usv.stampTitle}
+              onClick={handleStampClick}
             >
-              <span className="m-dt-seal-mark is-sumi" aria-hidden>
-                済
-              </span>
-              <span>蓋済</span>
+              {usv.stamped ? (
+                <SealDone small fresh={justStamped} className="m2-seal-done" />
+              ) : (
+                <span className="m-dt-stamp-slot" aria-hidden>
+                  検印
+                </span>
+              )}
             </button>
 
-            <button
-              type="button"
-              className={
-                "m-dt-seal-btn is-geshya" +
-                (sv.settled === "paused" ? " is-on" : "") +
-                (freshSeal === "paused" && sv.settled === "paused" ? " is-fresh" : "")
-              }
-              aria-pressed={sv.settled === "paused"}
-              onClick={() => toggleSeal("paused")}
-              onAnimationEnd={() => setFreshSeal(null)}
-            >
-              <span className="m-dt-seal-mark is-geshya" aria-hidden>
-                下車
-              </span>
-              <span>途中下車</span>
-            </button>
+            <div className="m-dt-unin-acts">
+              {usv.showRunSuspend && (
+                <button
+                  type="button"
+                  className={"m-dt-unin-act" + (usv.runSuspended ? " is-on" : "")}
+                  aria-pressed={usv.runSuspended}
+                  disabled={usv.runSuspendDisabled}
+                  title={
+                    usv.paused
+                      ? "整張定期券已途中下車停開"
+                      : usv.runSuspended
+                        ? "本班已運休——點一下恢復本班照常發車"
+                        : "這一班停開（不影響下一班）"
+                  }
+                  onClick={() => {
+                    if (!isSettling(node.id)) panelSuspendFlow(node.id, !usv.runSuspended);
+                  }}
+                >
+                  {usv.runSuspended ? "本班運休 ✓" : "本班運休"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={"m-dt-unin-act is-geshya" + (usv.paused ? " is-on" : "")}
+                aria-pressed={usv.paused}
+                title={
+                  usv.isTeiki
+                    ? usv.paused
+                      ? `解除途中下車（${restoreLabel}，恢復定期排班）`
+                      : "停開整張定期券（結案並退出待辦與誤點）"
+                    : usv.paused
+                      ? `解除途中下車（${restoreLabel}）`
+                      : "蓋途中下車印記（暫時封存，退出誤點與待辦）"
+                }
+                onClick={handleStopoverClick}
+              >
+                {usv.paused ? "途中下車 ✓" : "途中下車"}
+              </button>
+            </div>
           </div>
 
-          {(sv.sealNote || sv.settled !== null || sv.retiredNote) && (
+          {(usv.statusNote || usv.retiredNote) && (
             <div className="m-dt-seals-foot">
-              {sv.sealNote && (
+              {usv.statusNote && (
                 <span className="m-dt-sub">
-                  {sv.sealNote}
-                  {sv.settled === "done" && !sv.noSeal && node.completed_at && (
+                  {usv.statusNote}
+                  {!usv.isTeiki && usv.stamped && node.completed_at && (
                     <span className="m-dt-latin"> · {fmtDateTime(node.completed_at)}</span>
                   )}
                 </span>
               )}
-              {sv.settled !== null && (
-                <button
-                  type="button"
-                  className="m-dt-seal-restore"
-                  onClick={() => applyStatus(restoreTarget)}
-                >
-                  {restoreLabel}
-                </button>
-              )}
-              {sv.retiredNote && <span className="m-dt-sub">{sv.retiredNote}</span>}
+              {usv.retiredNote && <span className="m-dt-sub">{usv.retiredNote}</span>}
             </div>
           )}
         </div>
@@ -185,73 +219,33 @@ export function StatusRows({ node }: { node: NodeRow }) {
   );
 }
 
-/* ───────────── 検印（定期券本班專用） ───────────── */
+/* ───────────── 定期券本班專屬列（緊接於上方検印列下方，D-1.40-1） ───────────── */
 
-export function StampRows({
+export function TeikiRunMobileRows({
   node,
+  railDate,
+  locked,
   onRunTime,
   onRunDate,
   onRunSeat,
 }: {
   node: NodeRow;
+  railDate: string;
+  locked: boolean;
   onRunTime: () => void;
   onRunDate: (railDate: string) => void;
   onRunSeat?: (railDate: string, slotName: string) => void;
 }) {
-  const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
-  const v = stampViewOf(node, occ);
-  // 只有「剛蓋」才播蓋章動畫（同桌機 .fresh）；取消時不播
-  const [fresh, setFresh] = useState(false);
-
-  // v1.31 D-1.31-4：單發車票與退役定期券的蓋済／途中下車統一由 StatusRows「結案印記」負責；這裡只畫活著的定期券本班検印與運休
-  if (v.mode !== "teiki") return null;
-
-  const stamp = () => {
-    if (isSettling(node.id)) return;
-    const r = panelStampFlow(node, occ, RETRACT);
-    if (r !== null) setFresh(r);
-  };
-
   return (
     <>
-      <Row label="検印">
-        <button type="button" className="m2-stamp" aria-label={v.action} aria-pressed={v.done} onClick={stamp}>
-          {v.suspended ? (
-            <span className="m2-seal is-suspended" aria-hidden>
-              運休
-            </span>
-          ) : v.done ? (
-            <SealDone small fresh={fresh} className="m2-seal-done" />
-          ) : (
-            <span className="m2-slot" aria-hidden>
-              検印
-            </span>
-          )}
-        </button>
-        <span className="m-dt-stamp-meta">{v.meta}</span>
-        <button
-          type="button"
-          className={"m-dt-susp" + (v.suspended ? " is-on" : "")}
-          aria-pressed={v.suspended}
-          title={v.suspended ? "這一班改回照常開" : "這一班不開（不影響下一班）"}
-          onClick={() => {
-            if (!isSettling(node.id)) panelSuspendFlow(node.id, !v.suspended);
-          }}
-        >
-          {v.suspended ? "取消運休" : "運休"}
-        </button>
-      </Row>
-      {/* 本班日期＋本班時刻＋本班填空與入座（第四梯 4C）：班次日拿不到就不畫 */}
-      {v.railDate && <RunDateRow node={node} railDate={v.railDate} locked={v.done || v.suspended} onOpen={onRunDate} />}
-      {v.railDate && <RunTimeRow node={node} railDate={v.railDate} onOpen={onRunTime} />}
-      {v.railDate && (
-        <RunContentAndSeatMobileRows
-          node={node}
-          railDate={v.railDate}
-          locked={v.done || v.suspended}
-          onRunSeat={onRunSeat}
-        />
-      )}
+      <RunDateRow node={node} railDate={railDate} locked={locked} onOpen={onRunDate} />
+      <RunTimeRow node={node} railDate={railDate} onOpen={onRunTime} />
+      <RunContentAndSeatMobileRows
+        node={node}
+        railDate={railDate}
+        locked={locked}
+        onRunSeat={onRunSeat}
+      />
     </>
   );
 }

@@ -87,6 +87,7 @@ import { MobileSearchSheet } from "./MobileSearchSheet";
 import { MobileAccountsView } from "./MobileAccountsView";
 import { MSheet, MSheetItem } from "../../common/MSheet";
 import { DateNav } from "../../common/DateNav";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { EmptyState } from "../../common/EmptyState";
 import {
   RESULT_PAGE,
@@ -98,7 +99,6 @@ import {
   isFilterActive,
   isInMonthFilterActive,
   pageResults,
-  periodTitle,
   resultSummary,
   routeCtx,
   type EntrySort,
@@ -176,8 +176,6 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
   const openDialog = useTicketStore((s) => s.openDialog);
   const dialog = useTicketStore((s) => s.dialog);
   const view = useTicketStore((s) => s.view);
-  const span = useTicketStore((s) => s.span);
-  const period = useTicketStore((s) => s.period);
   const searchOpen = useTicketStore((s) => s.searchOpen);
   const filter = useTicketStore((s) => s.filter);
   const results = useTicketStore((s) => s.results);
@@ -194,7 +192,11 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
 
   const [sheet, setSheet] = useState<"archived" | null>(null);
   const [searchSheet, setSearchSheet] = useState(false);
+  const [monthJumpAnchor, setMonthJumpAnchor] = useState<HTMLElement | null>(null);
   useBackLayer("ticket.office.sheet", sheet !== null, () => setSheet(null));
+  useEffect(() => {
+    setMonthJumpAnchor(null);
+  }, [view]);
 
   // v1.39 4A：僅載入輕量相片計數（零 photo_data 記憶體負載）
   useEffect(() => {
@@ -214,10 +216,10 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
   const live = groupAccounts(accounts);
   const liveCount = live.reduce((n, g) => n + g.accounts.length, 0);
   const archived = archivedAccounts(accounts);
-  const thisMonth = monthOf(todayKey(dayStartHour), monthStartDay);
+  const today = todayKey(dayStartHour);
+  const thisMonth = monthOf(today, monthStartDay);
   const thisYear = thisMonth.slice(0, 4);
   const rangeLabel = monthRangeLabel(month, monthStartDay);
-  const yearMode = view === "stats" && span === "year";
   const filterOn = isFilterActive(filter);
   const searching = view === "list" && searchOpen && filterOn;
   const inMonthActive = view === "list" && !searching && isInMonthFilterActive(listFilter, listSort, filterAccountId);
@@ -335,7 +337,7 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
         </div>
       )}
 
-      {view === "accounts" ? null : searching ? (
+      {view === "accounts" || view === "stats" ? null : searching ? (
         <p className="ns-tk-mmsum ns-tk-mfound" role="status">
           <FoundText />
         </p>
@@ -343,20 +345,21 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
         <div className="ns-tk-mmonth">
           <DateNav
             className="ns-tk-mdnav"
-            unit={yearMode ? "year" : "month"}
-            title={yearMode ? periodTitle(period) : navMonthTitle(month, thisYear)}
-            todayLabel={yearMode ? "今年" : "今天"}
-            isToday={yearMode ? period.key === thisYear : month === thisMonth}
-            label={yearMode ? "翻年份" : "翻月份"}
+            unit="month"
+            title={navMonthTitle(month, thisYear)}
+            todayLabel="今天"
+            isToday={month === thisMonth}
+            label="翻月份"
             onPrev={() => void stepMonth(-1)}
             onNext={() => void stepMonth(1)}
-            nextDisabled={yearMode ? period.key >= thisYear : month >= thisMonth}
-            // 回本月：setMonth 連 period 一起換（年模式下 periodOf(本月, "year")＝今年），refresh 在統計視圖會重算統計
+            nextDisabled={month >= thisMonth}
             onToday={() => {
-              if (yearMode ? period.key !== thisYear : month !== thisMonth) void setMonth(thisMonth);
+              if (month !== thisMonth) void setMonth(thisMonth);
             }}
+            onTitle={(el) => setMonthJumpAnchor(el)}
+            titleExpanded={monthJumpAnchor !== null}
           />
-          {!yearMode && rangeLabel && <span className="ns-tk-mrange">{rangeLabel}</span>}
+          {rangeLabel && <span className="ns-tk-mrange">{rangeLabel}</span>}
           {!emptyBook && (
             <button type="button" className="ns-btn btn-ghost ns-btn--sm ns-tk-madd" onClick={add}>
               <IconPlus />
@@ -364,6 +367,23 @@ function OfficeBody({ page }: { page: RefObject<HTMLDivElement | null> }) {
             </button>
           )}
         </div>
+      )}
+      {monthJumpAnchor !== null && (
+        <PeriodJump
+          unit="month"
+          anchor={monthJumpAnchor}
+          value={month}
+          currentMonth={thisMonth}
+          maxMonth={thisMonth}
+          today={today}
+          onPickMonth={(ym) => void setMonth(ym)}
+          onToday={() => {
+            if (month !== thisMonth) void setMonth(thisMonth);
+          }}
+          onClose={() => setMonthJumpAnchor(null)}
+          shell="mobile"
+          backId="ticket.office.monthJump"
+        />
       )}
       {view === "list" && !searching && monthSum && (monthSum.income !== 0 || monthSum.expense !== 0) && (
         <p className="ns-tk-mmsum">

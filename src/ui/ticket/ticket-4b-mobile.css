@@ -128,3 +128,30 @@
 @media (prefers-reduced-motion: reduce) {
   [data-shell="mobile"] .ns-tk-mac-arch .tog svg { transition: none; }
 }
+
+/* ═══ 五、v1.40 手機統計五段式期間列（日｜週｜月｜年｜自訂）與日均／前期對比 ═══ */
+[data-shell="mobile"] .ns-tk-mst-pbar {
+  display: flex; flex-direction: column; gap: 6px; margin: 2px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--color-line);
+}
+[data-shell="mobile"] .ns-tk-mst-psub {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 38px;
+}
+[data-shell="mobile"] .ns-tk-mst-pspan {
+  font-family: var(--font-latin); font-size: var(--fs-xs); letter-spacing: .04em;
+  color: var(--color-ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mst-presets { display: inline-flex; align-items: center; gap: 6px; }
+[data-shell="mobile"] .ns-tk-mst-datebtn {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 36px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mst-tilde { color: var(--color-ink-faint); font-size: var(--fs-xs); user-select: none; }
+[data-shell="mobile"] .ns-tk-mst-meta {
+  flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+  margin-top: 4px; padding-top: 5px; border-top: 1px dashed var(--color-line);
+  font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mst-meta b {
+  font-family: var(--font-display); font-weight: 600; color: var(--color-ink-soft); font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .ns-tk-mst-meta .sub { font-size: var(--fs-micro); color: var(--color-ink-faint); }

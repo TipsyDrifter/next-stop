@@ -95,6 +95,12 @@ export interface WeekStripProps {
   onLayout(v: MobileLayout): void;
   /** 時段那一頁的幾天（畫週格底線）；null＝不畫 */
   visibleDays: readonly string[] | null;
+  /** 週檢視下點標題直接打開精準選週面板（v1.40 D-1.40-3） */
+  onOpenWeekJump?: (anchor: HTMLElement) => void;
+  weekJumpOpen?: boolean;
+  /** 展開月曆下點標題打開跨年月快速跳轉面板（v1.40 D-1.40-3） */
+  onOpenMonthJump?: (anchor: HTMLElement) => void;
+  monthJumpOpen?: boolean;
 }
 
 const WeekRow = memo(function WeekRow({
@@ -167,6 +173,10 @@ export function WeekStrip({
   layout,
   onLayout,
   visibleDays,
+  onOpenWeekJump,
+  weekJumpOpen = false,
+  onOpenMonthJump,
+  monthJumpOpen = false,
 }: WeekStripProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   /** 週條「應該」停在第幾週（寬度變動時用它重新對齊；原型 stripWant） */
@@ -306,35 +316,58 @@ export function WeekStrip({
     <nav className={"m-sch-wk" + (calOpen ? " is-cal" : "")} aria-label="週條">
       <div className="m-sch-wk-head">
         {calOpen ? (
-          // 月曆開著：整列＝DateNav（« ‹ 月份 › » ＋今天）；標題＝月份鈕，點了收起月曆
-          <DateNav
-            className="m-sch-wk-datenav"
-            unit="month"
-            label="翻月份"
-            title={
-              <>
-                {label.m + 1}月・{label.y}
-                <span className="caret" aria-hidden>
-                  ▾
-                </span>
-              </>
-            }
-            onPrev={() => onShiftMonth(-1)}
-            onNext={() => onShiftMonth(1)}
-            onPrevYear={() => onShiftMonth(-12)}
-            onNextYear={() => onShiftMonth(12)}
-            onToday={onToday}
-            isToday={focusDay === today}
-            onTitle={() => onToggleCal()}
-            titleExpanded
-          />
+          // 月曆開著：整列＝DateNav（« ‹ 月份 › » ＋今天）；點標題開跨年月快速跳轉，右側附收起鈕
+          <>
+            <DateNav
+              className="m-sch-wk-datenav"
+              unit="month"
+              label="翻月份"
+              title={
+                <>
+                  {label.m + 1}月・{label.y}
+                  <span className="caret" aria-hidden>
+                    ▾
+                  </span>
+                </>
+              }
+              onPrev={() => onShiftMonth(-1)}
+              onNext={() => onShiftMonth(1)}
+              onPrevYear={() => onShiftMonth(-12)}
+              onNextYear={() => onShiftMonth(12)}
+              onToday={onToday}
+              isToday={focusDay === today}
+              onTitle={(el) => (onOpenMonthJump ? onOpenMonthJump(el) : onToggleCal())}
+              titleExpanded={onOpenMonthJump ? monthJumpOpen : true}
+            />
+            {onOpenMonthJump && (
+              <button
+                type="button"
+                className="chip ns-chip"
+                aria-label="收起月曆"
+                onClick={() => onToggleCal()}
+              >
+                收起 ▴
+              </button>
+            )}
+          </>
         ) : (
           <button
             type="button"
             className="m-sch-wk-month"
-            aria-expanded={false}
-            aria-label={`${label.m + 1}月・${label.y}，展開月曆`}
-            onClick={onToggleCal}
+            aria-haspopup={layout === "week" && onOpenWeekJump ? "dialog" : undefined}
+            aria-expanded={layout === "week" && onOpenWeekJump ? weekJumpOpen : false}
+            aria-label={
+              layout === "week" && onOpenWeekJump
+                ? `${label.m + 1}月・${label.y}，選擇週區間`
+                : `${label.m + 1}月・${label.y}，展開月曆`
+            }
+            onClick={(e) => {
+              if (layout === "week" && onOpenWeekJump) {
+                onOpenWeekJump(e.currentTarget);
+                return;
+              }
+              onToggleCal();
+            }}
           >
             {label.m + 1}月・{label.y}
             <span className="lat">{MONTH_EN[label.m]}</span>

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { CLOCK_SPAN_MAX_MIN } from "../../../domain/clockSpan";
 import { MIN, fmtClock } from "../../../domain/timetable";
 import { ClockInput } from "../../common/ClockInput";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { arrivalMsFromEst, estMinFromArrivalMs } from "../../common/timespan/TimeSpanDurationFields";
 import { Row } from "./controls";
 
@@ -28,7 +28,7 @@ export function EstimateRow({
   return (
     <>
       <Row k="預估" top>
-        <DurationPicker value={value} onChange={onChange} liveCommit extra={extra} showClear={!extra} ariaLabel="預估" />
+        <DurationField value={value} onChange={onChange} liveCommit extra={extra} showClear={!extra} ariaLabel="預估" />
       </Row>
       {startMs !== undefined && (
         <Row k="預計到着" time={value !== null}>

@@ -26,22 +26,32 @@ import {
   UNSPLIT_KEY,
   VIEW_TEXT,
   compactMoney,
+  dayStep,
   periodRange,
+  resolveTicketStatsRange,
   routeBreakdownEntries,
   routeCtx,
   shareText,
   shortDay,
   statsCrumbs,
+  weekStartOfDayKey,
   type BreakdownRow,
   type BreakdownSort,
   type EntryFilter,
   type Facet,
+  type ResolvedTicketStatsRange,
   type StatsData,
-  type TrendPoint,
+  type TicketStatsMode,
+  type TicketStatsSpec,
+  type TicketTrendBar,
 } from "../../../domain/ticketView";
 import type { NodeRow } from "../../../domain/node";
 import { TkIcon, TkRoundel } from "../TicketLedger";
 import { BudgetCard } from "../plan/BudgetCard";
+import { DateNav } from "../../common/DateNav";
+import { DatePicker, type DateQuick } from "../../common/DatePicker";
+import { IconCalendar } from "../../common/icons";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { Tabs, type TabItem } from "../../common/Tabs";
 import "../ticket-4-extras.css";
 import "../ticket-4b.css";
@@ -65,10 +75,17 @@ const SORTS: readonly [BreakdownSort, string][] = [
 
 const isUncat = (k: string): boolean => k === UNCAT_EXPENSE_ID || k === UNCAT_INCOME_ID;
 
-/* ───────── 總覽三數 ───────── */
+/* ───────── 總覽三數＋多日日均支出與前期對比 ───────── */
 
 function Overview({ stats, dec, mainCode, masked }: { stats: StatsData; dec: number; mainCode: string; masked: boolean }) {
   const o = stats.overview;
+  const rInfo = stats.rangeInfo;
+  const prev = stats.prevOverview;
+  const dailyAvg = stats.dailyAvgExpense ?? (rInfo ? Math.round(o.expense / Math.max(1, rInfo.elapsedDays)) : 0);
+  const showDailyAvg = !!rInfo?.isMultiDay;
+  const hasPrevCmp = !!rInfo && !!prev && (o.expense !== 0 || prev.expense !== 0);
+  const expDiff = prev ? o.expense - prev.expense : 0;
+
   return (
     <div className="ns-tk-st-over" aria-label="總覽">
       <div className="ns-tk-st-num inc">
@@ -84,11 +101,36 @@ function Overview({ stats, dec, mainCode, masked }: { stats: StatsData; dec: num
         <b>{formatDisplayMoney(o.net, dec, { prefix: o.net > 0 ? "＋" : undefined, masked, currency: mainCode })}</b>
       </div>
       <small className="cnt">{o.count} 筆收支</small>
+      {(showDailyAvg || hasPrevCmp) && (
+        <div className="ns-tk-st-meta">
+          {showDailyAvg && rInfo && (
+            <span>
+              日均支出 <b>{formatDisplayMoney(dailyAvg, dec, { masked, currency: mainCode })}</b>
+              {rInfo.isOngoingPartial && <span className="sub">（按已過 {rInfo.elapsedDays} 日計）</span>}
+            </span>
+          )}
+          {hasPrevCmp && rInfo && (
+            <span>
+              {expDiff === 0 ? (
+                `${rInfo.cmpLabel}支出持平`
+              ) : (
+                <>
+                  {rInfo.cmpLabel}支出{" "}
+                  <b>
+                    {expDiff > 0 ? "＋" : "−"}
+                    {formatDisplayMoney(Math.abs(expDiff), dec, { masked, currency: mainCode })}
+                  </b>
+                </>
+              )}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-/* ───────── 月對月 12 根 ───────── */
+/* ───────── 區間趨勢長條（日／週／月／年／自訂） ───────── */
 
 function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -106,100 +148,104 @@ function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
 }
 
 function Trend({
-  points,
-  cur,
-  span,
-  thisMonth,
+  bars,
   dec,
   mainCode,
   masked,
 }: {
-  points: TrendPoint[];
-  cur: string;
-  span: "month" | "year";
-  thisMonth: string;
+  bars: readonly TicketTrendBar[];
   dec: number;
   mainCode: string;
   masked: boolean;
 }) {
   const [boxRef, W] = useWidth<HTMLDivElement>();
-  const H = 176;
-  const base = H - 22;
+  const H = 182;
+  const hasSub = bars.some((b) => !!b.subLabel);
+  const base = H - (hasSub ? 28 : 22);
   const top = 30;
   const fs = 10;
-  const max = Math.max(1, ...points.map((p) => Math.max(p.expense, p.income)));
-  const gw = W / 12;
-  const bw = Math.min(18, gw * 0.3);
-  const gap = 3;
+  const count = Math.max(1, bars.length);
+  const max = Math.max(1, ...bars.map((b) => Math.max(b.expense, b.income)));
+  const gw = W / count;
+  const bw = Math.min(18, Math.max(3, gw * 0.3));
+  const gap = count > 20 ? 1.5 : 3;
+  const labelStride = count > 20 ? Math.ceil(count / 10) : 1;
   const hOf = (v: number) => Math.max(v > 0 ? 1.5 : 0, (Math.max(0, v) / max) * (base - top));
 
-  const pick = (m: string) => {
-    if (m > thisMonth) return;
+  const pick = (b: TicketTrendBar) => {
+    if (b.future || !b.pickMode || !b.pickValue) return;
     const st = useTicketStore.getState();
-    void (async () => {
-      if (st.month !== m) await st.setMonth(m);
-      if (useTicketStore.getState().span === "year") await useTicketStore.getState().setSpan("month");
-    })();
+    if (b.pickMode === "day") void st.jumpStatsPeriod({ mode: "day", day: b.pickValue });
+    else if (b.pickMode === "week") void st.jumpStatsPeriod({ mode: "week", week: b.pickValue });
+    else if (b.pickMode === "month") void st.jumpStatsPeriod({ mode: "month", month: b.pickValue });
   };
-  const onKey = (e: KeyboardEvent<SVGGElement>, m: string) => {
+  const onKey = (e: KeyboardEvent<SVGGElement>, b: TicketTrendBar) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     e.stopPropagation();
-    pick(m);
+    pick(b);
   };
 
   return (
     <div ref={boxRef} className="ns-tk-st-trendbox">
       {W > 0 && (
-        <svg className="ns-tk-st-trend" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="每月趨勢：支出與收入">
+        <svg className="ns-tk-st-trend" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="趨勢比較：支出與收入">
           <line className="tr-base" x1={0} x2={W} y1={base + 0.5} y2={base + 0.5} />
-          {points.map((p, i) => {
+          {bars.map((b, i) => {
             const cx = gw * i + gw / 2;
-            const isCur = p.month === cur;
-            const future = p.month > thisMonth;
-            const [y, m] = p.month.split("-");
-            const lab = span === "month" && (i === 0 || m === "01") ? `'${y.slice(2)} ${Number(m)}` : String(Number(m));
+            const isCur = b.isCurrent;
+            const future = b.future;
+            const clickable = !future && !!b.pickMode && !!b.pickValue;
+            const showLabel = i === 0 || i === count - 1 || isCur || i % labelStride === 0;
+            const showValues = count <= 16;
             const xe = cx - bw - gap / 2;
             const xi = cx + gap / 2;
-            const he = hOf(p.expense);
-            const hi = hOf(p.income);
+            const he = hOf(b.expense);
+            const hi = hOf(b.income);
             let ye = base - he - 4;
             let yi = base - hi - 4;
-            if (p.income && p.expense && Math.abs(ye - yi) < fs + 2) {
+            if (b.income && b.expense && Math.abs(ye - yi) < fs + 2) {
               if (yi <= ye) yi = ye - (fs + 2);
               else ye = yi - (fs + 2);
             }
-            const title = `${Number(y)} 年 ${Number(m)} 月：支出 ${formatDisplayMoney(p.expense, dec, { masked, currency: mainCode })}、收入 ${formatDisplayMoney(
-              p.income,
+            const title = `${b.titlePrefix}：支出 ${formatDisplayMoney(b.expense, dec, { masked, currency: mainCode })}、收入 ${formatDisplayMoney(
+              b.income,
               dec,
               { masked, currency: mainCode },
             )}`;
             return (
               <g
-                key={p.month}
-                className={"tr-g" + (isCur ? " is-cur" : "") + (future ? " is-future" : "")}
-                role={future ? undefined : "button"}
-                tabIndex={future ? undefined : 0}
-                aria-label={future ? undefined : title}
-                aria-pressed={future ? undefined : isCur}
-                onClick={() => pick(p.month)}
-                onKeyDown={(e) => onKey(e, p.month)}
+                key={b.key}
+                className={"tr-g" + (isCur ? " is-cur" : "") + (!clickable ? " is-future" : "")}
+                role={clickable ? "button" : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                aria-label={clickable ? title : undefined}
+                aria-pressed={clickable ? isCur : undefined}
+                onClick={() => pick(b)}
+                onKeyDown={(e) => onKey(e, b)}
               >
                 <title>{title}</title>
                 <rect className="tr-hit" x={gw * i + 1} y={0} width={Math.max(0, gw - 2)} height={H} rx={2} />
-                <text className="tr-m" x={cx} y={H - 6} textAnchor="middle">
-                  {lab}
-                </text>
-                <rect className="tr-exp" x={xe} y={base - he} width={bw} height={he} rx={1} />
-                <rect className="tr-inc" x={xi} y={base - hi} width={bw} height={hi} rx={1} />
-                {!future && p.expense !== 0 && (!masked || isCur) && (
-                  <text className="tr-v" x={xe + bw / 2} y={ye} textAnchor="middle">
-                    {masked ? MASK_STARS : compactMoney(p.expense, dec)}
+                {showLabel && (
+                  <text className="tr-m" x={cx} y={hasSub ? H - 15 : H - 6} textAnchor="middle">
+                    {b.label}
                   </text>
                 )}
-                {!future && !masked && p.income !== 0 && (
+                {showLabel && b.subLabel && (
+                  <text className="tr-sub" x={cx} y={H - 3} textAnchor="middle">
+                    {b.subLabel}
+                  </text>
+                )}
+                <rect className="tr-exp" x={xe} y={base - he} width={bw} height={he} rx={1} />
+                <rect className="tr-inc" x={xi} y={base - hi} width={bw} height={hi} rx={1} />
+                {showValues && !future && b.expense !== 0 && (!masked || isCur) && (
+                  <text className="tr-v" x={xe + bw / 2} y={ye} textAnchor="middle">
+                    {masked ? MASK_STARS : compactMoney(b.expense, dec)}
+                  </text>
+                )}
+                {showValues && !future && !masked && b.income !== 0 && (
                   <text className="tr-v is-inc" x={xi + bw / 2} y={yi} textAnchor="middle">
-                    {compactMoney(p.income, dec)}
+                    {compactMoney(b.income, dec)}
                   </text>
                 )}
               </g>
@@ -327,6 +373,7 @@ function RouteEntriesAccordion({
   masked: boolean;
 }) {
   const statsEntries = useTicketStore((s) => s.statsEntries);
+  const stats = useTicketStore((s) => s.stats);
   const period = useTicketStore((s) => s.period);
   const monthStartDay = useTicketStore((s) => s.monthStartDay);
   const catById = useTicketStore((s) => s.catById);
@@ -337,11 +384,11 @@ function RouteEntriesAccordion({
   const store = useTicketStore.getState;
 
   const list = useMemo(() => {
-    const r = periodRange(period, monthStartDay);
+    const r = stats?.rangeInfo ? { from: stats.rangeInfo.from, toExcl: stats.rangeInfo.toExcl } : periodRange(period, monthStartDay);
     return routeBreakdownEntries(statsEntries, r, routeKey, kind, routeCtx(routes));
-  }, [statsEntries, period, monthStartDay, routeKey, kind, routes]);
+  }, [statsEntries, stats?.rangeInfo, period, monthStartDay, routeKey, kind, routes]);
 
-  const withYear = period.span === "year" || new Set(list.map((e) => e.occurred_on.slice(0, 4))).size > 1;
+  const withYear = stats?.statsMode === "year" || period.span === "year" || new Set(list.map((e) => e.occurred_on.slice(0, 4))).size > 1;
 
   return (
     <li className="ns-tk-st-rtdetail">
@@ -562,31 +609,262 @@ function Bars({
   );
 }
 
-const SPAN_TABS: readonly TabItem<"month" | "year">[] = [
+const STATS_MODE_TABS: readonly TabItem<TicketStatsMode>[] = [
+  { key: "day", label: "日" },
+  { key: "week", label: "週" },
   { key: "month", label: "月" },
   { key: "year", label: "年" },
+  { key: "custom", label: "自訂" },
 ];
+
+const TODAY_LABEL: Record<Exclude<TicketStatsMode, "custom">, string> = {
+  day: "今天",
+  week: "本週",
+  month: "本月",
+  year: "今年",
+};
+
+function TicketStatsPeriodBar({
+  statsSpec,
+  rangeInfo,
+  today,
+  thisMonth,
+  weekStart,
+}: {
+  statsSpec: TicketStatsSpec;
+  rangeInfo: ResolvedTicketStatsRange;
+  today: string;
+  thisMonth: string;
+  weekStart: 0 | 1;
+}) {
+  const store = useTicketStore.getState;
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
+  const [pickSide, setPickSide] = useState<"from" | "to" | null>(null);
+  const fromBtnRef = useRef<HTMLButtonElement>(null);
+  const toBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setJumpAnchor(null);
+    setPickSide(null);
+  }, [statsSpec.mode]);
+
+  const thisYear = thisMonth.slice(0, 4);
+  const thisWeek = weekStartOfDayKey(today, weekStart);
+  const preset7From = dayStep(today, -6);
+  const preset30From = dayStep(today, -29);
+  const isPreset7 = statsSpec.mode === "custom" && rangeInfo.from === preset7From && rangeInfo.to === today;
+  const isPreset30 = statsSpec.mode === "custom" && rangeInfo.from === preset30From && rangeInfo.to === today;
+
+  const nextDisabled =
+    statsSpec.mode === "day"
+      ? rangeInfo.from >= today
+      : statsSpec.mode === "week"
+        ? rangeInfo.from >= thisWeek
+        : statsSpec.mode === "month"
+          ? statsSpec.month >= thisMonth
+          : statsSpec.mode === "year"
+            ? statsSpec.year >= thisYear
+            : true;
+
+  const quickFrom: readonly DateQuick[] = [
+    { label: "近 7 天起", day: preset7From },
+    { label: "近 30 天起", day: preset30From },
+    { label: "今天", day: today },
+  ];
+  const quickTo: readonly DateQuick[] = [
+    { label: "今天", day: today },
+    { label: "昨天", day: dayStep(today, -1) },
+  ];
+
+  return (
+    <div className="ns-tk-st-pbar" role="region" aria-label="統計期間控制列">
+      <Tabs
+        items={STATS_MODE_TABS}
+        value={statsSpec.mode}
+        onChange={(m) => void store().setStatsMode(m)}
+        size="md"
+        aria-label="統計期間"
+        className="ns-tk-st-span"
+      />
+      {statsSpec.mode !== "custom" ? (
+        <div className="ns-tk-st-psub">
+          <DateNav
+            unit={statsSpec.mode}
+            title={rangeInfo.title}
+            todayLabel={TODAY_LABEL[statsSpec.mode]}
+            isToday={rangeInfo.isCurrent}
+            nextDisabled={nextDisabled}
+            onPrev={() => void store().stepStatsPeriod(-1)}
+            onNext={() => void store().stepStatsPeriod(1)}
+            onToday={() => void store().resetStatsToCurrent()}
+            onTitle={(el) => setJumpAnchor(el)}
+            titleExpanded={jumpAnchor !== null}
+          />
+          {statsSpec.mode !== "day" && (
+            <span className="ns-tk-st-pspan">
+              {shortDay(rangeInfo.from)} – {shortDay(rangeInfo.to)}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="ns-tk-st-psub is-custom">
+          <div className="ns-tk-st-presets">
+            <button
+              type="button"
+              className={"chip ns-chip" + (isPreset7 ? " is-on" : "")}
+              aria-pressed={isPreset7}
+              onClick={() => void store().setStatsCustomRange(preset7From, today)}
+            >
+              近 7 天
+            </button>
+            <button
+              type="button"
+              className={"chip ns-chip" + (isPreset30 ? " is-on" : "")}
+              aria-pressed={isPreset30}
+              onClick={() => void store().setStatsCustomRange(preset30From, today)}
+            >
+              近 30 天
+            </button>
+          </div>
+          <button
+            ref={fromBtnRef}
+            type="button"
+            className={"chip ns-chip ns-tk-st-datebtn" + (pickSide === "from" ? " is-on" : "")}
+            aria-haspopup="dialog"
+            aria-expanded={pickSide === "from"}
+            onClick={() => setPickSide((s) => (s === "from" ? null : "from"))}
+          >
+            <IconCalendar size={13} />
+            <span>起 {rangeInfo.from}</span>
+          </button>
+          <span className="ns-tk-st-tilde" aria-hidden>
+            ～
+          </span>
+          <button
+            ref={toBtnRef}
+            type="button"
+            className={"chip ns-chip ns-tk-st-datebtn" + (pickSide === "to" ? " is-on" : "")}
+            aria-haspopup="dialog"
+            aria-expanded={pickSide === "to"}
+            onClick={() => setPickSide((s) => (s === "to" ? null : "to"))}
+          >
+            <IconCalendar size={13} />
+            <span>迄 {rangeInfo.to}</span>
+          </button>
+        </div>
+      )}
+
+      {jumpAnchor !== null && statsSpec.mode === "day" && (
+        <PeriodJump
+          unit="day"
+          anchor={jumpAnchor}
+          value={rangeInfo.from}
+          today={today}
+          maxDate={today}
+          onPickDay={(d) => void store().jumpStatsPeriod({ mode: "day", day: d })}
+          onClose={() => setJumpAnchor(null)}
+          shell="desktop"
+        />
+      )}
+      {jumpAnchor !== null && statsSpec.mode === "week" && (
+        <PeriodJump
+          unit="week"
+          anchor={jumpAnchor}
+          value={rangeInfo.from}
+          today={today}
+          weekStart={weekStart}
+          maxDate={today}
+          onPickWeek={(wk) => void store().jumpStatsPeriod({ mode: "week", week: wk })}
+          onToday={() => void store().jumpStatsPeriod({ mode: "week", week: thisWeek })}
+          onClose={() => setJumpAnchor(null)}
+          shell="desktop"
+        />
+      )}
+      {jumpAnchor !== null && statsSpec.mode === "month" && (
+        <PeriodJump
+          unit="month"
+          anchor={jumpAnchor}
+          value={statsSpec.month}
+          currentMonth={thisMonth}
+          today={today}
+          maxMonth={thisMonth}
+          onPickMonth={(ym) => void store().jumpStatsPeriod({ mode: "month", month: ym })}
+          onToday={() => void store().jumpStatsPeriod({ mode: "month", month: thisMonth })}
+          onClose={() => setJumpAnchor(null)}
+          shell="desktop"
+        />
+      )}
+      {jumpAnchor !== null && statsSpec.mode === "year" && (
+        <PeriodJump
+          unit="year"
+          anchor={jumpAnchor}
+          value={Number(statsSpec.year)}
+          currentYear={Number(thisYear)}
+          maxYear={Number(thisYear)}
+          onPickYear={(y) => void store().jumpStatsPeriod({ mode: "year", year: String(y).padStart(4, "0") })}
+          onToday={() => void store().jumpStatsPeriod({ mode: "year", year: thisYear })}
+          onClose={() => setJumpAnchor(null)}
+          shell="desktop"
+        />
+      )}
+
+      {statsSpec.mode === "custom" && pickSide === "from" && (
+        <DatePicker
+          label="選擇起始日"
+          value={rangeInfo.from}
+          max={rangeInfo.to}
+          today={today}
+          quick={quickFrom}
+          markValue
+          anchor={fromBtnRef.current}
+          onPick={(d) => {
+            void store().setStatsCustomRange(d, rangeInfo.to);
+            setPickSide(null);
+          }}
+          onClose={() => setPickSide(null)}
+        />
+      )}
+      {statsSpec.mode === "custom" && pickSide === "to" && (
+        <DatePicker
+          label="選擇結束日"
+          value={rangeInfo.to}
+          min={rangeInfo.from}
+          max={today}
+          today={today}
+          quick={quickTo}
+          markValue
+          anchor={toBtnRef.current}
+          onPick={(d) => {
+            void store().setStatsCustomRange(rangeInfo.from, d);
+            setPickSide(null);
+          }}
+          onClose={() => setPickSide(null)}
+        />
+      )}
+    </div>
+  );
+}
 
 /* ───────── 視圖 ───────── */
 
 export function TicketStats() {
   const stats = useTicketStore((s) => s.stats);
-  const span = useTicketStore((s) => s.span);
-  const month = useTicketStore((s) => s.month);
+  const statsSpec = useTicketStore((s) => s.statsSpec);
   const monthStartDay = useTicketStore((s) => s.monthStartDay);
   const facet = useTicketStore((s) => s.facet);
   const facetKind = useTicketStore((s) => s.facetKind);
   const statsSort = useTicketStore((s) => s.statsSort);
   const drill = useTicketStore((s) => s.drill);
   const statsRoot = useTicketStore((s) => s.statsRoot);
-  const period = useTicketStore((s) => s.period);
   const filterAccountId = useTicketStore((s) => s.filterAccountId);
   const mainCur = useTicketStore((s) => mainCurrencyOf(s.curByCode));
   const masked = useTicketStore(isTicketAmountMasked);
   const dec = mainCur.decimals;
   const mainCode = mainCur.code;
   const dayStartHour = useUiStore((s) => s.dayStartHour);
-  const thisMonth = monthOf(todayKey(dayStartHour), monthStartDay);
+  const weekStart = useUiStore((s) => s.weekStart);
+  const today = todayKey(dayStartHour);
+  const thisMonth = monthOf(today, monthStartDay);
   const store = useTicketStore.getState;
 
   if (!stats) {
@@ -597,23 +875,53 @@ export function TicketStats() {
     );
   }
   const facets = FACETS.filter(([k]) => !(k === "account" && filterAccountId !== null));
-  const cur = month;
-  const periodWord =
-    span === "year" ? (period.key === thisMonth.slice(0, 4) ? "今年" : `${period.key} 年`) : month === thisMonth ? "本月" : `${Number(month.slice(5, 7))}月`;
+  const rangeInfo = stats.rangeInfo ?? resolveTicketStatsRange(statsSpec, today, weekStart, monthStartDay);
+  const trendBars: readonly TicketTrendBar[] =
+    stats.trendBars ??
+    stats.trend.map((p, i) => ({
+      key: p.month,
+      label: String(Number(p.month.slice(5, 7))),
+      subLabel: i === 0 || p.month.slice(5, 7) === "01" ? `'${p.month.slice(2, 4)}` : null,
+      titlePrefix: `${Number(p.month.slice(0, 4))} 年 ${Number(p.month.slice(5, 7))} 月`,
+      income: p.income,
+      expense: p.expense,
+      isCurrent: statsSpec.mode === "month" && p.month === statsSpec.month,
+      future: p.month > thisMonth,
+      pickMode: "month",
+      pickValue: p.month,
+    }));
+
+  const trendHeading =
+    statsSpec.mode === "day"
+      ? { title: "近期趨勢", sub: "近 14 日・點長條切到該日" }
+      : statsSpec.mode === "week"
+        ? { title: "各週比較", sub: "近 8 週・點長條切到該週" }
+        : statsSpec.mode === "year"
+          ? { title: "各月比較", sub: "這一年 1–12 月・點長條切到該月" }
+          : statsSpec.mode === "custom"
+            ? { title: "區間趨勢", sub: `${rangeInfo.title}（共 ${rangeInfo.totalDays} 日）` }
+            : { title: "各月比較", sub: "近 12 個月・點長條切到該月" };
 
   return (
     <div className="ns-tk-stats">
+      <TicketStatsPeriodBar
+        statsSpec={statsSpec}
+        rangeInfo={rangeInfo}
+        today={today}
+        thisMonth={thisMonth}
+        weekStart={weekStart}
+      />
+
       <div className="ns-tk-st-top">
         <Overview stats={stats} dec={dec} mainCode={mainCode} masked={masked} />
-        <Tabs items={SPAN_TABS} value={span} onChange={(k) => void store().setSpan(k)} size="md" aria-label="統計期間" className="ns-tk-st-span" />
       </div>
 
-      {span === "month" && <BudgetCard />}
+      {statsSpec.mode === "month" && <BudgetCard />}
 
-      <section className="ns-tk-st-card" aria-label="各月比較">
+      <section className="ns-tk-st-card" aria-label={trendHeading.title}>
         <div className="ns-tk-st-h">
-          <h2>各月比較</h2>
-          <small>{span === "year" ? "這一年 1–12 月" : "近 12 個月"}・點長條切到該月</small>
+          <h2>{trendHeading.title}</h2>
+          <small>{trendHeading.sub}</small>
           <span className="ns-tk-st-legend" aria-hidden>
             <i className="sw exp" />
             支出
@@ -621,7 +929,7 @@ export function TicketStats() {
             收入
           </span>
         </div>
-        <Trend points={stats.trend} cur={cur} span={span} thisMonth={thisMonth} dec={dec} mainCode={mainCode} masked={masked} />
+        <Trend bars={trendBars} dec={dec} mainCode={mainCode} masked={masked} />
       </section>
 
       <section className="ns-tk-st-card" aria-label="占比">
@@ -671,7 +979,7 @@ export function TicketStats() {
           mainCode={mainCode}
           masked={masked}
           root={statsRoot}
-          what={periodWord + (facetKind === "expense" ? "支出" : "收入")}
+          what={rangeInfo.tag + (facetKind === "expense" ? "支出" : "收入")}
         />
       </section>
     </div>

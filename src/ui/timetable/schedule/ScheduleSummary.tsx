@@ -7,10 +7,11 @@
  * - 總結：今天與過去＝`schedPlanned`（「排了 6 件・済 3・只記時間 1・準點 2」，D-時-83 改題）、未來＝`schedFuture`；排了 0 件 ⇒ 不出總結、改一句空狀態（`schedEmpty`）。
  *   數字照 TT_TEXT 的字、只把數字抬成粗體（＝原型 .vh-sumline b）。過去的日子多一行淡字「過去的日子只能看…」。
  */
-import { Fragment } from "react";
-import { TT_TEXT } from "../../../store/timetableStore";
+import { Fragment, useEffect, useState } from "react";
+import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { MIN, fmtDur } from "../../../domain/timetable";
 import { DateNav } from "../../common/DateNav";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { Segmented } from "../../common/Segmented";
 import { DnTitle } from "../parts/DateNavTitle";
 import { SCHED_UI, mdw, splitNums } from "./scheduleModel";
@@ -32,8 +33,17 @@ const shortMd = (key: string): string => {
  */
 export function ScheduleNav({ page }: { page: SchedulePage }) {
   const { dayKey, todayKey, scheduleMode, setScheduleMode, shell } = page;
+  const setDayKey = useTimetableStore((s) => s.setDayKey);
   const desk = shell === "desktop";
   const isWeek = scheduleMode === "week";
+  // 桌機週時段（ScheduleWeekGrid.weekDaysOf）固定週一～週日顯示；手機三日時段與單日模式皆以單日為基準跳轉（不設 maxDate，支援排未來日期）
+  const useWeekJump = isWeek && desk;
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
+  const jumpOpen = jumpAnchor !== null;
+  useEffect(() => {
+    setJumpAnchor(null);
+  }, [dayKey, scheduleMode]);
+
   const spanDays = isWeek ? (desk ? weekDaysOf(dayKey) : threeDaysOf(dayKey)) : [dayKey];
   const isToday = isWeek ? spanDays.includes(todayKey) : dayKey === todayKey;
   const step = isWeek ? (desk ? 7 : 3) : 1;
@@ -51,6 +61,7 @@ export function ScheduleNav({ page }: { page: SchedulePage }) {
     <div className="ns-tt-sched-nav">
       <DateNav
         className="ns-tt-dnav"
+        unit={useWeekJump ? "week" : "day"}
         title={<DnTitle text={titleText} tag={tag} />}
         onPrev={() => page.stepDay(-step)}
         onNext={() => page.stepDay(step)}
@@ -58,7 +69,33 @@ export function ScheduleNav({ page }: { page: SchedulePage }) {
           if (!isToday || dayKey !== todayKey) page.toToday();
         }}
         isToday={isToday && dayKey === todayKey}
+        onTitle={(el) => setJumpAnchor((cur) => (cur ? null : el))}
+        titleExpanded={jumpOpen}
       />
+      {jumpOpen &&
+        (useWeekJump ? (
+          <PeriodJump
+            unit="week"
+            anchor={jumpAnchor}
+            value={dayKey}
+            today={todayKey}
+            weekStart={1}
+            onPickWeek={(wk) => void setDayKey(wk)}
+            onToday={page.toToday}
+            onClose={() => setJumpAnchor(null)}
+            backId="timetable.sched.jumpWeek"
+          />
+        ) : (
+          <PeriodJump
+            unit="day"
+            anchor={jumpAnchor}
+            value={dayKey}
+            today={todayKey}
+            onPickDay={(d) => void setDayKey(d)}
+            onClose={() => setJumpAnchor(null)}
+            backId="timetable.sched.jumpDay"
+          />
+        ))}
       <Segmented
         className="ns-tt-sched-modeseg"
         aria-label="日程時段檢視模式"

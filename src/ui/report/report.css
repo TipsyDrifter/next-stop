@@ -379,7 +379,14 @@ button.ns-rp-row:disabled { cursor: default; }
 .ns-rp-period-lbl { font-size: var(--fs-xs); letter-spacing: .14em; color: var(--color-ink-soft); }
 .ns-rp-datebtn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-latin); font-size: var(--fs-xs); }
 .ns-rp-period-tilde { color: var(--color-ink-faint); font-size: var(--fs-sm); }
-.ns-rp-period-presets { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
+.ns-rp-period-presets { display: inline-flex; align-items: center; gap: 6px; }
+.ns-rp-period-presets .chip.is-on,
+.ns-rp-datebtn.is-on {
+  background: var(--sel-bg);
+  border-color: var(--accent);
+  color: var(--sel-fg);
+  font-weight: 600;
+}
 
 /* ── 每日運行實績：返回原位微標記（lastVisitedDay）與單日專頁進入動線 ── */
 .ns-rp-row-go { margin-left: auto; flex: none; opacity: .38; transition: opacity var(--dur-fast), transform var(--dur-fast); }

@@ -1206,11 +1206,22 @@ export class MemoryTimetableRepository implements TimetableRepository {
     return clone(this.blocks.get(ids[0])!);
   }
 
-  async resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<void> {
+  async resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<PaintUndo> {
     await this.ready();
     const now = Date.now();
     const plan = planResolveLongRun(this.aliveSpans(), { id, end: msOf(endIso), choice, categoryId2: categoryId2 ?? null, now });
-    await this.applyPlan(plan, isoOf(now));
+    const before: Record<string, TimeBlockRow> = {};
+    for (const x of [...plan.patches.map((p) => p.id), ...plan.deletes]) {
+      const r = this.blocks.get(x);
+      if (r) before[x] = clone(r);
+    }
+    const ids = await this.applyPlan(plan, isoOf(now));
+    const after: Record<string, TimeBlockRow | null> = {};
+    for (const x of [...Object.keys(before), ...ids]) {
+      const r = this.blocks.get(x);
+      after[x] = r ? clone(r) : null;
+    }
+    return buildPaintUndo(plan, before, after, ids);
   }
 
   async softDelete(id: string): Promise<void> {

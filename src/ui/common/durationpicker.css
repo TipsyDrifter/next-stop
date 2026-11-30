@@ -314,13 +314,188 @@
   max-width: none;
 }
 
+/* ── v1.40 D-1.40-2：「時、分」雙數字格＋點擊即開快選選單（DurationField / collapsible） ── */
+.ns-dur-fbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ns-dur-hm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--ctl-h-sm);
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-badge);
+  background: color-mix(in srgb, var(--color-paper-high) 76%, transparent);
+  cursor: text;
+  transition:
+    border-color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    box-shadow var(--dur-fast) var(--ease-soft);
+}
+
+.ns-dur-hm.is-empty:not(.is-focus) {
+  border-style: dashed;
+  border-color: var(--color-dash);
+  background: transparent;
+}
+
+.ns-dur-hm:hover,
+.ns-dur-hm.is-focus {
+  border-style: solid;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--color-paper-high) 92%, transparent);
+}
+
+.ns-dur-hm.is-shake {
+  animation: nsDurShake 220ms var(--ease);
+}
+
+/* 提高特異度蓋過 panel.css 的 `.panel input { width: 100%; display: block }` */
+.ns-dur input.techo-input.ns-dur-slot {
+  display: inline-block;
+  flex: none;
+  width: 26px;
+  min-width: 0;
+  height: calc(var(--ctl-h-sm) - 4px);
+  margin: 0;
+  padding: 0 2px;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px dashed transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  text-align: center;
+  font-family: var(--font-latin);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  outline: none;
+}
+
+.ns-dur input.techo-input.ns-dur-slot.is-m {
+  width: 28px;
+}
+
+.ns-dur input.techo-input.ns-dur-slot::placeholder {
+  font-family: var(--font-latin);
+  font-weight: 400;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+.ns-dur input.techo-input.ns-dur-slot:focus {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.ns-dur input.techo-input.ns-dur-slot.is-custom:not(:focus) {
+  color: var(--sel-fg);
+}
+
+.ns-dur-unit {
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+  letter-spacing: 0.04em;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* 手機行內觸發鈕與底部 Sheet 雙格樣式 */
+.ns-dur-hm.is-mobile-btn {
+  cursor: pointer;
+  height: var(--ctl-h-sm);
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.ns-dur-mval {
+  display: inline-block;
+  min-width: 20px;
+  text-align: center;
+  font-family: var(--font-latin);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+
+.ns-dur-mval.is-empty {
+  color: var(--color-ink-faint);
+  font-weight: 400;
+}
+
+.ns-dur-msheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0 var(--sp-2);
+}
+
+.ns-dur-msheet-body > .ns-dur-hm {
+  align-self: center;
+  height: var(--ctl-h);
+  padding: 0 14px;
+  gap: 6px;
+}
+
+.ns-dur-msheet-body input.techo-input.ns-dur-slot {
+  width: 38px;
+  height: calc(var(--ctl-h) - 6px);
+  font-size: var(--fs-title);
+}
+
+.ns-dur-mhint {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+.ns-dur-x.ns-iconbtn {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+[data-shell="mobile"] .ns-dur-x.ns-iconbtn {
+  width: 32px;
+  height: 32px;
+}
+
+.ns-dur-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 7px 8px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+}
+
+.ns-dur-drawer.is-sheet {
+  margin-top: 0;
+  padding: 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-dur-cell,
   .ns-dur input.techo-input.ns-dur-in,
+  .ns-dur input.techo-input.ns-dur-slot,
+  .ns-dur-hm,
   .ns-dur-clear {
     transition: none;
   }
-  .ns-dur input.techo-input.ns-dur-in.is-shake {
+  .ns-dur input.techo-input.ns-dur-in.is-shake,
+  .ns-dur-hm.is-shake {
     animation: none;
   }
 }

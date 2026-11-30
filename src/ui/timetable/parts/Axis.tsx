@@ -24,7 +24,7 @@
  * 時刻表⑦（契約 §5；原型題 5；A 席）：塊的備註＝名稱下一行淡字 span.ns-tt-blk-note（一行省略、滑過看全文；樣式在 blockNote.css）。
  * 名稱下那一行沒有小牌時備註就放那一行；有小牌另起一行。軸列是 min-height，多一行自己長高（「太矮只進 tooltip」不適用軸）。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   axisRowHeight,
   categoryColorCss,
@@ -49,6 +49,7 @@ import { addDays, dayWindow } from "../../../lib/date";
 import { AttachmentCountBadge } from "../../common/attachments/AttachmentCountBadge";
 import { DateNav } from "../../common/DateNav";
 import { EmptyState } from "../../common/EmptyState";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { TagDotHint, TagPills } from "../../common/TagPills";
 import { CategoryBadge } from "../CategoryBadge";
 import { useMergeMarks } from "../panels/controls";
@@ -119,6 +120,12 @@ export function Axis({ scroller }: AxisProps) {
   const attCounts = useAttachmentStore((s) => s.counts);
   const now = useNow(1000);
   const mergeMarks = useMergeMarks();
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
+  const jumpOpen = jumpAnchor !== null;
+
+  useEffect(() => {
+    setJumpAnchor(null);
+  }, [dayKey]);
 
   useEffect(() => {
     void useAttachmentStore.getState().loadCounts("timetable:block");
@@ -218,7 +225,21 @@ export function Axis({ scroller }: AxisProps) {
           if (!isToday) void setDayKey(todayKey);
         }}
         isToday={isToday}
+        onTitle={(el) => setJumpAnchor((cur) => (cur ? null : el))}
+        titleExpanded={jumpOpen}
       />
+      {jumpOpen && (
+        <PeriodJump
+          unit="day"
+          anchor={jumpAnchor}
+          value={dayKey}
+          today={todayKey}
+          maxDate={todayKey}
+          onPickDay={(d) => void setDayKey(d)}
+          onClose={() => setJumpAnchor(null)}
+          backId="timetable.axis.jumpDay"
+        />
+      )}
 
       <DaySummary dayKey={dayKey} />
 

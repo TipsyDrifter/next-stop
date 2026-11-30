@@ -12,9 +12,16 @@ import { todayKey } from "../../lib/date";
 import { useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { useDebouncedCommit } from "../common/fields";
-import { buildRule, draftOf, type RepeatDraft } from "./panelRules";
+import { buildRule, draftOf, switchFare, type FareMode, type RepeatDraft } from "./panelRules";
 
-export function useRepeatDraft(node: NodeRow): { draft: RepeatDraft; push(next: RepeatDraft): void } {
+export interface RepeatDraftController {
+  draft: RepeatDraft;
+  push(next: RepeatDraft): void;
+  /** 立即送出規則並等待結果（票種切換時避免去抖延遲或遭攔截卻已改動其他旗標） */
+  applyImmediate(next: RepeatDraft): Promise<boolean>;
+}
+
+export function useRepeatDraft(node: NodeRow): RepeatDraftController {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const showToast = useUiStore((s) => s.showToast);
   const setRepeatRule = useNodeStore((s) => s.setRepeatRule);
@@ -23,25 +30,32 @@ export function useRepeatDraft(node: NodeRow): { draft: RepeatDraft; push(next: 
   const nodeRef = useRef(node);
   nodeRef.current = node;
 
-  const commit = useCallback(
-    (rule: RepeatRule | null) => {
+  const sendRule = useCallback(
+    async (rule: RepeatRule | null): Promise<boolean> => {
       const payload = rule ? serializeRule(rule) : null;
-      if (payload === sent.current) return;
+      if (payload === sent.current) return true;
       sent.current = payload;
-      void setRepeatRule(nodeRef.current.id, rule).then((r) => {
-        if (!r.ok) {
-          const cur = nodeRef.current;
-          sent.current = cur.repeat_rule ?? null;
-          setDraft(draftOf(cur, todayKey(dayStartHour)));
-          showToast({ message: r.reason ?? "無法設定重複" }, 4000);
-          return;
-        }
-        if (rule === null) showToast({ message: "已改回乘車券——過去的班次會保留" });
-      });
+      const r = await setRepeatRule(nodeRef.current.id, rule);
+      if (!r.ok) {
+        const cur = nodeRef.current;
+        sent.current = cur.repeat_rule ?? null;
+        setDraft(draftOf(cur, todayKey(dayStartHour)));
+        showToast({ message: r.reason ?? "無法設定重複" }, 4000);
+        return false;
+      }
+      if (rule === null) showToast({ message: "已改回乘車券——過去的班次會保留" });
+      return true;
     },
     [setRepeatRule, showToast, dayStartHour],
   );
-  const { schedule } = useDebouncedCommit<RepeatRule | null>(commit, 400);
+
+  const commit = useCallback(
+    (rule: RepeatRule | null) => {
+      void sendRule(rule);
+    },
+    [sendRule],
+  );
+  const { schedule, cancel } = useDebouncedCommit<RepeatRule | null>(commit, 400);
 
   useEffect(() => {
     const incoming = node.repeat_rule ?? null;
@@ -62,7 +76,78 @@ export function useRepeatDraft(node: NodeRow): { draft: RepeatDraft; push(next: 
     if (rule) schedule(rule);
   };
 
-  return { draft, push };
+  const applyImmediate = useCallback(
+    async (next: RepeatDraft): Promise<boolean> => {
+      cancel();
+      setDraft(next);
+      if (next.mode === "none") {
+        return sendRule(null);
+      }
+      const rule = buildRule(next);
+      if (!rule) return true;
+      return sendRule(rule);
+    },
+    [cancel, sendRule],
+  );
+
+  return { draft, push, applyImmediate };
+}
+
+/** 釋出與指定節點關聯的預留席入座覆寫（作為空位 slot 或入座客票 guest） */
+async function releaseNodeSeatingOverrides(nodeId: string, opts: { asSlot?: boolean; asGuest?: boolean }): Promise<void> {
+  const st = useNodeStore.getState();
+  const hits = st.runOverrides.filter(
+    (ov) =>
+      ov.deleted_at === null &&
+      ov.seated_node_id !== null &&
+      ((opts.asSlot && ov.node_id === nodeId) || (opts.asGuest && ov.seated_node_id === nodeId)),
+  );
+  for (const ov of hits) {
+    await st.releaseSeatedSlot(ov.node_id, ov.due_on);
+  }
+}
+
+/**
+ * 雙端共用的「票種（乘車券／定期券／預留席）」原子切換流程：
+ *   - 預留席 → 定期券：先等 `setRepeatRule` 成功後才清除 `is_placeholder`，避免在定期券子項下遭攔截時誤失預留席身分。
+ *   - 預留席 → 乘車券／定期券，或已入座車票 → 預留席／定期券：自動釋出對應的 `seated_node_id` 覆寫，不留孤兒入座狀態。
+ */
+export async function applyFareFlow(
+  node: NodeRow,
+  repeat: RepeatDraftController,
+  next: FareMode,
+): Promise<boolean> {
+  const updateNode = useNodeStore.getState().updateNode;
+  if (next === "plain") {
+    if (repeat.draft.mode !== "none") {
+      const ok = await repeat.applyImmediate(switchFare(repeat.draft, false));
+      if (!ok) return false;
+    }
+    if (node.is_placeholder) {
+      await releaseNodeSeatingOverrides(node.id, { asSlot: true });
+      await updateNode(node.id, { is_placeholder: null });
+    }
+    return true;
+  }
+  if (next === "teiki") {
+    const ok = await repeat.applyImmediate(switchFare(repeat.draft, true));
+    if (!ok) return false;
+    await releaseNodeSeatingOverrides(node.id, { asSlot: true, asGuest: true });
+    if (node.is_placeholder) {
+      await updateNode(node.id, { is_placeholder: null });
+    }
+    return true;
+  }
+  // next === "seat"
+  if (repeat.draft.mode !== "none") {
+    const ok = await repeat.applyImmediate(switchFare(repeat.draft, false));
+    if (!ok) return false;
+  }
+  await releaseNodeSeatingOverrides(node.id, { asGuest: true });
+  if (!node.is_placeholder) {
+    await updateNode(node.id, { is_placeholder: 1 });
+  }
+  return true;
 }
 
 /**

@@ -11,7 +11,7 @@
  * 評審 #8：換期之後到新結果回來之前，`result` 還是舊的期 ⇒ 期間列照 store 的 period／key 畫，下面整片淡掉（`is-stale`），不畫出錯的期名。
  */
 import { useEffect, useRef, useState } from "react";
-import { periodWindow } from "../../../domain/timetableStats";
+import { normalizeCustomStatsRange, periodWindow } from "../../../domain/timetableStats";
 import { EmptyState } from "../../common/EmptyState";
 import { TT_TEXT } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
@@ -24,6 +24,7 @@ import { SummaryStrip } from "./SummaryStrip";
 import { TopicCards } from "./TopicCards";
 import { TrendChart } from "./TrendChart";
 import { useStatsPage } from "./useStatsPage";
+import "./statsPeriod.css";
 
 /** 兩欄撐不開的門檻（量的是統計區自己的寬） */
 const ONE_COL_PX = 760;
@@ -31,12 +32,22 @@ const ONE_COL_PX = 760;
 /** 現在畫的結果是不是正在看的那一期（評審 #8） */
 export function useStatsResult(today: string, h: number, ws: 0 | 1) {
   const result = useTimetableStatsStore((s) => s.result);
-  const period = useTimetableStatsStore((s) => s.period);
+  const mode = useTimetableStatsStore((s) => s.mode);
   const key = useTimetableStatsStore((s) => s.key);
   const follow = useTimetableStatsStore((s) => s.followCurrent);
+  const customFrom = useTimetableStatsStore((s) => s.customFrom);
+  const customTo = useTimetableStatsStore((s) => s.customTo);
   const error = useTimetableStatsStore((s) => s.error);
-  const want = follow ? periodWindow(period, today, h, ws).key : key;
-  const stale = !result || result.period !== period || result.key !== want;
+  let stale: boolean;
+  if (!result || result.mode !== mode) {
+    stale = true;
+  } else if (mode === "custom") {
+    const norm = normalizeCustomStatsRange({ from: customFrom, to: customTo }, today);
+    stale = result.key !== norm.from || result.endKey !== norm.to;
+  } else {
+    const want = follow ? periodWindow(mode, today, h, ws).key : key;
+    stale = result.key !== want;
+  }
   return { result, stale, error };
 }
 
@@ -102,7 +113,7 @@ export function StatsView() {
   );
 
   return (
-    <div ref={rootRef} className="ns-tt-stats is-desktop" data-period={r?.period ?? undefined}>
+    <div ref={rootRef} className="ns-tt-stats is-desktop" data-period={r?.mode ?? undefined}>
       <PeriodBar today={today} h={h} ws={ws} desktop />
       <div className={"ns-tt-stats-body" + (stale && r ? " is-stale" : "")} aria-busy={stale}>
         {body}

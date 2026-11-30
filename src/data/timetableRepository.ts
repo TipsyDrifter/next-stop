@@ -153,8 +153,8 @@ export interface TimetableRepository {
   ): Promise<CoverSummary>;
   /** 單點切開；at 不在 (開始, 結束或現在) 之內回 null */
   split(id: string, atIso: string, categoryId2: string): Promise<TimeBlockRow | null>;
-  /** 「其實到幾點」三選一（§4.3 planResolveLongRun） */
-  resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<void>;
+  /** 「確認到站時刻」三選一（§4.3 planResolveLongRun；v1.40 回傳 PaintUndo 供 6 秒復原 Toast 撤回） */
+  resolveLongRun(id: string, endIso: string, choice: LongRunChoice, categoryId2?: string): Promise<PaintUndo | void>;
   softDelete(id: string): Promise<void>;
   /** 復原軟刪除；復原的那一塊視為最新，蓋到的照補記規則處理 */
   restore(id: string): Promise<CoverSummary>;

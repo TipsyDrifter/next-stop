@@ -55,16 +55,8 @@
   padding-bottom: 16px; margin-bottom: 14px;
   border-bottom: 1px dashed var(--color-dash);
 }
-/* .fare-class 在 techo.css 是絕對定位在票的右上角；票頭版讓開右上角的關閉叉 */
+/* .fare-class 在 techo.css 是絕對定位在票的右上角；票頭版讓開右上角的關閉叉（v1.40 D-1.40-1 回歸純唯讀硬券票種角標） */
 .panel .panel-head .fare-class { top: 0; right: 34px; }
-.panel .panel-head button.fare-class.is-pickable {
-  display: inline-flex; align-items: center; gap: 3px;
-  min-height: 22px; padding: 1px 6px 1px 8px;
-  border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
-  background: transparent; cursor: pointer;
-  font-family: var(--font-body); font-size: 9.5px; letter-spacing: .24em; line-height: 1.4;
-  transition: color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
-}
 .panel .panel-head .fare-class.teiki {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -74,15 +66,6 @@
   border-color: var(--color-dash);
   color: var(--color-ink-soft);
 }
-.panel .panel-head button.fare-class.is-pickable:hover,
-.panel .panel-head button.fare-class.is-pickable.is-open {
-  border-style: solid;
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--sel-bg);
-}
-.panel .panel-head button.fare-class.is-pickable:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
-.panel .panel-head .fare-caret { font-size: 9px; letter-spacing: 0; opacity: .75; }
 
 /* 票名下無框單行空概要（v1.36 D-1.36-6：點擊才展開多行） */
 .panel .panel-summary-add {
@@ -361,8 +344,9 @@
 /* 長度（v1.32 2A-2：改由 DurationPicker 統一渲染） */
 .panel .len-field { width: 100%; min-width: 0; }
 
-/* 定期券検印段的「本班」列：左小標（.lbl）＋右內容，欄寬同 .field */
+/* 定期券「本班」列：左小標（.lbl）＋右內容，欄寬同 .field；嵌入 .sched-group 內時由 gap 統一控制行距 */
 .panel .occ { margin-top: 12px; display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 12px; align-items: start; }
+.panel .sched-group > .occ { margin-top: 0; }
 .panel .occ .lbl { padding-top: 6px; }
 .panel .occ .ov { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 2px; }
 .panel .occ .ov .hm { font-family: var(--font-latin); font-weight: 500; font-size: 15px; color: var(--color-ink); } /* 字面值：時刻 15px；桌機字階沒有這一階（原型逐字） */
@@ -381,35 +365,74 @@
 .panel .linkbtn:hover { text-decoration-style: solid; }
 .panel .linkbtn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
-/* ═══ v1.36 D-1.36-6：單行「時段與預估」漸進式揭露膠囊 ═══ */
-.panel .panel-sched-sum { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.panel .panel-sched-pill {
-  width: 100%; min-height: 28px; padding: 3px 9px;
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+/* ═══ v1.40 D-1.40-1：行車排程首列「票種」模型選擇器觸發膠囊 ═══ */
+.panel .panel-fare-picker {
+  width: 100%; min-height: 30px; padding: 3px 9px;
+  display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
   background: transparent; cursor: pointer; text-align: left;
-  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .04em; color: var(--color-ink);
+  font-family: var(--font-body); color: var(--color-ink);
   transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
-.panel .panel-sched-pill.has-val .panel-sched-text {
-  font-family: var(--font-latin); font-variant-numeric: tabular-nums; letter-spacing: .03em;
+.panel .panel-fare-picker.is-teiki {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.panel .panel-sched-pill.is-empty {
-  border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-faint);
+.panel .panel-fare-picker.is-teiki .panel-fare-name {
+  color: var(--accent);
 }
-.panel .panel-sched-pill:hover {
+.panel .panel-fare-picker.is-seat {
+  border-style: dashed; border-color: var(--color-dash);
+}
+.panel .panel-fare-picker:hover,
+.panel .panel-fare-picker.is-open {
+  border-style: solid; border-color: var(--accent); background: var(--sel-bg);
+}
+.panel .panel-fare-picker:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.panel .panel-fare-name {
+  flex: none; font-size: var(--fs-sm); font-weight: 600; letter-spacing: .08em; color: var(--color-ink);
+}
+.panel .panel-fare-sub {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-xs); letter-spacing: .03em; color: var(--color-ink-faint);
+}
+.panel .panel-fare-caret {
+  flex: none; font-size: var(--fs-xs); color: var(--color-ink-faint);
+}
+
+/* ═══ v1.40 D-1.40-2：「乘車日時」組合列（DateChip ＋ 時刻膠囊 ＋ 展開起訖編輯器） ═══ */
+.panel .panel-dt-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.panel .panel-dt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.panel .panel-timechip {
+  min-height: 26px; padding: 2px 8px;
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer; text-align: left;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink);
+  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.panel .panel-timechip.has-val .panel-timechip-text {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); letter-spacing: .02em;
+}
+.panel .panel-timechip.is-empty {
+  border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-soft);
+}
+.panel .panel-timechip:hover {
   border-color: var(--accent); background: var(--hover-bg); color: var(--color-ink);
 }
-.panel .panel-sched-pill.is-open {
-  border-style: solid; border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+.panel .panel-timechip.is-open {
+  border-style: solid; border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--sel-bg); color: var(--sel-fg);
 }
-.panel .panel-sched-pill:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
-.panel .panel-sched-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.panel .panel-sched-caret { flex: none; font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .06em; }
-.panel .panel-sched-pill.is-open .panel-sched-caret { color: var(--sel-fg); }
-.panel .panel-sched-body { padding: 8px 0 4px; border-top: 1px dashed var(--color-line); }
-.panel .panel-sched-edit-block { display: flex; flex-direction: column; gap: 10px; }
+.panel .panel-timechip:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.panel .panel-timechip-caret { font-size: var(--fs-micro); color: var(--color-ink-faint); }
+.panel .panel-timechip.is-open .panel-timechip-caret { color: var(--sel-fg); }
+.panel .panel-dt-span {
+  padding: 6px 8px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+}
+.panel .panel-flex-hint { font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .04em; }
+.panel .panel-add-slot-row { display: flex; align-items: center; }
 .panel .panel-due-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 /* ═══ v1.36 D-1.36-6：下半主段「直屬子車票清單」（列車／車廂） ═══ */
@@ -484,9 +507,9 @@
 @media (prefers-reduced-motion: reduce) {
   .panel .tf-show,
   .panel .len-custom,
-  .panel .panel-head button.fare-class.is-pickable,
+  .panel .panel-fare-picker,
   .panel .panel-summary-add,
-  .panel .panel-sched-pill,
+  .panel .panel-timechip,
   .panel .panel-kid-stamp { transition: none; }
   .panel .panel-kid-stamp.is-fresh { animation: none; }
 }

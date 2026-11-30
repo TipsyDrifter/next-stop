@@ -19,7 +19,7 @@ import { useTimetablePlanStore } from "../../../store/timetablePlanStore";
 import { useUiStore } from "../../../store/uiStore";
 import { useNow } from "../useNow";
 import { ClockInput } from "../../common/ClockInput";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { applySpanDurationMin, spanDurationMin } from "../../common/timespan/TimeSpanDurationFields";
 import { RouteRoundel, useRouteById } from "../parts/LinkPicker";
 import { RT_UI, SEG_UI, segNumberOf } from "../schedule/routineModel";
@@ -159,7 +159,7 @@ export function SlotPanel({ onDone, shell = "mobile" }: PanelProps & { shell?: "
                   <ClockInput variant="compact" value={shownEnd} lo={start.shown + MIN} hi={hiEnd} onChange={end.change} label={RT_UI.end} refDay={item.date} />
                 </Row>
                 <Row k="時長" top>
-                  <DurationPicker
+                  <DurationField
                     value={spanDurationMin(start.shown, shownEnd)}
                     onChange={(m) => {
                       if (m === null) return;

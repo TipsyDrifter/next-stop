@@ -23,7 +23,7 @@ import { useTimetablePlanStore, type TimePlanRow } from "../../../store/timetabl
 import { useUiStore } from "../../../store/uiStore";
 import { ClockInput, clockDraftsOkIn, type ClockInputHandle } from "../../common/ClockInput";
 import { DateChip, dateChipText } from "../../common/DateChip";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { IconClose } from "../../common/icons";
 import { applySpanDurationMin, spanDurationMin } from "../../common/timespan/TimeSpanDurationFields";
 import { clockBounds, clockSeed, clockToMs, msToClock } from "../../panel/clockValue";
@@ -307,7 +307,7 @@ function SlotEditor({
         />
       </span>
       <span className="ns-tt-tplans-dur">
-        <DurationPicker
+        <DurationField
           value={spanDurationMin(sMs, eMs)}
           onChange={(m) => {
             if (m === null) return;

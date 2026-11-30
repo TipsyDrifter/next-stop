@@ -45,6 +45,7 @@ import {
   stationHeadText,
   stationIdOfKey,
   upperKeyOf,
+  weekOnOf,
   type AimDraft,
   type ReviewPeriod,
   type WeekAimRow,
@@ -56,6 +57,7 @@ import { useUiStore } from "../../store/uiStore";
 import { useWeekAimStore } from "../../store/weekAimStore";
 import { DialogShell } from "../common/DialogShell";
 import { MSheet } from "../common/MSheet";
+import { PeriodJump } from "../common/periodJump/PeriodJump";
 import { AttachPicker } from "../common/AttachPicker";
 import { MobileAttachPicker } from "../common/MobileAttachPicker";
 import { IconBack, IconChevron, IconClose, IconPlus } from "../common/icons";
@@ -207,6 +209,7 @@ function WeekAimsEditor({
 
   const [ledger, setLedger] = useState<WorkbenchLedger>({});
   const [pickState, setPickState] = useState<PickState | null>(null);
+  const [jumpState, setJumpState] = useState<{ scale: ReviewPeriod; anchor: HTMLElement | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [mobileRefOpen, setMobileRefOpen] = useState(true);
   const pendingCarry = useRef<readonly WeekAimRow[]>(preCarry);
@@ -266,16 +269,21 @@ function WeekAimsEditor({
 
   const close = useCallback(() => {
     setPickState(null);
+    setJumpState(null);
     useWeekAimStore.getState().closeEditor();
   }, []);
 
   const handleShellClose = useCallback(() => {
+    if (jumpState !== null) {
+      setJumpState(null);
+      return;
+    }
     if (pickState !== null) {
       setPickState(null);
       return;
     }
     close();
-  }, [pickState, close]);
+  }, [jumpState, pickState, close]);
 
   const saveAll = useCallback(async () => {
     if (saving) return;
@@ -362,12 +370,72 @@ function WeekAimsEditor({
 
   const shiftColumnPeriod = useCallback((scale: ReviewPeriod, dir: -1 | 1) => {
     setPickState(null);
+    setJumpState(null);
     setFocusScale(scale);
     setColKeys((prev) => ({
       ...prev,
       [scale]: adjacentKey(prev[scale], dir),
     }));
   }, []);
+
+  const jumpColumnToKey = useCallback((scale: ReviewPeriod, nextKey: string) => {
+    setPickState(null);
+    setJumpState(null);
+    setFocusScale(scale);
+    setColKeys((prev) => ({
+      ...prev,
+      [scale]: nextKey,
+    }));
+  }, []);
+
+  const renderPeriodJump = (shellKind: "desktop" | "mobile") => {
+    if (jumpState === null) return null;
+    if (jumpState.scale === "year") {
+      return (
+        <PeriodJump
+          unit="year"
+          anchor={jumpState.anchor}
+          value={Number(colKeys.year.slice(1))}
+          currentYear={Number(today.slice(0, 4))}
+          onPickYear={(y) => jumpColumnToKey("year", `Y${y}`)}
+          onToday={() => jumpColumnToKey("year", curYearKey)}
+          onClose={() => setJumpState(null)}
+          shell={shellKind}
+          backId="weekAims.periodJump"
+        />
+      );
+    }
+    if (jumpState.scale === "month") {
+      return (
+        <PeriodJump
+          unit="month"
+          anchor={jumpState.anchor}
+          value={colKeys.month.slice(1)}
+          currentMonth={today.slice(0, 7)}
+          today={today}
+          onPickMonth={(ym) => jumpColumnToKey("month", `M${ym}`)}
+          onToday={() => jumpColumnToKey("month", curMonthKey)}
+          onClose={() => setJumpState(null)}
+          shell={shellKind}
+          backId="weekAims.periodJump"
+        />
+      );
+    }
+    return (
+      <PeriodJump
+        unit="week"
+        anchor={jumpState.anchor}
+        value={colKeys.week}
+        today={today}
+        weekStart={weekStart}
+        onPickWeek={(wk) => jumpColumnToKey("week", weekOnOf(wk, weekStart))}
+        onToday={() => jumpColumnToKey("week", currentKeyOf("week", today, weekStart))}
+        onClose={() => setJumpState(null)}
+        shell={shellKind}
+        backId="weekAims.periodJump"
+      />
+    );
+  };
 
   /** 跨欄引流（左欄今年 → 中欄本月、中欄本月 → 右欄本週，或手機上層草稿 → 本層） */
   const handleFlowAcross = useCallback(
@@ -592,7 +660,23 @@ function WeekAimsEditor({
                 >
                   <IconBack />
                 </button>
-                <span className="t">{periodNavText(mobileActiveKey)}</span>
+                <button
+                  type="button"
+                  className="t ns-pjump-ymbtn"
+                  aria-haspopup="dialog"
+                  aria-expanded={jumpState?.scale === focusScale}
+                  title="點擊快速跳轉期間"
+                  onClick={(e) =>
+                    setJumpState((cur) =>
+                      cur?.scale === focusScale ? null : { scale: focusScale, anchor: e.currentTarget },
+                    )
+                  }
+                >
+                  <span>{periodNavText(mobileActiveKey)}</span>
+                  <span className="ns-pjump-caret" aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
                 <button
                   type="button"
                   className="ns-iconbtn"
@@ -738,6 +822,7 @@ function WeekAimsEditor({
             onClose={() => setPickState(null)}
           />
         )}
+        {renderPeriodJump("mobile")}
       </MSheet>
     );
   }
@@ -907,7 +992,23 @@ function WeekAimsEditor({
                       >
                         <IconBack />
                       </button>
-                      <span className="wa-wb-period-txt">{periodNavText(periodKey)}</span>
+                      <button
+                        type="button"
+                        className="wa-wb-period-txt ns-pjump-ymbtn"
+                        aria-haspopup="dialog"
+                        aria-expanded={jumpState?.scale === scale}
+                        title="點擊快速跳轉期間"
+                        onClick={(e) =>
+                          setJumpState((cur) =>
+                            cur?.scale === scale ? null : { scale, anchor: e.currentTarget },
+                          )
+                        }
+                      >
+                        <span>{periodNavText(periodKey)}</span>
+                        <span className="ns-pjump-caret" aria-hidden="true">
+                          ▾
+                        </span>
+                      </button>
                       <button
                         type="button"
                         className="ns-iconbtn"
@@ -986,6 +1087,7 @@ function WeekAimsEditor({
           onClose={() => setPickState(null)}
         />
       )}
+      {renderPeriodJump("desktop")}
     </>
   );
 }

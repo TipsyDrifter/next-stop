@@ -104,7 +104,7 @@ import { LinkPicker, LinkRow } from "../parts/LinkPicker";
 import { TT_TAG_BLOCK } from "../../../domain/timetableTags";
 import { useTagStore } from "../../../store/tagStore";
 import { EntityTagField } from "../../common/EntityTagField";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { applySpanDurationMin, spanDurationMin } from "../../common/timespan/TimeSpanDurationFields";
 import { blockTagEditOf } from "../../../data/timetableTagCarry";
 import { useShell } from "../../mobile/useShell";
@@ -669,7 +669,7 @@ export function BlockPanel({ onDone }: PanelProps) {
         <div className="ns-tt-panel-ask">
           <span className="ns-tt-panel-ask-t">{liveMarker?.kind === "late" ? TT_TEXT.late(liveMarker.overMs) : TT_TEXT.dockLong}</span>
           <button type="button" className="ns-btn btn-ghost ns-btn--sm" onClick={() => openSheet({ kind: "longRun", blockId: block.id, then: null })}>
-            其實到幾點？
+            確認到站時刻
           </button>
         </div>
       )}
@@ -763,7 +763,7 @@ export function BlockPanel({ onDone }: PanelProps) {
             )}
           </Row>
           <Row k="時長" top>
-            <DurationPicker
+            <DurationField
               value={spanDurationMin(start, end)}
               onChange={(m) => {
                 if (m === null) return;

@@ -90,6 +90,8 @@ export function TagShareRows({ r, desktop }: { r: StatsResult; desktop: boolean 
 
   const rows = visibleRows(sortedTags, open);
   const toggle = (key: string): void => setFilter(sel === key ? null : { kind: "tag", id: key });
+  const showAvg = r.dailyAvg.isMultiDay;
+  const denom = r.dailyAvg.elapsedDays;
 
   return (
     <>
@@ -138,9 +140,14 @@ export function TagShareRows({ r, desktop }: { r: StatsResult; desktop: boolean 
                 <StatsTagChip name={row.name} virtual={!row.real} />
                 {!row.real && <em className="ns-tt-stats-vf">{T.virtual}</em>}
               </button>
-              <span className="ns-tt-stats-rv ns-tt-num">
-                {fmtDur(row.ms)}
-                <em className="ns-tt-stats-rc">· {S.countTimes(row.count)}</em>
+              <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                <span className="ns-tt-stats-rv-line">
+                  {fmtDur(row.ms)}
+                  <em className="ns-tt-stats-rc">· {S.countTimes(row.count)}</em>
+                </span>
+                {showAvg && (
+                  <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(row.ms / denom))}</small>
+                )}
               </span>
               <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(row.ms, rec)}</span>
               <span className="ns-tt-stats-rd ns-tt-num">
@@ -154,9 +161,14 @@ export function TagShareRows({ r, desktop }: { r: StatsResult; desktop: boolean 
           <span className="ns-tt-stats-rname is-static">
             <span>{T.untagged}</span>
           </span>
-          <span className="ns-tt-stats-rv ns-tt-num">
-            {fmtDur(r.untagged.ms)}
-            <em className="ns-tt-stats-rc">· {S.countTimes(r.cur.untaggedCount)}</em>
+          <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+            <span className="ns-tt-stats-rv-line">
+              {fmtDur(r.untagged.ms)}
+              <em className="ns-tt-stats-rc">· {S.countTimes(r.cur.untaggedCount)}</em>
+            </span>
+            {showAvg && (
+              <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(r.untagged.ms / denom))}</small>
+            )}
           </span>
           <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(r.untagged.ms, rec)}</span>
           <span className="ns-tt-stats-rd ns-tt-num">

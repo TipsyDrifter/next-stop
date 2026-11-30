@@ -12,7 +12,7 @@ import { fmtDur } from "../../../domain/timetable";
 import { fmtPct, sortShareGroups, type StatsResult } from "../../../domain/timetableStats";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
-import { catColor, useCatById } from "./format";
+import { catColor, statsCompareLabel, useCatById } from "./format";
 import { Delta, MiniBar } from "./parts";
 import { groupSegs } from "./stack";
 import { TagShareRows } from "./TagShareRows";
@@ -37,6 +37,9 @@ export function ShareList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
   const toggleFilter = (id: string): void => setFilter(filter === id ? null : { kind: "cat", id });
   const TG = TT_TEXT.tags;
 
+  const showAvg = r.dailyAvg.isMultiDay;
+  const denom = r.dailyAvg.elapsedDays;
+
   const head = (
     <div className="ns-tt-stats-ch ns-tt-stats-shch">
       <h3>{T.shareTitle}</h3>
@@ -47,7 +50,7 @@ export function ShareList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
           </button>
         ))}
       </span>
-      <span className="ns-tt-stats-ch-note">{T.shareNote(TT_TEXT.statsCompare(r.period, r.compare === "sameSpan"))}</span>
+      <span className="ns-tt-stats-ch-note">{T.shareNote(statsCompareLabel(r.mode, r.compare === "sameSpan"))}</span>
     </div>
   );
 
@@ -105,9 +108,14 @@ export function ShareList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                   <MiniBar segs={groupSegs(g, catById)} />
                   <span>{nameOf(g.id)}</span>
                 </button>
-                <span className="ns-tt-stats-rv ns-tt-num">
-                  {fmtDur(g.ms)}
-                  <em className="ns-tt-stats-rc">· {T.countTimes(g.count)}</em>
+                <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                  <span className="ns-tt-stats-rv-line">
+                    {fmtDur(g.ms)}
+                    <em className="ns-tt-stats-rc">· {T.countTimes(g.count)}</em>
+                  </span>
+                  {showAvg && (
+                    <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(g.ms / denom))}</small>
+                  )}
                 </span>
                 <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(g.ms, rec)}</span>
                 <span className="ns-tt-stats-rd ns-tt-num">
@@ -129,9 +137,14 @@ export function ShareList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                         <i className="ns-tt-stats-dot" style={{ "--c": catColor(catById[c.id]) } as CSSProperties} aria-hidden="true" />
                         <span>{nameOf(c.id)}</span>
                       </button>
-                      <span className="ns-tt-stats-rv ns-tt-num">
-                        {fmtDur(c.ms)}
-                        <em className="ns-tt-stats-rc">· {T.countTimes(c.count)}</em>
+                      <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                        <span className="ns-tt-stats-rv-line">
+                          {fmtDur(c.ms)}
+                          <em className="ns-tt-stats-rc">· {T.countTimes(c.count)}</em>
+                        </span>
+                        {showAvg && (
+                          <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(c.ms / denom))}</small>
+                        )}
                       </span>
                       <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(c.ms, rec)}</span>
                       <span className="ns-tt-stats-rd ns-tt-num">

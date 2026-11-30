@@ -26,8 +26,7 @@ import {
 } from "../../../store/timetableScheduleStore";
 import { useUiStore } from "../../../store/uiStore";
 import { useNow } from "../useNow";
-import { groupRoutesByLine } from "../../notes/useAttachOptions";
-import { RouteRoundel, useRouteById } from "../parts/LinkPicker";
+import { RoutePickerField, RouteRoundel, useRouteById } from "../parts/LinkPicker";
 import { SCHED_UI, deltaFull, mdw, toneOf } from "../schedule/scheduleModel";
 import {
   PLACEHOLDER_UI,
@@ -39,8 +38,7 @@ import {
 } from "../schedule/scheduleSeatModel";
 import { openTicket } from "../schedule/openTicket";
 import { ClockInput } from "../../common/ClockInput";
-import { DurationPicker } from "../../common/DurationPicker";
-import { Select } from "../../common/Select";
+import { DurationField } from "../../common/DurationPicker";
 import { Actions, Row, Sub, type PanelProps } from "./controls";
 
 export interface PlanPanelProps extends PanelProps {
@@ -64,7 +62,6 @@ export function PlanPanel({ onDone, shell = "mobile" }: PlanPanelProps) {
   const placeAt = useTimetableScheduleStore((s) => s.placeAt);
   const setEstimate = useTimetableScheduleStore((s) => s.setEstimate);
   const revertRun = useTimetableScheduleStore((s) => s.revertRun);
-  const liveLines = useNodeStore((s) => s.liveLines);
   const liveRoutes = useNodeStore((s) => s.liveRoutes);
   const h = useUiStore((s) => s.dayStartHour);
   const routeById = useRouteById();
@@ -109,7 +106,6 @@ export function PlanPanel({ onDone, shell = "mobile" }: PlanPanelProps) {
     };
   }, [seatOpen, seatTasks]);
 
-  const routeGroups = useMemo(() => groupRoutesByLine(liveRoutes, liveLines), [liveRoutes, liveLines]);
   const liveRouteIds = useMemo(() => new Set(liveRoutes.map((r) => r.id)), [liveRoutes]);
 
   // UI 丙-4 C5：時刻 ↔ 毫秒（執行日 00:00 起算；營業日表記 25:00＝隔天 01:00）
@@ -486,25 +482,14 @@ export function PlanPanel({ onDone, shell = "mobile" }: PlanPanelProps) {
           </Row>
           {node?.parent_id === null && (
             <Row k="路線">
-              <span className="ns-select-wrap ns-tt-adhoc-select">
-                <Select
-                  className="techo-input"
-                  aria-label="預留席路線"
-                  value={node.route_id ?? ""}
-                  onChange={(val) => void handlePlaceholderRouteChange(val)}
-                >
-                  <option value="">不掛路線</option>
-                  {routeGroups.map((g) => (
-                    <optgroup key={g.lineId ?? "other"} label={g.header}>
-                      {g.routes.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.code ? `${r.code} ${r.name}` : r.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </Select>
-              </span>
+              <RoutePickerField
+                routeId={node.route_id ?? null}
+                emptyLabel="不掛路線"
+                ariaLabel="預留席路線"
+                dropDraft
+                disabled={busy}
+                onPick={({ routeId }) => void handlePlaceholderRouteChange(routeId ?? "")}
+              />
             </Row>
           )}
         </>
@@ -700,7 +685,7 @@ export function PlanPanel({ onDone, shell = "mobile" }: PlanPanelProps) {
 
       <Row k={SCHED_UI.estimate} top={editable}>
         {editable ? (
-          <DurationPicker
+          <DurationField
             value={effEst}
             onChange={(m) => changeEst(m, true)}
             compact

@@ -15,6 +15,7 @@ import { SummaryStrip } from "./SummaryStrip";
 import { TopicCards } from "./TopicCards";
 import { TrendChart } from "./TrendChart";
 import { useStatsPage } from "./useStatsPage";
+import "./statsPeriod.css";
 
 export function MobileStats() {
   const now = useStatsPage();
@@ -23,7 +24,7 @@ export function MobileStats() {
   const empty = !!r && r.empty;
 
   return (
-    <div className="ns-tt-stats is-mobile" data-period={r?.period ?? undefined}>
+    <div className="ns-tt-stats is-mobile" data-period={r?.mode ?? undefined}>
       <PeriodBar today={today} h={h} ws={ws} desktop={false} />
       <div className={"ns-tt-stats-body" + (stale && r ? " is-stale" : "")} aria-busy={stale}>
         {!r ? (

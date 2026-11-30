@@ -189,8 +189,8 @@ export const TT_TEXT = {
   /** 磨光⑦：運行列分類名的滑過提示 */
   dockEditTitle: "改這一班",
   dockLong: "長時間運行",
-  dockAsk: "⚠ 其實到幾點？",
-  dockAskLate: (overMs: number) => `⚠ ${TT_TEXT.late(overMs)}・其實到幾點？`,
+  dockAsk: "確認到站時刻",
+  dockAskLate: (overMs: number) => `超過預估 ${fmtDur(overMs)} · 確認到站`,
   /** 磨光⑦：運行中面板的「到着」那一列（結束時間對正在跑的班不適用） */
   runningNoEnd: "還在跑——到站請按運行列的「到着」",
   /** 磨光⑦：面板開著時這一班被別台按了到着 */
@@ -281,7 +281,7 @@ export const TT_TEXT = {
   TODAY_DEPART: "発車",
   TODAY_RUNNING: "正在跑",
   EST_FALLBACK_TASK: (x: string) => `；沒設預估時，沿用車票的預計時間 ${x}`,
-  LONG_RUN_TASK: (task: string, est: string, over: string) => `「${task}」預計 ${est}，已經誤點 ${over}。實際到幾點？`,
+  LONG_RUN_TASK: (task: string, est: string, elapsed: string) => `「${task}」預計 ${est}，目前累計 ${elapsed}`,
 
   /* ── ③（③ 契約 §5.9；顯示端不手抄） ── */
   viewWeek: "週",
@@ -484,7 +484,7 @@ export const TT_TEXT = {
     routeDeleted: (name: string) => `${name}（已刪除）`,
     loading: "計算中…",
     loadFailed: (msg: string) => `統計讀不出來：${msg}`,
-    pendingSub: "跑太久、待確認的時間塊不會算進分類與目標。改好結束時刻或按「沒錯」就會歸入分類。",
+    pendingSub: "這幾班跨過了預計時長，幫手帳確認一下實際到站時刻吧。",
     pendingGoalSub: (name: string) => `只列「${name}」範圍內的。`,
     pendingRowSub: (clock: string, dur: string, running: boolean) => `${clock} 起・跑了 ${dur}${running ? "（還在跑）" : ""}`,
     pendingEmpty: "沒有待確認的了",
@@ -1855,13 +1855,38 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
       }
       await write(
         () => timetableRepo.resolveLongRun(blockId, isoOf(end), choice, categoryId2),
-        () => {
+        (undo) => {
           ++sheetSeq;
           set({ sheet: null, sheetBlock: null, longRunAfter: choice });
           // 己（D-時-172）：確認才記（試點、略過不算）
           void settingsRepo.set(KEY_LONG_RUN_AFTER, choice).catch(() => undefined);
-          if (choice === "gap" && block) toast(TT_TEXT.longRunGap(catName(block.category_id), end));
-          else if (choice === "cat" && categoryId2) toast(TT_TEXT.longRunCat(catName(categoryId2), end));
+          const runUndo =
+            then === null && undo
+              ? () => {
+                  void (async () => {
+                    try {
+                      const ok = await serial(() => timetableRepo.undoPaint(undo));
+                      if (!ok) toast(TT_TEXT.paintUndoFailed);
+                      await get().refresh();
+                    } catch (e) {
+                      failToast(e);
+                    }
+                  })();
+                }
+              : undefined;
+          if (choice === "gap" && block) {
+            useUiStore.getState().showToast(
+              { message: TT_TEXT.longRunGap(catName(block.category_id), end), ...(runUndo ? { actionLabel: TT_TEXT.undo, onAction: runUndo } : {}) },
+              6000,
+            );
+          } else if (choice === "cat" && categoryId2) {
+            useUiStore.getState().showToast(
+              { message: TT_TEXT.longRunCat(catName(categoryId2), end), ...(runUndo ? { actionLabel: TT_TEXT.undo, onAction: runUndo } : {}) },
+              6000,
+            );
+          } else if (choice === "keep" && block && then === null) {
+            toast(`已照實記錄・${catName(block.category_id)}`);
+          }
           continueAfterLongRun(then);
         },
       );

@@ -5,7 +5,7 @@
  * 車次②（Stage 0-②，甲）：taskCategory「『{任務}』算哪一類？」（② 契約 §5.13）。己（D-時-171）：預估、連到併進「改這一班」，那兩種 sheet 退役。
  */
 import { createElement, type ReactElement } from "react";
-import { durOf, findBlockIn, fmtDur, msOf, toSpan } from "../../../domain/timetable";
+import { findBlockIn, msOf } from "../../../domain/timetable";
 import { TT_TEXT, useTimetableStore, type TimetableSheet, type TimetableStore } from "../../../store/timetableStore";
 import { BlockPanel } from "./BlockPanel";
 import { CategoryManagerPanel } from "./CategoryManagerPanel";
@@ -33,17 +33,16 @@ type TitleState = Pick<TimetableStore, "running" | "catById" | "dayBlocks" | "to
   Partial<Pick<TimetableStore, "linkInfo" | "sheetBlock">>;
 
 /** 面板標題（桌機 DialogShell `title`／手機 `.m-sheet-title`） */
-export function sheetTitle(sheet: TimetableSheet, s: TitleState, now: number): string {
+export function sheetTitle(sheet: TimetableSheet, s: TitleState, _now: number): string {
   switch (sheet.kind) {
     case "depart":
       return s.running ? "換車——接下來做什麼？" : "発車——接下來做什麼？";
     case "longRun": {
-      // 清單裡沒有 ⇒ 看 sheetBlock（host 沒傳就讀 store 現值；它在 openSheet 時就跟 sheet 一起放好了，③ 評審 #1）
       const sb = s.sheetBlock !== undefined ? s.sheetBlock : useTimetableStore.getState().sheetBlock;
       const b = findBlockIn(sheet.blockId, s.running, [s.dayBlocks, s.todayBlocks, s.weekBlocks]) ?? (sb?.id === sheet.blockId ? sb : null);
-      if (!b) return "其實到幾點？";
-      const name = s.catById[b.category_id]?.name ?? "？";
-      return `${name}已經跑了 ${fmtDur(durOf(toSpan(b), now))}`;
+      if (!b) return "確認到站時刻";
+      const name = s.catById[b.category_id]?.name;
+      return name ? `確認到站時刻 · ${name}` : "確認到站時刻";
     }
     case "fill":
       return "補記這段時間";
@@ -109,7 +108,7 @@ export function sheetTitle(sheet: TimetableSheet, s: TitleState, now: number): s
  * 這種面板有沒有黏底按鈕列（UI 丙-4 C1／C3；兩個 host 共用）：有 ⇒ host 給殼一個 foot、面板的 `<Actions>` portal 進去。
  * 沒有的：即時存（分類與設定、算哪一類、荷札、待確認清單——規範 §2.3「即時存的表單沒有主鈕」）與發車（點分類即發車）。
  */
-const FOOT_KINDS: ReadonlySet<TimetableSheet["kind"]> = new Set(["fill", "edit", "split", "longRun", "goal", "topic", "plan", "routine", "slot", "adhoc"]);
+const FOOT_KINDS: ReadonlySet<TimetableSheet["kind"]> = new Set(["fill", "edit", "split", "goal", "topic", "plan", "routine", "slot", "adhoc"]);
 export function sheetHasFoot(kind: TimetableSheet["kind"]): boolean {
   return FOOT_KINDS.has(kind);
 }

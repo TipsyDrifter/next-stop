@@ -31,8 +31,9 @@ import { shortDayKey } from "../common/DatePicker";
 import { DesktopSeatPicker, releaseSeatedFlow } from "../common/seating";
 import "../common/seating/flexible-seating.css";
 import { CommitInput, FieldRow, NumberField, SectionRule } from "./fields";
-import { RunTimeRow } from "./TimeField";
-import { moveRunFlow, panelStampFlow, panelSuspendFlow } from "../outline/nodeFlows";
+import { LengthField, RunTimeRow, TimeSpanField } from "./TimeField";
+import { TimeTriggerPill } from "./ScheduleSummaryRow";
+import { moveRunFlow } from "../outline/nodeFlows";
 import {
   ACTIVE_MODE_OPTIONS,
   COUNT_MAX,
@@ -45,14 +46,13 @@ import {
   pickFreq,
   repeatAside,
   runDateBounds,
-  stampViewOf,
-  switchFare,
   switchMode,
   toggleWeekday,
   type RepeatDraft,
 } from "./panelRules";
-import { useDoneRuns, useRepeatDraft } from "./useRepeatDraft";
-import { fareClass } from "../outline/OutlineRow";
+import { applyFareFlow, useDoneRuns, useRepeatDraft, type RepeatDraftController } from "./useRepeatDraft";
+
+export { applyFareFlow };
 
 /* ───────────── 兩殼共用的小規則 ───────────── */
 
@@ -66,46 +66,24 @@ export function usePanelRepeat(node: NodeRow): PanelRepeat {
   return useRepeatDraft(node);
 }
 
-export interface PanelRepeat {
-  draft: RepeatDraft;
-  push(next: RepeatDraft): void;
-}
-
-/**
- * 「票種」列（收官磨光 Q1；語義＝手機詳情頁的票種分段鈕）：乘車券／臨時券⇄定期券＝有沒有重複規則。
- * 切定期券＝草稿換成「固定排程」（switchFare，手機同一支），下面的重複段跟著展開；切回＝清規則（toast「已改回乘車券…」）。
- * 不可重複的 kind（支線／路線…）不畫。
- */
-export function FareRow({ node, repeat }: { node: NodeRow; repeat: PanelRepeat }) {
-  if (!REPEATABLE_KINDS.includes(node.kind)) return null;
-  const { draft, push } = repeat;
-  // 一般那一格的字＝大綱那支共用的 fareClass（臨時券／乘車券），手機同一份
-  const plain = fareClass({ ...node, repeat_rule: null }).label;
-  return (
-    <FieldRow label="票種">
-      <Choice
-        value={draft.mode === "none" ? "plain" : "teiki"}
-        options={[
-          { value: "plain", label: plain },
-          { value: "teiki", label: "定期券" },
-        ]}
-        onChange={(v) => push(switchFare(draft, v === "teiki"))}
-        ariaLabel="票種"
-      />
-    </FieldRow>
-  );
-}
+export type PanelRepeat = RepeatDraftController;
 
 /* ───────────── 重複區段 ───────────── */
 
 /**
- * 「重複」區段（⑥ D-主-297 多間隔與結束；手機同一份草稿）。
+ * 「重複」區段（⑥ D-主-297 多間隔與結束；v1.40 D-1.40-1 / D-1.40-2 整合每班時刻與單行可收合預計時長）。
  * 不可重複的 kind（支線／路線…）直接不畫。草稿由呼叫端的 usePanelRepeat 給（與「票種」列共用一份）。
  */
 export function RepeatSection({ node, repeat }: { node: NodeRow; repeat: PanelRepeat }) {
+  const updateNode = useNodeStore((s) => s.updateNode);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const { draft, push } = repeat;
   const done = useDoneRuns(node);
+  const [ruleTimeOpen, setRuleTimeOpen] = useState(false);
+
+  useEffect(() => {
+    setRuleTimeOpen(false);
+  }, [node.id]);
 
   if (!REPEATABLE_KINDS.includes(node.kind) || draft.mode === "none") return null;
 
@@ -114,6 +92,7 @@ export function RepeatSection({ node, repeat }: { node: NodeRow; repeat: PanelRe
    * 別讓主人關掉側板後以為已經改好（M3 ④ 評審 should-8；預帶值已讓這種狀態很難撞上，這是最後一道保險）。
    */
   const aside = repeatAside(draft, node.repeat_rule, done);
+  const refDay = node.scheduled_on ?? draft.start ?? todayKey(dayStartHour);
 
   return (
     <>
@@ -181,6 +160,45 @@ export function RepeatSection({ node, repeat }: { node: NodeRow; repeat: PanelRe
             />
           </FieldRow>
         )}
+
+        <FieldRow label="每班時刻" top={ruleTimeOpen}>
+          <div className="panel-dt-wrap">
+            <div className="panel-dt-bar">
+              <TimeTriggerPill
+                start={node.scheduled_time}
+                estimateMin={node.estimate_min}
+                prefix="每班"
+                expanded={ruleTimeOpen}
+                onToggle={() => setRuleTimeOpen((o) => !o)}
+                variant="desktop"
+              />
+            </div>
+            {ruleTimeOpen && (
+              <div className="panel-dt-span">
+                <TimeSpanField
+                  start={node.scheduled_time}
+                  estimateMin={node.estimate_min}
+                  onStart={(v) => {
+                    void updateNode(node.id, { scheduled_time: v });
+                    if (v === null) setRuleTimeOpen(false);
+                  }}
+                  onLen={(min) => void updateNode(node.id, { estimate_min: min })}
+                  dayStartHour={dayStartHour}
+                  refDay={refDay}
+                  prefix="每班"
+                  startEditing={!node.scheduled_time}
+                />
+              </div>
+            )}
+          </div>
+        </FieldRow>
+
+        <FieldRow label="預計時長" top>
+          <LengthField
+            value={node.estimate_min}
+            onCommit={(v) => void updateNode(node.id, { estimate_min: v })}
+          />
+        </FieldRow>
 
         <FieldRow label="起算日">
           {/* 起算日一定有值（清掉＝今天），所以不給清除；過去日照舊可挑（舊 DateField 也沒有 min） */}
@@ -291,58 +309,26 @@ function WeekdayChips({ value, onChange }: { value: number[]; onChange: (v: numb
   );
 }
 
-/* ───────────── 定期券的検印（本班：済／運休） ───────────── */
+/* ───────────── 定期券「本班」專屬列（緊接於上方統一検印列下方，D-1.40-1） ───────────── */
 
 /**
- * 定期券版検印區：蓋的是**這一班**，不是整張票。
- *   済   → `setCompleted`（repository 把章落在目前班次上，並把 scheduled_on 推到下一班）
- *   運休 → `skipOccurrence`（不動 status、不寫済事件；再按一次取消，不留痕）
- * 班次日取 `currentOccurrences[id]?.due_on ?? scheduled_on`——交代完的票 scheduled_on 已指向下一班，
- * 直接印它會說謊（WP2 的口徑）。段頭不再印日期：底下「本班日期」列就是它。
+ * 定期券當前班次專屬列：本班日期 → 本班時刻 → 本班內容 → 本班入座。
+ * 統一嵌入「行車排程」區段的検印列正下方，徹底廢除舊版底部分裂的 `<SectionRule title="検印" />`。
  */
-export function TeikiStampRow({ node }: { node: NodeRow }) {
-  const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
-  const [fresh, setFresh] = useState(false);
-  const { done, suspended, railDate, meta, action } = stampViewOf(node, occ);
-
-  // 運休中點検印位＝取消運休（A 原型 :60-62／:1061 的輪替「…→運休→空欄」最後一步），要蓋済就再點一次——
-  // 直接蓋済會蓋到引擎已推走的「下一班」頭上；取消不留痕，故不出收據（M3 ④ 評審 should-4）。規則在 nodeFlows.panelStampFlow。
-  const stamp = () => {
-    const r = panelStampFlow(node, occ);
-    if (r !== null) setFresh(r);
-  };
-
+export function TeikiRunRows({
+  node,
+  railDate,
+  locked,
+}: {
+  node: NodeRow;
+  railDate: string;
+  locked: boolean;
+}) {
   return (
     <>
-      <SectionRule title="検印" />
-      <div className={`stamp-row ${done ? "stamped" : ""} ${fresh ? "fresh" : ""}`}>
-        <button
-          type="button"
-          aria-label={action}
-          aria-pressed={done}
-          title={suspended ? "再按一次取消運休" : done ? "再按一次取消本班済章" : "蓋章：本班完成"}
-          onClick={stamp}
-          className="stamp"
-        >
-          <span className="hint">検印</span>
-          <span className="seal">済</span>
-        </button>
-        <span className="meta">{meta}</span>
-        <button
-          type="button"
-          aria-label={suspended ? "取消運休" : "本班運休"}
-          aria-pressed={suspended}
-          title={suspended ? "這一班改回照常開" : "這一班不開（不影響下一班）"}
-          onClick={() => panelSuspendFlow(node.id, !suspended)}
-          className={`status susp ${suspended ? "on" : "idle"}`}
-        >
-          {suspended ? "取消運休" : "運休"}
-        </button>
-      </div>
-      {/* 本班日期（⑥ D-主-295）＋本班時刻（主線②）＋本班填空／入座（第四梯 4C）：只改這一班；railDate 拿不到（沒有班次）就不畫 */}
-      {railDate && <RunDateRow node={node} railDate={railDate} locked={done || suspended} />}
-      {railDate && <RunTimeRow node={node} date={railDate} />}
-      {railDate && <RunContentAndSeatRows node={node} railDate={railDate} locked={done || suspended} />}
+      <RunDateRow node={node} railDate={railDate} locked={locked} />
+      <RunTimeRow node={node} date={railDate} />
+      <RunContentAndSeatRows node={node} railDate={railDate} locked={locked} />
     </>
   );
 }
@@ -364,7 +350,7 @@ function RunContentAndSeatRows({
   const seatedId = ovr?.seated_node_id ?? null;
 
   return (
-    <div className="fields" style={{ marginTop: 6 }}>
+    <>
       <FieldRow label="本班內容">
         <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
           <CommitInput
@@ -423,7 +409,7 @@ function RunContentAndSeatRows({
           onClose={() => setSeatAnchor(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 

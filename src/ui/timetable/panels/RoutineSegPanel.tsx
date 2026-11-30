@@ -24,7 +24,7 @@ import { useTimetablePlanStore, type RoutineSegPatch } from "../../../store/time
 import { useUiStore } from "../../../store/uiStore";
 import { useNow } from "../useNow";
 import { ClockInput } from "../../common/ClockInput";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { applySpanDurationMin, spanDurationMin } from "../../common/timespan/TimeSpanDurationFields";
 import { CategoryGrid } from "../parts/CategoryGrid";
 import { RT_UI } from "../schedule/routineModel";
@@ -201,7 +201,7 @@ export function RoutineSegPanel({ onDone }: PanelProps) {
                   <ClockInput variant="compact" value={shownEnd} lo={start.shown + MIN} hi={hiEnd} onChange={end.change} label={RT_UI.end} refDay={day} />
                 </Row>
                 <Row k="時長" top>
-                  <DurationPicker
+                  <DurationField
                     value={spanDurationMin(start.shown, shownEnd)}
                     onChange={(m) => {
                       if (m === null) return;

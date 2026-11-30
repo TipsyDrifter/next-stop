@@ -63,6 +63,8 @@ export const tagRepo = {
 const FAKE_TAG_STORE = `${MINI_STORE}
 export const useTagStore = mk({ index: null, async loadIndex() {} });
 `;
+const FAKE_ATTACHMENT_REPO = `export const attachmentRepo = { async addAttachment() {} };`;
+const FAKE_ATTACHMENT_STORE = `export const useAttachmentStore = { getState: () => ({ bumpCount() {}, async loadCounts() {} }) };`;
 const dataUrl = (src: string) => "data:text/javascript," + encodeURIComponent(src);
 
 registerHooks({
@@ -74,13 +76,21 @@ registerHooks({
       if (specifier === "@tauri-apps/api/core") return { url: dataUrl(FAKE_CORE), shortCircuit: true };
       if (parent.includes("/src/store/ticketStore")) {
         if (specifier === "../data/ticketRepository") return { url: dataUrl(FAKE_REPO), shortCircuit: true };
+        if (specifier === "../data/attachmentRepo") return { url: dataUrl(FAKE_ATTACHMENT_REPO), shortCircuit: true };
+        if (specifier === "./attachmentStore") return { url: dataUrl(FAKE_ATTACHMENT_STORE), shortCircuit: true };
         if (specifier === "../data") return { url: dataUrl(FAKE_DATA), shortCircuit: true };
         if (specifier === "./uiStore") return { url: dataUrl(FAKE_UI), shortCircuit: true };
         if (specifier === "./nodeStore") return { url: dataUrl(FAKE_NODE), shortCircuit: true };
         if (specifier === "../data/tagRepo") return { url: dataUrl(FAKE_TAG_REPO), shortCircuit: true };
         if (specifier === "./tagStore") return { url: dataUrl(FAKE_TAG_STORE), shortCircuit: true };
       }
-      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) return nextResolve(specifier + ".ts", context);
+      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) {
+        try {
+          return nextResolve(specifier + ".ts", context);
+        } catch {
+          return nextResolve(specifier + "/index.ts", context);
+        }
+      }
     }
     return nextResolve(specifier, context);
   },

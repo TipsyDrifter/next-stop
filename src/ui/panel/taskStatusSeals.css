@@ -1,7 +1,8 @@
 /* ─────────────────────────────────────────────────────
- * taskStatusSeals.css — 桌機詳情側板「結案印記（蓋済／途中下車）」共置樣式（v1.31 D-1.31-4）。
- * 全面使用既有語意層 CSS Tokens（零裸色碼），操作鈕與「途中下車」角印維持 --radius-ctl（2px）切角，
- * 「済」小印維持正圓検印圈（50%）。
+ * taskStatusSeals.css — 桌機詳情側板統一「検印（◯ 検印／本班運休／途中下車）」樣式（v1.40 D-1.40-1）。
+ * 全面使用既有語意層 CSS Tokens（零裸色碼）：
+ *   - 主印鑑：經典正圓虛線印鑑格 `.stamp.ns-unin-stamp`（50% 正圓、蓋上化為朱紅圓章 `済` 並保留 `stampIn` 回彈）
+ *   - 副動作鈕：`［本班運休］`（僅定期券）與 `［途中下車］` 維持 `--radius-ctl`（2px）方正切角
  * ───────────────────────────────────────────────────── */
 
 .ns-seals-wrap {
@@ -10,26 +11,79 @@
   gap: 6px;
 }
 
-.ns-seals-row {
+.ns-unin-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.ns-seal-btn {
+/* 側板 220px 右欄內的圓形検印格（比例微收至 44px，讓同列副鈕優雅並排不擠壓） */
+.panel .stamp.ns-unin-stamp {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.panel .stamp.ns-unin-stamp .hint {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+}
+
+.panel .stamp.ns-unin-stamp .seal {
+  font-size: 20px;
+  border-width: 2.2px;
+}
+
+.panel .stamp.ns-unin-stamp.is-stamped {
+  border-color: transparent;
+}
+
+.panel .stamp.ns-unin-stamp.is-stamped .hint {
+  opacity: 0;
+}
+
+.panel .stamp.ns-unin-stamp.is-stamped .seal {
+  opacity: 0.94;
+}
+
+.panel .stamp.ns-unin-stamp.just-stamped .seal {
+  animation: stampIn 0.4s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.panel .stamp.ns-unin-stamp:disabled {
+  opacity: var(--disabled);
+  cursor: not-allowed;
+  transform: none;
+  border-color: var(--color-dash);
+  color: var(--color-ink-faint);
+}
+
+.ns-unin-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ns-unin-act {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  padding: 4px 10px;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 9px;
   border: 1px dashed var(--color-dash);
   border-radius: var(--radius-ctl);
   background: transparent;
   color: var(--color-ink-soft);
   font-family: var(--font-body);
-  font-size: var(--fs-sm);
-  letter-spacing: 0.08em;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     border-color var(--dur-fast) var(--ease-soft),
@@ -37,76 +91,28 @@
     color var(--dur-fast) var(--ease-soft);
 }
 
-.ns-seal-btn:hover:not(:disabled) {
-  border-color: var(--color-ink-soft);
+.ns-unin-act:hover:not(:disabled) {
+  border-color: var(--accent);
   background: var(--hover-bg);
   color: var(--color-ink);
 }
 
-.ns-seal-btn:focus-visible {
+.ns-unin-act:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
 
-.ns-seal-btn:disabled {
+.ns-unin-act:disabled {
   opacity: var(--disabled);
   cursor: not-allowed;
 }
 
-/* 小型印章圖騰：蓋済＝正圓朱印、途中下車＝微切角墨印 */
-.ns-seal-mark {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  font-family: var(--font-display);
-  font-weight: 700;
-  line-height: 1;
-  transition: transform var(--dur-fast) var(--ease-spring, var(--ease));
-}
-
-.ns-seal-mark.is-sumi {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--seal) 65%, transparent);
-  color: var(--seal);
-  font-size: 11px;
-}
-
-.ns-seal-mark.is-geshya {
-  min-height: 18px;
-  padding: 1px 4px;
-  border-radius: var(--radius-ctl);
-  border: 1.4px solid color-mix(in srgb, var(--stamp-ink) 65%, transparent);
-  color: var(--stamp-ink);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-}
-
-/* 已蓋印啟用態 */
-.ns-seal-btn.is-sumi.is-on {
+.ns-unin-act.is-on {
   border-style: solid;
-  border-color: color-mix(in srgb, var(--seal) 55%, transparent);
-  background: color-mix(in srgb, var(--seal) 10%, transparent);
-  color: var(--seal);
-  font-weight: 600;
-}
-.ns-seal-btn.is-sumi.is-on .ns-seal-mark.is-sumi {
-  border-color: var(--seal);
-  transform: rotate(-8deg);
-}
-
-.ns-seal-btn.is-geshya.is-on {
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--stamp-ink) 55%, transparent);
+  border-color: color-mix(in srgb, var(--stamp-ink) 60%, transparent);
   background: var(--hover-bg);
   color: var(--color-ink);
   font-weight: 600;
-}
-.ns-seal-btn.is-geshya.is-on .ns-seal-mark.is-geshya {
-  border-color: var(--stamp-ink);
-  transform: rotate(-5deg);
 }
 
 @keyframes nsPanelStampIn {
@@ -115,11 +121,7 @@
   100% { transform: scale(1) rotate(-6deg); opacity: 1; }
 }
 
-.ns-seal-btn.is-fresh .ns-seal-mark {
-  animation: nsPanelStampIn 0.28s var(--ease-spring, ease-out);
-}
-
-/* 結案狀態說明與一鍵復原列 */
+/* 結案／本班狀態說明列 */
 .ns-seals-foot {
   display: flex;
   flex-wrap: wrap;
@@ -136,30 +138,8 @@
   color: var(--color-ink-soft);
 }
 
-.ns-seals-restore {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font-family: var(--font-body);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.06em;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-.ns-seals-restore:hover {
-  color: var(--color-ink);
-}
-
-.ns-seals-restore:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ns-seal-btn,
-  .ns-seal-mark { transition: none; }
-  .ns-seal-btn.is-fresh .ns-seal-mark { animation: none; }
+  .panel .stamp.ns-unin-stamp,
+  .ns-unin-act { transition: none; }
+  .panel .stamp.ns-unin-stamp.just-stamped .seal { animation: none; }
 }

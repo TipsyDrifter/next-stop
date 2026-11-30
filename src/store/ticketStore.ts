@@ -106,8 +106,10 @@ import {
   accountCards,
   accountsRange,
   breakdown,
+  buildRangeTicketStats,
   calendarCells,
   dayStep,
+  defaultTicketStatsSpec,
   facetAllowed,
   filterMonthEntries,
   filterToQuery,
@@ -118,18 +120,18 @@ import {
   isTicketManageTab,
   keywordTokens,
   matchesKeyword,
-  monthlyTrend,
   nearestDayWithEntries,
   parseEntrySort,
+  parseTicketStatsMode,
   periodOf,
   periodRange,
+  resolveTicketStatsRange,
   routeCtx,
   shortDay,
   sortEntries,
-  statsOverview,
-  stepPeriod,
-  trendMonths,
-  trendRange,
+  stepTicketStatsSpec,
+  ticketStatsFetchRange,
+  weekStartOfDayKey,
   type AccountCard,
   type BreakdownSort,
   type CalendarCell,
@@ -140,6 +142,8 @@ import {
   type StatsData,
   type StatsSpan,
   type TicketManageTab,
+  type TicketStatsMode,
+  type TicketStatsSpec,
   type TicketView,
   type ViewCtx,
 } from "../domain/ticketView";
@@ -373,10 +377,16 @@ export interface TicketStore {
   /* 視圖（0-10；0-17 原本不持久化、冷啟動回清單——己-2 B5 D-主-418 翻案：記本機、冷啟動回上次，見 KEY_TICKET_VIEW） */
   view: TicketView; // "list" | "calendar" | "stats" | "accounts"（頁首四格；壬 D-主-513 拿掉 "wish"）
   setView(v: TicketView): Promise<void>; // 進 stats ⇒ 載 statsEntries；進 accounts ⇒ 載 accountCards；離開清單 ⇒ 詳情板（entry／account）收起
-  /* 統計（0-6～0-9） */
-  span: StatsSpan; // "month" | "year"
+  /* 統計（0-6～0-9；v1.40 D-1.40-4 擴充為五段式 日｜週｜月｜年｜自訂） */
+  span: StatsSpan; // "month" | "year"（相容舊呼叫端）
   setSpan(s: StatsSpan): Promise<void>;
   period: Period; // span=month ⇒ { month, key: month }；span=year ⇒ { year, key: "YYYY" }（年模式 [ ] 只動它，month 不動）
+  statsSpec: TicketStatsSpec;
+  setStatsMode(mode: TicketStatsMode): Promise<void>;
+  stepStatsPeriod(delta: 1 | -1): Promise<void>;
+  jumpStatsPeriod(patch: Partial<TicketStatsSpec>): Promise<void>;
+  resetStatsToCurrent(): Promise<void>;
+  setStatsCustomRange(from: string, to: string): Promise<void>;
   facet: Facet; // 側欄已篩帳戶時被迫 "category"（facetAllowed）
   setFacet(f: Facet): void;
   facetKind: "expense" | "income";
@@ -660,7 +670,8 @@ export const KEY_RESULT_SORT = "ticket_result_sort";
  * 冷啟動第一次 init 讀回來套上（之後換殼、資料整批換掉都不再套——不在用到一半時把畫面跳走）。
  */
 export const KEY_TICKET_VIEW = "ticket_view"; // B5：清單／月曆／統計／帳戶／願望
-export const KEY_STATS_SPAN = "ticket_stats_span"; // B1：統計的期間 月／年
+export const KEY_STATS_SPAN = "ticket_stats_span"; // B1：統計的期間 月／年（舊鍵向下相容）
+export const KEY_STATS_MODE = "ticket_stats_mode"; // v1.40 D-1.40-4：五段式統計期間 日／週／月／年／自訂
 export const KEY_STATS_FACET = "ticket_stats_facet"; // B1：切面 分類／帳戶／路線／荷札（讀回過 facetAllowed）
 export const KEY_STATS_KIND = "ticket_stats_kind"; // B1：收支 支出／收入
 export const KEY_STATS_SORT = "ticket_stats_sort"; // v1.33 3B：統計排序 依金額／依筆數
@@ -915,16 +926,23 @@ export const useTicketStore = create<TicketStore>((set, get) => {
   /** 從 statsEntries 重算 stats（純函式；不讀 repo） */
   function computeStats(): StatsData {
     const s = get();
-    const r = periodRange(s.period, s.monthStartDay);
-    return {
-      period: s.period,
-      overview: statsOverview(s.statsEntries, r),
-      trend: monthlyTrend(s.statsEntries, trendMonths(s.period), s.monthStartDay),
-      breakdown: breakdown(s.statsEntries, r, facetAllowed(s.facet, s.filterAccountId), s.facetKind, viewCtx(), {
+    const t = today();
+    const ws = useUiStore.getState().weekStart;
+    return buildRangeTicketStats(
+      s.statsEntries,
+      s.statsSpec,
+      t,
+      ws,
+      s.monthStartDay,
+      facetAllowed(s.facet, s.filterAccountId),
+      s.facetKind,
+      viewCtx(),
+      {
         catRoot: s.statsRoot,
         sort: s.statsSort,
-      }),
-    };
+        fallbackPeriod: s.period,
+      },
+    );
   }
 
   /** 計算各信用卡帳單週期摘要（純函式） */
@@ -964,10 +982,10 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     set({ cardCycles: computeCardCycles(s.accounts, entries, t) });
   }
 
-  /** 讀 trendRange(period, monthStartDay) 的帳＋重算 stats。不排隊：呼叫端在 serial 裡（refresh 內）或包 serial */
+  /** 讀 ticketStatsFetchRange(statsSpec) 的帳＋重算 stats。不排隊：呼叫端在 serial 裡（refresh 內）或包 serial */
   async function loadStats(): Promise<void> {
     const s = get();
-    const r = trendRange(s.period, s.monthStartDay);
+    const r = ticketStatsFetchRange(s.statsSpec, today(), useUiStore.getState().weekStart, s.monthStartDay);
     const statsEntries = await ticketRepo.listEntries(r.from, r.toExcl, s.filterAccountId);
     set({ statsEntries });
     set({ stats: computeStats(), budgetLines: computeBudgetLines() });
@@ -1027,21 +1045,32 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     if (r) setResults(r, sort);
   }
 
-  /** 己-2 B1／B5：讀這個殼上次的視圖與統計設定（讀不到＝全用預設，跟沒記過一樣） */
+  /** 己-2 B1／B5：讀這個殼上次的視圖與統計設定（讀不到＝全用預設，跟沒記過一樣；向下相容舊 ticket_stats_span） */
   async function readPrefs(
     shell: TicketShell,
-  ): Promise<{ view: TicketView; span: StatsSpan; facet: Facet; facetKind: "expense" | "income"; statsSort: BreakdownSort }> {
+  ): Promise<{
+    view: TicketView;
+    span: StatsSpan;
+    statsMode: TicketStatsMode;
+    facet: Facet;
+    facetKind: "expense" | "income";
+    statsSort: BreakdownSort;
+  }> {
     const get1 = (k: string) => settingsRepo.get(prefKey(k, shell)).catch(() => null);
-    const [view, span, facet, kind, sort] = await Promise.all([
+    const [view, spanRaw, modeRaw, facet, kind, sort] = await Promise.all([
       get1(KEY_TICKET_VIEW),
       get1(KEY_STATS_SPAN),
+      get1(KEY_STATS_MODE),
       get1(KEY_STATS_FACET),
       get1(KEY_STATS_KIND),
       get1(KEY_STATS_SORT),
     ]);
+    const span = parseStatsSpan(spanRaw);
+    const statsMode = modeRaw ? parseTicketStatsMode(modeRaw, span) : span;
     return {
       view: parseTicketView(view),
-      span: parseStatsSpan(span),
+      span: statsMode === "year" ? "year" : "month",
+      statsMode,
       facet: parseFacet(facet),
       facetKind: parseFacetKind(kind),
       statsSort: parseBreakdownSort(sort),
@@ -1070,11 +1099,11 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     }
   }
 
-  /** 月模式、沒篩帳戶才有（✎-2、✎-11）；資料＝statsEntries（trendRange 涵蓋 period 那個月，0-11） */
+  /** 月模式、沒篩帳戶才有（✎-2、✎-11）；資料＝statsEntries（ticketStatsFetchRange 涵蓋 statsSpec.month 那個月，0-11） */
   function computeBudgetLines(): BudgetLine[] | null {
     const s = get();
-    if (s.span !== "month" || s.filterAccountId !== null) return null;
-    return budgetLines(s.budgets, s.statsEntries, s.period.key, s.categories, today(), entryCtx(), s.monthStartDay);
+    if (s.statsSpec.mode !== "month" || s.filterAccountId !== null) return null;
+    return budgetLines(s.budgets, s.statsEntries, s.statsSpec.month, s.categories, today(), entryCtx(), s.monthStartDay);
   }
 
   /** 月曆「超」格（✎-6）：本月總預算被超過的那一天；已篩帳戶 ⇒ null（預算看全部帳戶） */
@@ -1260,6 +1289,12 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     view: "list",
     span: "month",
     period: periodOf(monthOf(todayKey(useUiStore.getState().dayStartHour)), "month"),
+    statsSpec: defaultTicketStatsSpec(
+      todayKey(useUiStore.getState().dayStartHour),
+      useUiStore.getState().weekStart,
+      DEFAULT_MONTH_START_DAY,
+      "month",
+    ),
     facet: "category",
     facetKind: "expense",
     drill: null,
@@ -1342,8 +1377,17 @@ export const useTicketStore = create<TicketStore>((set, get) => {
                 statsSort: prefs.statsSort,
               });
             }
-            const m = monthOf(today(), get().monthStartDay);
-            set({ month: m, loadedMonths: [m], period: periodOf(m, get().span) });
+            const t = today();
+            const ws = useUiStore.getState().weekStart;
+            const sd = get().monthStartDay;
+            const m = monthOf(t, sd);
+            const initMode = prefs ? prefs.statsMode : get().statsSpec.mode;
+            set({
+              month: m,
+              loadedMonths: [m],
+              period: periodOf(m, get().span),
+              statsSpec: defaultTicketStatsSpec(t, ws, sd, initMode),
+            });
             await serial(() => get().refresh());
             // 上次停在別的視圖 ⇒ 照 setView 走一遍（統計、帳戶頁要載自己的資料）；ready 之前切好，進頁不先閃清單
             if (prefs && prefs.view !== "list" && get().view === "list") await get().setView(prefs.view);
@@ -1437,6 +1481,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
           listFilter: EMPTY_FILTER, listSort: DEFAULT_ENTRY_SORT, drill: null, statsRoot: null, accountCards: null, cardCycles: {},
           statsEntries: [], stats: null, pendingDay: null, dayNotice: null, routeSpend: {},
           monthStartDay: DEFAULT_MONTH_START_DAY,
+          statsSpec: defaultTicketStatsSpec(today(), useUiStore.getState().weekStart, DEFAULT_MONTH_START_DAY, "month"),
         });
         // 第③階段：草稿與預算／規則作廢（實體化不在 reload 裡，在 afterPull，③契約 §3.8）
         repeatBack = null;
@@ -1459,22 +1504,24 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     /* ───────── 月份與清單 ───────── */
 
     async setMonth(month) {
-      set({ month, loadedMonths: [month], period: periodOf(month, get().span) });
+      const s = get();
+      set({
+        month,
+        loadedMonths: [month],
+        period: periodOf(month, s.span),
+        statsSpec: { ...s.statsSpec, month, year: month.slice(0, 4) },
+      });
       await serial(() => get().refresh());
     },
 
     async stepMonth(delta) {
-      const curAccMonth = monthOf(today(), get().monthStartDay);
-      // 第②階段（0-10）：統計「年」模式的 [ ] ＝切年、month 不動；不超過當前帳務年
-      if (get().view === "stats" && get().span === "year") {
-        const p = stepPeriod(get().period, delta);
-        if (p.key > curAccMonth.slice(0, 4)) return;
-        set({ period: p, drill: null });
-        await serial(loadStats);
+      if (get().view === "stats") {
+        await get().stepStatsPeriod(delta);
         return;
       }
+      const curAccMonth = monthOf(today(), get().monthStartDay);
       const next = addMonths(get().month, delta);
-      if (next > curAccMonth) return;
+      if (delta > 0 && next > curAccMonth && get().month <= curAccMonth) return;
       await get().setMonth(next);
     },
 
@@ -1765,7 +1812,15 @@ export const useTicketStore = create<TicketStore>((set, get) => {
           });
         } else {
           const m = monthOf(row.occurred_on, get().monthStartDay);
-          if (get().loadedMonths.indexOf(m) < 0) set({ month: m, loadedMonths: [m], period: periodOf(m, get().span) }); // 換月一律連 period 一起換（同 setMonth）
+          if (get().loadedMonths.indexOf(m) < 0) {
+            const cur = get();
+            set({
+              month: m,
+              loadedMonths: [m],
+              period: periodOf(m, cur.span),
+              statsSpec: { ...cur.statsSpec, month: m, year: m.slice(0, 4) },
+            }); // 換月一律連 period 與 statsSpec 一起換（同 setMonth）
+          }
           set({ draft: null, selectedId: row.id, panel: { kind: "entry", id: row.id }, savedAt: null });
         }
         // 有定期：起算是記帳日隔天，記帳日在過去就當場補記（同 saveRepeatDraft）；runMaterialize 自己會 refresh
@@ -2092,6 +2147,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
           month: nextMonth,
           loadedMonths: [nextMonth],
           period: s.span === "month" ? periodOf(nextMonth, "month") : s.period,
+          statsSpec: { ...s.statsSpec, month: nextMonth, year: s.statsSpec.mode === "month" ? nextMonth.slice(0, 4) : s.statsSpec.year },
         });
         await serial(() => get().refresh());
         toast(TK_TEXT.monthStartSaved(next));
@@ -2326,9 +2382,112 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     },
 
     async setSpan(sp) {
-      if (sp === get().span) return;
-      set({ span: sp, period: periodOf(get().month, sp), drill: null });
-      savePref(KEY_STATS_SPAN, sp); // 己-2 B1
+      await get().setStatsMode(sp);
+    },
+
+    async setStatsMode(mode) {
+      const s = get();
+      if (mode === s.statsSpec.mode && (mode !== "month" || s.span === "month") && (mode !== "year" || s.span === "year")) return;
+      const t = today();
+      const ws = useUiStore.getState().weekStart;
+      const curMonth = monthOf(t, s.monthStartDay);
+      const nextSpan: StatsSpan = mode === "year" ? "year" : mode === "month" ? "month" : s.span;
+      const nextSpec: TicketStatsSpec = {
+        ...s.statsSpec,
+        mode,
+        day: s.statsSpec.day || t,
+        week: s.statsSpec.week ? weekStartOfDayKey(s.statsSpec.week, ws) : weekStartOfDayKey(t, ws),
+        month: mode === "month" ? s.month : s.statsSpec.month || curMonth,
+        year: mode === "year" ? (s.statsSpec.year || s.month.slice(0, 4)) : s.statsSpec.year || curMonth.slice(0, 4),
+      };
+      const nextPeriod: Period =
+        mode === "year"
+          ? { span: "year", key: nextSpec.year }
+          : mode === "month"
+            ? { span: "month", key: nextSpec.month }
+            : s.period;
+      set({ statsSpec: nextSpec, span: nextSpan, period: nextPeriod, drill: null });
+      savePref(KEY_STATS_MODE, mode);
+      if (mode === "month" || mode === "year") savePref(KEY_STATS_SPAN, mode);
+      try {
+        await serial(loadStats);
+      } catch (e) {
+        set({ error: errText(e) });
+      }
+    },
+
+    async stepStatsPeriod(delta) {
+      const s = get();
+      const nextSpec = stepTicketStatsSpec(s.statsSpec, delta, today(), useUiStore.getState().weekStart, s.monthStartDay);
+      if (!nextSpec) return;
+      if (nextSpec.mode === "month") {
+        set({ statsSpec: nextSpec, drill: null });
+        await get().setMonth(nextSpec.month);
+        return;
+      }
+      const nextPeriod = nextSpec.mode === "year" ? { span: "year" as const, key: nextSpec.year } : s.period;
+      set({ statsSpec: nextSpec, period: nextPeriod, drill: null });
+      try {
+        await serial(loadStats);
+      } catch (e) {
+        set({ error: errText(e) });
+      }
+    },
+
+    async jumpStatsPeriod(patch) {
+      const s = get();
+      const ws = useUiStore.getState().weekStart;
+      const nextMode = patch.mode ?? s.statsSpec.mode;
+      const nextSpec: TicketStatsSpec = {
+        ...s.statsSpec,
+        ...patch,
+        mode: nextMode,
+        week: patch.week ? weekStartOfDayKey(patch.week, ws) : s.statsSpec.week,
+      };
+      const nextSpan: StatsSpan = nextMode === "year" ? "year" : nextMode === "month" ? "month" : s.span;
+      const nextPeriod: Period =
+        nextMode === "year"
+          ? { span: "year", key: nextSpec.year }
+          : nextMode === "month"
+            ? { span: "month", key: nextSpec.month }
+            : s.period;
+      if (nextMode !== s.statsSpec.mode) {
+        savePref(KEY_STATS_MODE, nextMode);
+        if (nextMode === "month" || nextMode === "year") savePref(KEY_STATS_SPAN, nextMode);
+      }
+      if (nextMode === "month" && nextSpec.month !== s.month) {
+        set({ statsSpec: nextSpec, span: "month", drill: null });
+        await get().setMonth(nextSpec.month);
+        return;
+      }
+      set({ statsSpec: nextSpec, span: nextSpan, period: nextPeriod, drill: null });
+      try {
+        await serial(loadStats);
+      } catch (e) {
+        set({ error: errText(e) });
+      }
+    },
+
+    async resetStatsToCurrent() {
+      const s = get();
+      const t = today();
+      const ws = useUiStore.getState().weekStart;
+      const curM = monthOf(t, s.monthStartDay);
+      const curY = curM.slice(0, 4);
+      const mode = s.statsSpec.mode;
+      if (mode === "day") await get().jumpStatsPeriod({ mode: "day", day: t });
+      else if (mode === "week") await get().jumpStatsPeriod({ mode: "week", week: weekStartOfDayKey(t, ws) });
+      else if (mode === "month") await get().jumpStatsPeriod({ mode: "month", month: curM });
+      else if (mode === "year") await get().jumpStatsPeriod({ mode: "year", year: curY });
+      else await get().setStatsCustomRange(dayStep(t, -6), t);
+    },
+
+    async setStatsCustomRange(from, to) {
+      const [a, b] = from <= to ? [from, to] : [to, from];
+      const s = get();
+      const nextSpec: TicketStatsSpec = { ...s.statsSpec, mode: "custom", customFrom: a, customTo: b };
+      set({ statsSpec: nextSpec, drill: null });
+      savePref(KEY_STATS_MODE, "custom");
       try {
         await serial(loadStats);
       } catch (e) {
@@ -2489,7 +2648,10 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       // 「未細分」「（…已不在）」沒有對應的篩選條件（categoryIds 傳主分類 id 會展開成含全部子分類）⇒ 不下鑽；UI 應把這幾列畫成不可點
       if (p.categoryIds?.some(isUnfilterableKey) || isUnfilterableKey(p.accountId) || isUnfilterableKey(p.routeId) || p.tagKeys?.some(isUnfilterableKey)) return;
       const s = get();
-      const r = periodRange(s.period, s.monthStartDay);
+      const r =
+        s.view === "stats"
+          ? resolveTicketStatsRange(s.statsSpec, today(), useUiStore.getState().weekStart, s.monthStartDay)
+          : periodRange(s.period, s.monthStartDay);
       if (s.view !== "list") await get().setView("list");
       set({
         searchOpen: true,
@@ -3099,16 +3261,35 @@ useTicketStore.subscribe((s, prev) => {
 useUiStore.subscribe((s, prev) => {
   if (s.weekStart === prev.weekStart && s.dayStartHour === prev.dayStartHour) return;
   const t = useTicketStore.getState();
+  const nowDay = todayKey(s.dayStartHour);
   if (t.calendar !== null) {
     const own = t.entries.filter((e) => monthOf(e.occurred_on, t.monthStartDay) === t.month);
-    useTicketStore.setState({ calendar: calendarCells(own, t.month, s.weekStart, todayKey(s.dayStartHour), t.monthStartDay) });
+    useTicketStore.setState({ calendar: calendarCells(own, t.month, s.weekStart, nowDay, t.monthStartDay) });
+  }
+  if (t.stats !== null) {
+    const ctx: ViewCtx = { accById: t.accById, catById: t.catById, curByCode: t.curByCode, ...routeCtx(useNodeStore.getState().routes), ...tagCtx() };
+    useTicketStore.setState({
+      stats: buildRangeTicketStats(
+        t.statsEntries,
+        t.statsSpec,
+        nowDay,
+        s.weekStart,
+        t.monthStartDay,
+        facetAllowed(t.facet, t.filterAccountId),
+        t.facetKind,
+        ctx,
+        { catRoot: t.statsRoot, sort: t.statsSort, fallbackPeriod: t.period },
+      ),
+    });
   }
 });
 useNodeStore.subscribe((s, prev) => {
   if (s.routes === prev.routes) return;
   const t = useTicketStore.getState();
   if (!t.stats) return;
-  const r = periodRange(t.period, t.monthStartDay);
+  const ui = useUiStore.getState();
+  const rInfo = resolveTicketStatsRange(t.statsSpec, todayKey(ui.dayStartHour), ui.weekStart, t.monthStartDay);
+  const r = { from: rInfo.from, toExcl: rInfo.toExcl };
   const ctx: ViewCtx = { accById: t.accById, catById: t.catById, curByCode: t.curByCode, ...routeCtx(s.routes), ...tagCtx() };
   useTicketStore.setState({
     stats: {
@@ -3125,7 +3306,9 @@ useTagStore.subscribe((s, prev) => {
   if (s.index === prev.index) return;
   const t = useTicketStore.getState();
   if (t.stats && t.facet === "tag") {
-    const r = periodRange(t.period, t.monthStartDay);
+    const ui = useUiStore.getState();
+    const rInfo = resolveTicketStatsRange(t.statsSpec, todayKey(ui.dayStartHour), ui.weekStart, t.monthStartDay);
+    const r = { from: rInfo.from, toExcl: rInfo.toExcl };
     const ctx: ViewCtx = { accById: t.accById, catById: t.catById, curByCode: t.curByCode, ...routeCtx(useNodeStore.getState().routes), ...tagCtx() };
     useTicketStore.setState({
       stats: { ...t.stats, breakdown: breakdown(t.statsEntries, r, "tag", t.facetKind, ctx, { sort: t.statsSort }) },

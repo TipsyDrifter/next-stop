@@ -486,3 +486,150 @@ describe("3. 釘選自訂統計專題 ＆ 18:00 獨立切日線（G1 睡眠觀�
     assert.ok(endMs >= L(11, 19, 0, 0), "涵蓋 00:00 切日專題當日結尾");
   });
 });
+
+describe("4. v1.40 D-1.40-4 五段式期間（年／自訂）與日均時數（進行中期按已過天數除）", () => {
+  test("buildStats：週進行中（週三＝已過 3 日）與過往整週（7 日）日均分母精準計算；單日不顯示多日日均", () => {
+    // 2026-11-18（週三）20:00：本週自 11/16（一）06:00 起，已過 11/16、11/17、11/18 共 3 個營業日
+    const now = L(11, 18, 20, 0);
+    const spans: StatsSpan[] = [
+      sp("w1", "c-code", L(11, 16, 9, 0), L(11, 16, 12, 0), { routeId: "R1" }), // 3h
+      sp("w2", "c-code", L(11, 17, 14, 0), L(11, 17, 17, 0), { routeId: "R1" }), // 3h
+      sp("w3", "c-jp", L(11, 18, 10, 0), L(11, 18, 13, 0), { routeId: "R2" }), // 3h（合計 9h）
+    ];
+
+    const curWeek = buildStats({
+      spans,
+      cats: CATS,
+      goals: [],
+      period: "week",
+      key: "2026-11-16",
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+      routeOf: (s) => s.routeId ?? ROUTE_NONE,
+    });
+    assert.equal(curWeek.dailyAvg.isMultiDay, true);
+    assert.equal(curWeek.dailyAvg.totalDays, 7);
+    assert.equal(curWeek.dailyAvg.elapsedDays, 3, "週三進行中按已過 3 日計，不除以 7");
+    assert.equal(curWeek.dailyAvg.isOngoingPartial, true);
+    assert.equal(Math.round(curWeek.cur.recordedMs / curWeek.dailyAvg.elapsedDays), 3 * 60 * MIN, "9h / 3d = 日均 3h");
+
+    // 單日視圖 isMultiDay === false
+    const singleDay = buildStats({
+      spans,
+      cats: CATS,
+      goals: [],
+      period: "day",
+      key: "2026-11-18",
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+      routeOf: (s) => s.routeId ?? ROUTE_NONE,
+    });
+    assert.equal(singleDay.dailyAvg.isMultiDay, false);
+    assert.equal(singleDay.dailyAvg.elapsedDays, 1);
+
+    // 過往完整週（2026-11-09）：elapsedDays === 7，isOngoingPartial === false
+    const pastWeek = buildStats({
+      spans,
+      cats: CATS,
+      goals: [],
+      period: "week",
+      key: "2026-11-09",
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+      routeOf: (s) => s.routeId ?? ROUTE_NONE,
+    });
+    assert.equal(pastWeek.dailyAvg.elapsedDays, 7);
+    assert.equal(pastWeek.dailyAvg.isOngoingPartial, false);
+  });
+
+  test("buildStats ＆ buildStatTopics：年模式（12 個月趨勢＋去年同期比較）與自訂區間（等長前一區間比較＋彈性粒度趨勢）", () => {
+    const now = L(11, 18, 20, 0);
+    const spans: StatsSpan[] = [
+      // 2026 年 3h + 2h = 5h
+      sp("y26-a", "c-code", L(3, 10, 9, 0), L(3, 10, 12, 0), { routeId: "R1" }),
+      sp("y26-b", "c-jp", L(11, 15, 10, 0), L(11, 15, 12, 0), { routeId: "R2" }),
+      // 2025 年 4 月（去年同期內）：1h
+      sp("y25-a", "c-code", new Date(2025, 3, 5, 10, 0).getTime(), new Date(2025, 3, 5, 11, 0).getTime(), { routeId: "R1" }),
+      // 2025 年 12 月（晚於 11/18 同期）：4h（今年進行中不應納入去年同期比較！）
+      sp("y25-dec", "c-code", new Date(2025, 11, 20, 10, 0).getTime(), new Date(2025, 11, 20, 14, 0).getTime(), { routeId: "R1" }),
+    ];
+
+    const yrStats = buildStats({
+      spans,
+      cats: CATS,
+      goals: [],
+      period: "month",
+      mode: "year",
+      key: "2026-01-01",
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+      routeOf: (s) => s.routeId ?? ROUTE_NONE,
+    });
+    assert.equal(yrStats.mode, "year");
+    assert.equal(yrStats.cur.recordedMs, 5 * 60 * MIN);
+    assert.equal(yrStats.prev.recordedMs, 1 * 60 * MIN, "今年進行中只對比去年同期（排除 12 月）");
+    assert.equal(yrStats.trendUnit, "year");
+    assert.equal(yrStats.trend.length, 5, "年模式產出近 5 年趨勢");
+    assert.equal(yrStats.dailyAvg.isOngoingPartial, true);
+
+    // 專題卡年模式：全年聚合＋近 31 日迷你趨勢條且獨立切日線精準計算 elapsedDays
+    const codeTopic = parseStatTopic({
+      id: "topic-code",
+      name: "寫程式",
+      scope: serializeTopicScope({ categoryIds: ["c-code"] }),
+      day_start_hour: null,
+      position: 0,
+      archived_at: null,
+      deleted_at: null,
+    })!;
+    const [yrTopic] = buildStatTopics([codeTopic], spans, CATS, {
+      period: "month",
+      mode: "year",
+      followCurrent: true,
+      ref: "2026-11-18",
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+    });
+    assert.equal(yrTopic.mode, "year");
+    assert.equal(yrTopic.days.length, 31, "專題卡年模式展開近 31 日迷你趨勢條");
+    assert.equal(yrTopic.totalMs, 3 * 60 * MIN);
+    assert.equal(yrTopic.elapsedDays, yrStats.dailyAvg.elapsedDays);
+
+    // 自訂區間：2026-11-14 ～ 2026-11-18（5 天），對比前一等長區間 11-09 ～ 11-13
+    const customStats = buildStats({
+      spans: [
+        ...spans,
+        sp("prev-c", "c-jp", L(11, 10, 9, 0), L(11, 10, 9, 45)), // 落入 11-09～11-13 前一區間
+      ],
+      cats: CATS,
+      goals: [],
+      period: "day",
+      mode: "custom",
+      key: "2026-11-14",
+      customRange: { from: "2026-11-14", to: "2026-11-18" },
+      now,
+      h: 6,
+      weekStart: 1,
+      thresholdMin: () => null,
+      routeOf: (s) => s.routeId ?? ROUTE_NONE,
+    });
+    assert.equal(customStats.mode, "custom");
+    assert.equal(customStats.cur.recordedMs, 2 * 60 * MIN);
+    assert.equal(customStats.prev.recordedMs, 45 * MIN);
+    assert.equal(customStats.dailyAvg.totalDays, 5);
+    assert.equal(customStats.dailyAvg.elapsedDays, 5);
+    assert.equal(customStats.dailyAvg.isOngoingPartial, false);
+    assert.equal(customStats.trendUnit, "day");
+    assert.equal(customStats.trend.length, 5);
+  });
+});

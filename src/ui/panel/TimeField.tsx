@@ -27,7 +27,7 @@ import { nextDayNote, todayKey } from "../../lib/date";
 import { useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { ClockInput } from "../common/ClockInput";
-import { DurationPicker } from "../common/DurationPicker";
+import { DurationField } from "../common/DurationPicker";
 import { useDebouncedCommit } from "../common/fields";
 import { resetRunTimeFlow } from "../outline/nodeFlows";
 import { IconClose } from "../common/icons";
@@ -288,6 +288,8 @@ export function TimeSpanField({
   dayStartHour,
   refDay,
   prefix,
+  startEditing = false,
+  onCloseStart,
 }: {
   start: string | null;
   estimateMin: number | null;
@@ -298,6 +300,8 @@ export function TimeSpanField({
   dayStartHour: number;
   refDay: string;
   prefix?: string;
+  startEditing?: boolean;
+  onCloseStart?(byKeyboard: boolean): void;
 }) {
   const end = spanEnd(start, estimateMin);
   const endBounds = start ? spanEndBounds(start, end, refDay, dayStartHour) : null;
@@ -310,7 +314,7 @@ export function TimeSpanField({
         <ClockField
           value={end}
           onCommit={(v) => {
-            if (v === null) return; // 結束格沒有 ×；清長度在「長度」列
+            if (v === null) return; // 結束格沒有 ×；清長度在「預計時長」列
             const len = spanLen(start, v);
             if (len !== null && len !== estimateMin) onLen(len);
           }}
@@ -341,7 +345,9 @@ export function TimeSpanField({
         ariaLabel="開始時刻"
         placeholder="— 不排"
         prefix={prefix}
-        clearTitle="清除時段＝不排時刻（長度保留）"
+        startEditing={startEditing}
+        onClose={onCloseStart}
+        clearTitle="清除時刻＝不排時刻（預計時長保留）"
         noSteps
         dateLabel="other"
         tail={tail}
@@ -351,9 +357,10 @@ export function TimeSpanField({
 }
 
 /**
- * 長度（v1.32 2A-2）：統一改用全站共用的「時 × 分雙排時長挑選器」`DurationPicker`。
- * 支援點兩下秒組時長（如 1h + 10m = 70m、2h + 30m = 150m）與智慧輸入（70 / 1h10 / 2.5h）；
- * 桌機側板傳 `compact={true}` 適配 220px 控制欄，手機詳情頁傳 `compact={false}` 提供觸控友善高度。
+ * 預計時長（v1.40 D-1.40-2）：統一使用全站共用的單行可收合 `DurationField`（`<DurationPicker collapsible />`）。
+ * 平時只佔乾淨單行（顯示 `1 小時 30 分` 或 `— 未預估`，支援直接打字 `90` / `1.5h` / `1h30`），
+ * 點擊 `快選 ▾` 才展開時 × 分快選矩陣，選完分鐘或點外自動收起，消除三排常駐按鈕牆；
+ * 若同時排了起點時刻，外層 `spanEnd(scheduled_time, estimate_min)` 即時同步更新訖點時刻。
  */
 export function LengthField({
   value,
@@ -367,7 +374,13 @@ export function LengthField({
   const est = value !== null && value > 0 ? value : null;
   return (
     <div className="len-field">
-      <DurationPicker value={est} onChange={onCommit} compact={compact} ariaLabel="長度" />
+      <DurationField
+        value={est}
+        onChange={onCommit}
+        compact={compact}
+        ariaLabel="預計時長"
+        placeholder="— 未預估"
+      />
     </div>
   );
 }

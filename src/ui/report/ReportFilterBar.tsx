@@ -21,6 +21,10 @@ import { collectAvailableTags } from "../../domain/notesFilter";
 import {
   isReportFilterActive,
   shiftReportMonth,
+  shiftReportYear,
+  stepReportDay,
+  weekStartOf,
+  weekdayOf,
   type ReportPeriodMode,
   type ReportPeriodSpec,
   type ReportScopeFilter,
@@ -29,12 +33,14 @@ import {
 import { addDays } from "../../lib/date";
 import { useReportStore } from "../../store/reportStore";
 import { useTagStore } from "../../store/tagStore";
+import { useUiStore } from "../../store/uiStore";
 import { placeBelow, useOutsideDismiss } from "../common/anchorPop";
 import { DateNav } from "../common/DateNav";
 import { DatePicker, shortDayKey, type DateQuick } from "../common/DatePicker";
 import { IconCalendar, IconChevron, IconClose, IconSearch } from "../common/icons";
 import { MobileDatePicker } from "../common/MobileDatePicker";
 import { MSheet } from "../common/MSheet";
+import { PeriodJump } from "../common/periodJump/PeriodJump";
 import { Tabs, type TabItem } from "../common/Tabs";
 import { useBackLayer } from "../mobile/backStack";
 import { RouteBadge } from "./ReportParts";
@@ -50,12 +56,14 @@ const REPORT_TAG_ENTITY_TYPES: readonly string[] = [
 ];
 
 const PERIOD_TABS: readonly TabItem<ReportPeriodMode>[] = [
-  { key: "today", label: "今日" },
-  { key: "7d", label: "近 7 天" },
-  { key: "30d", label: "近 30 天" },
-  { key: "month", label: "按月" },
-  { key: "custom", label: "自訂區間" },
+  { key: "day", label: "日" },
+  { key: "week", label: "週" },
+  { key: "month", label: "月" },
+  { key: "year", label: "年" },
+  { key: "custom", label: "自訂" },
 ];
+
+const REPORT_WEEK_ZH = "日一二三四五六";
 
 interface AnchoredPopProps {
   anchor: HTMLElement | null;
@@ -569,7 +577,7 @@ export function ReportFilterBar({
   );
 }
 
-/* ═══════════ 彈性期間切換列（今日｜近 7 天｜近 30 天｜按月｜自訂區間） ═══════════ */
+/* ═══════════ 五段統一期間切換列（日｜週｜月｜年｜自訂；v1.40 D-1.40-4） ═══════════ */
 
 export function ReportPeriodControls({
   shell,
@@ -585,23 +593,28 @@ export function ReportPeriodControls({
   onChange: (spec: ReportPeriodSpec) => void;
 }) {
   const mobile = shell === "mobile";
+  const weekStart = useUiStore((s) => s.weekStart);
   const curMonth = today.slice(0, 7);
+  const curYear = today.slice(0, 4);
+  const thisWeek = useMemo(() => weekStartOf(today, weekStart), [today, weekStart]);
 
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
   const [pickSide, setPickSide] = useState<"from" | "to" | null>(null);
   const fromBtnRef = useRef<HTMLButtonElement>(null);
   const toBtnRef = useRef<HTMLButtonElement>(null);
 
-  useBackLayer("report.period.from", mobile && pickSide === "from", () => setPickSide(null), "sheet");
-  useBackLayer("report.period.to", mobile && pickSide === "to", () => setPickSide(null), "sheet");
+  const preset7From = addDays(today, -6);
+  const preset30From = addDays(today, -29);
+  const isPreset7 = range.mode === "custom" && range.from === preset7From && range.to === today;
+  const isPreset30 = range.mode === "custom" && range.from === preset30From && range.to === today;
 
   const quickFrom: DateQuick[] = useMemo(
     () => [
-      { label: "7 天前", day: addDays(today, -6) },
-      { label: "14 天前", day: addDays(today, -13) },
-      { label: "30 天前", day: addDays(today, -29) },
+      { label: "7 天前", day: preset7From },
+      { label: "30 天前", day: preset30From },
       { label: "月初", day: `${curMonth}-01` },
     ],
-    [today, curMonth],
+    [preset7From, preset30From, curMonth],
   );
 
   const quickTo: DateQuick[] = useMemo(
@@ -612,30 +625,108 @@ export function ReportPeriodControls({
     [today],
   );
 
+  const activeMode: ReportPeriodMode = range.mode;
+
   const selectMode = (mode: ReportPeriodMode) => {
-    if (mode === period.mode) return;
+    setJumpAnchor(null);
+    setPickSide(null);
+    if (mode === activeMode) return;
+    if (mode === "day") {
+      onChange({ mode: "day", day: today });
+      return;
+    }
+    if (mode === "week") {
+      onChange({ mode: "week", week: thisWeek });
+      return;
+    }
     if (mode === "month") {
       onChange({ mode: "month", month: period.month ?? curMonth });
       return;
     }
-    if (mode === "custom") {
-      onChange({
-        mode: "custom",
-        customFrom: period.customFrom ?? range.from,
-        customTo: period.customTo ?? range.to,
-      });
+    if (mode === "year") {
+      onChange({ mode: "year", year: period.year ?? curYear });
       return;
     }
-    onChange({ mode });
+    onChange({
+      mode: "custom",
+      customFrom: period.customFrom ?? preset7From,
+      customTo: period.customTo ?? today,
+    });
   };
 
+  const fmtMd = (k: string) => `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`;
+  const fmtMdw = (k: string) => `${fmtMd(k)}（${REPORT_WEEK_ZH[weekdayOf(k)] ?? ""}）`;
   const [yy, mm] = range.month.split("-").map(Number);
+
+  const navConfig = useMemo(() => {
+    if (activeMode === "day") {
+      const isCur = range.day === today;
+      return {
+        unit: "day" as const,
+        title: isCur ? `${fmtMdw(range.day)} · 今天` : range.day === addDays(today, -1) ? `${fmtMdw(range.day)} · 昨天` : fmtMdw(range.day),
+        todayLabel: "今天",
+        isToday: isCur,
+        nextDisabled: range.day >= today,
+        onPrev: () => onChange({ mode: "day", day: stepReportDay(range.day, -1, today) }),
+        onNext: () => onChange({ mode: "day", day: stepReportDay(range.day, 1, today) }),
+        onToday: () => onChange({ mode: "day", day: today }),
+      };
+    }
+    if (activeMode === "week") {
+      const isCur = range.week === thisWeek;
+      const wkEnd = addDays(range.week, 6);
+      const tag = isCur ? " · 本週" : range.week === addDays(thisWeek, -7) ? " · 上週" : "";
+      return {
+        unit: "week" as const,
+        title: `${fmtMd(range.week)}–${fmtMd(wkEnd)}${tag}`,
+        todayLabel: "本週",
+        isToday: isCur,
+        nextDisabled: range.week >= thisWeek,
+        onPrev: () => onChange({ mode: "week", week: addDays(range.week, -7) }),
+        onNext: () => {
+          const next = addDays(range.week, 7);
+          onChange({ mode: "week", week: next > thisWeek ? thisWeek : next });
+        },
+        onToday: () => onChange({ mode: "week", week: thisWeek }),
+      };
+    }
+    if (activeMode === "month") {
+      const isCur = range.month === curMonth;
+      return {
+        unit: "month" as const,
+        title: `${yy}年${mm}月`,
+        todayLabel: "本月",
+        isToday: isCur,
+        nextDisabled: range.month >= curMonth,
+        onPrev: () => onChange({ mode: "month", month: shiftReportMonth(range.month, -1) }),
+        onNext: () => {
+          const next = shiftReportMonth(range.month, 1);
+          if (next <= curMonth) onChange({ mode: "month", month: next });
+        },
+        onToday: () => onChange({ mode: "month", month: curMonth }),
+      };
+    }
+    const isCur = range.year === curYear;
+    return {
+      unit: "year" as const,
+      title: `${range.year}年`,
+      todayLabel: "今年",
+      isToday: isCur,
+      nextDisabled: range.year >= curYear,
+      onPrev: () => onChange({ mode: "year", year: shiftReportYear(range.year, -1) }),
+      onNext: () => {
+        const next = shiftReportYear(range.year, 1);
+        if (next <= curYear) onChange({ mode: "year", year: next });
+      },
+      onToday: () => onChange({ mode: "year", year: curYear }),
+    };
+  }, [activeMode, range, today, thisWeek, curMonth, curYear, yy, mm, onChange]);
 
   return (
     <div className="ns-rp-period">
       <Tabs
         items={PERIOD_TABS}
-        value={period.mode}
+        value={activeMode}
         onChange={selectMode}
         size={mobile ? undefined : "md"}
         scroll
@@ -643,30 +734,46 @@ export function ReportPeriodControls({
         className="ns-rp-days"
       />
 
-      {period.mode === "month" && (
+      {activeMode !== "custom" ? (
         <div className="ns-rp-period-sub">
           <DateNav
-            unit="month"
-            title={`${yy}年${mm}月`}
-            isToday={range.month === curMonth}
-            todayLabel="本月"
-            nextDisabled={range.month >= curMonth}
-            onPrev={() => onChange({ mode: "month", month: shiftReportMonth(range.month, -1) })}
-            onNext={() => {
-              const next = shiftReportMonth(range.month, 1);
-              if (next <= curMonth) onChange({ mode: "month", month: next });
-            }}
-            onToday={() => onChange({ mode: "month", month: curMonth })}
+            unit={navConfig.unit}
+            title={navConfig.title}
+            isToday={navConfig.isToday}
+            todayLabel={navConfig.todayLabel}
+            nextDisabled={navConfig.nextDisabled}
+            onPrev={navConfig.onPrev}
+            onNext={navConfig.onNext}
+            onToday={navConfig.onToday}
+            onTitle={(el) => setJumpAnchor(el)}
+            titleExpanded={jumpAnchor !== null}
           />
-          <span className="ns-rp-period-span">
-            {shortDayKey(range.from)} – {shortDayKey(range.to)}
-          </span>
+          {activeMode !== "day" && (
+            <span className="ns-rp-period-span">
+              {shortDayKey(range.from)} – {shortDayKey(range.to)}
+            </span>
+          )}
         </div>
-      )}
-
-      {period.mode === "custom" && (
+      ) : (
         <div className="ns-rp-period-sub is-custom">
-          <span className="ns-rp-period-lbl">區間</span>
+          <div className="ns-rp-period-presets">
+            <button
+              type="button"
+              className={"chip ns-chip" + (isPreset7 ? " is-on" : "")}
+              aria-pressed={isPreset7}
+              onClick={() => onChange({ mode: "custom", customFrom: preset7From, customTo: today })}
+            >
+              近 7 天
+            </button>
+            <button
+              type="button"
+              className={"chip ns-chip" + (isPreset30 ? " is-on" : "")}
+              aria-pressed={isPreset30}
+              onClick={() => onChange({ mode: "custom", customFrom: preset30From, customTo: today })}
+            >
+              近 30 天
+            </button>
+          </div>
           <button
             ref={fromBtnRef}
             type="button"
@@ -694,26 +801,69 @@ export function ReportPeriodControls({
             <IconCalendar size={13} />
             <span>迄 {range.to}</span>
           </button>
-          <div className="ns-rp-period-presets">
-            <button
-              type="button"
-              className="chip ns-chip"
-              onClick={() => onChange({ mode: "custom", customFrom: addDays(today, -13), customTo: today })}
-            >
-              近 14 天
-            </button>
-            <button
-              type="button"
-              className="chip ns-chip"
-              onClick={() => onChange({ mode: "custom", customFrom: addDays(today, -89), customTo: today })}
-            >
-              近 90 天
-            </button>
-          </div>
         </div>
       )}
 
-      {pickSide === "from" &&
+      {jumpAnchor !== null && activeMode === "day" && (
+        <PeriodJump
+          unit="day"
+          anchor={jumpAnchor}
+          value={range.day}
+          today={today}
+          maxDate={today}
+          onPickDay={(d) => onChange({ mode: "day", day: d })}
+          onClose={() => setJumpAnchor(null)}
+          shell={shell}
+          backId="report.period.jump"
+        />
+      )}
+      {jumpAnchor !== null && activeMode === "week" && (
+        <PeriodJump
+          unit="week"
+          anchor={jumpAnchor}
+          value={range.week}
+          today={today}
+          weekStart={weekStart}
+          maxDate={today}
+          onPickWeek={(wk) => onChange({ mode: "week", week: wk })}
+          onToday={() => onChange({ mode: "week", week: thisWeek })}
+          onClose={() => setJumpAnchor(null)}
+          shell={shell}
+          backId="report.period.jump"
+        />
+      )}
+      {jumpAnchor !== null && activeMode === "month" && (
+        <PeriodJump
+          unit="month"
+          anchor={jumpAnchor}
+          value={range.month}
+          currentMonth={curMonth}
+          today={today}
+          maxMonth={curMonth}
+          onPickMonth={(ym) => onChange({ mode: "month", month: ym })}
+          onToday={() => onChange({ mode: "month", month: curMonth })}
+          onClose={() => setJumpAnchor(null)}
+          shell={shell}
+          backId="report.period.jump"
+        />
+      )}
+      {jumpAnchor !== null && activeMode === "year" && (
+        <PeriodJump
+          unit="year"
+          anchor={jumpAnchor}
+          value={Number(range.year)}
+          currentYear={Number(curYear)}
+          maxYear={Number(curYear)}
+          onPickYear={(y) => onChange({ mode: "year", year: String(y).padStart(4, "0") })}
+          onToday={() => onChange({ mode: "year", year: curYear })}
+          onClose={() => setJumpAnchor(null)}
+          shell={shell}
+          backId="report.period.jump"
+        />
+      )}
+
+      {activeMode === "custom" &&
+        pickSide === "from" &&
         (mobile ? (
           <MobileDatePicker
             title="選擇起始日"
@@ -746,7 +896,8 @@ export function ReportPeriodControls({
           />
         ))}
 
-      {pickSide === "to" &&
+      {activeMode === "custom" &&
+        pickSide === "to" &&
         (mobile ? (
           <MobileDatePicker
             title="選擇結束日"

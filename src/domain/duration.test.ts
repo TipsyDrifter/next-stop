@@ -11,12 +11,16 @@ import {
   MATRIX_BASE_HOURS,
   MATRIX_EXT_HOURS,
   MATRIX_MINUTES,
+  applyHourSlotTyping,
+  applyMinuteSlotTyping,
   composeMatrixHour,
   composeMatrixMinute,
   formatDurationShort,
   normalizeDurationText,
   parseDurationInput,
+  parseHourMinuteSlots,
   splitDurationMatrix,
+  splitHourMinuteSlots,
 } from "./duration.ts";
 
 describe("normalizeDurationText：全形與空白正規化", () => {
@@ -154,5 +158,31 @@ describe("formatDurationShort 與雙排矩陣拆解／組合", () => {
     // allowNull=false 時保底正數分鐘
     assert.equal(composeMatrixHour(60, 0, { allowNull: false }), 15);
     assert.equal(composeMatrixMinute(30, 0, { allowNull: false }), 15);
+  });
+
+  test("v1.40 時／分雙數字格拆解、四碼連敲跳格（0010 → 0h 10m）與單格直敲", () => {
+    assert.deepEqual(splitHourMinuteSlots(null), { hText: "", mText: "" });
+    assert.deepEqual(splitHourMinuteSlots(10), { hText: "0", mText: "10" });
+    assert.deepEqual(splitHourMinuteSlots(90), { hText: "1", mText: "30" });
+
+    // 連敲 0 -> 00 自動觸發 jumpToMin，後續 10 落入分格
+    const k1 = applyHourSlotTyping("0");
+    assert.deepEqual(k1, { hText: "0", spillMin: null, jumpToMin: false });
+    const k2 = applyHourSlotTyping("00");
+    assert.deepEqual(k2, { hText: "00", spillMin: null, jumpToMin: true });
+    assert.equal(parseHourMinuteSlots("00", "10"), 10);
+    assert.equal(parseHourMinuteSlots("01", "30"), 90);
+
+    // 一次貼上 0010 / 0130 / 130 自動拆入時與分
+    assert.deepEqual(applyHourSlotTyping("0010"), { hText: "00", spillMin: "10", jumpToMin: true });
+    assert.deepEqual(applyHourSlotTyping("130"), { hText: "1", spillMin: "30", jumpToMin: true });
+    assert.deepEqual(applyMinuteSlotTyping("0145"), { hSpill: "01", mText: "45" });
+
+    // 單填分鐘（免補 00）與單填小時
+    assert.equal(parseHourMinuteSlots("", "25"), 25);
+    assert.equal(parseHourMinuteSlots("2", ""), 120);
+    assert.equal(parseHourMinuteSlots("", ""), null);
+    assert.equal(parseHourMinuteSlots("00", "00"), null);
+    assert.equal(parseHourMinuteSlots("1", "75"), undefined);
   });
 });

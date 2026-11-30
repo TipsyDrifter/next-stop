@@ -95,30 +95,12 @@ function stampName(name: string): string {
 /** 麵包屑第一段「路線圖」的 id（回路線一覽；丁 D-主-243） */
 const OVERVIEW_CRUMB = "#overview";
 
-/** 新增入口的選單上限（視覺規範 §2.4：一層 ≤7 項）＝幹線最多 6 條＋「新增幹線」 */
-const ADD_MENU_LINES = 6;
-
 /**
- * 頁首工具列第二格「＋ 路線 ▾」的選單（UI 丙-3 B1）：每條幹線一項「新增路線到「X」」＋虛線＋「新增幹線」；
- * 都走 uiStore.openRouteDialog（＝書封「＋ 路線／＋ 幹線」同一個對話框）。目前路線所屬的幹線排第一；
- * 幹線超過 6 條時只列前 6 條（其餘從書封該幹線底下的「＋ 路線」進）。
+ * 單一路線內頁右上角「＋ 新增 ▾」選單（v1.40 D-1.40-1 收斂純淨化）：
+ * 只保留本路線內的 3 個項目——車票、列車、支線（主題），移除跨路線「新增路線到…」與「新增幹線」
+ * （新增路線與幹線在左欄書封與路線總覽皆有專屬入口）。
  */
-function addMenuItems(lines: NodeRow[], currentLineId: string | null): PopMenuItem[] {
-  const open = useUiStore.getState().openRouteDialog;
-  const ordered = [...lines.filter((l) => l.id === currentLineId), ...lines.filter((l) => l.id !== currentLineId)];
-  return [
-    ...ordered.slice(0, ADD_MENU_LINES).map(
-      (l): PopMenuItem => ({ key: `route:${l.id}`, label: `新增路線到「${l.name}」`, onSelect: () => open({ lineId: l.id, editId: null }) }),
-    ),
-    { key: "line", label: "新增幹線", cut: lines.length > 0, onSelect: () => open({ lineId: null, editId: null }) },
-  ];
-}
-
-/**
- * 頁首「＋ 新增 ▾」的整份選單（回饋甲 D-主-128）：新增列車／新增車票＋（撕線）路線與幹線（addMenuItems）。
- * 做成陣列＝之後加「支線」只要插一項。
- */
-function newMenuItems(o: {
+export function newMenuItems(o: {
   addTrain: PopMenuItem["onSelect"];
   addTicket: PopMenuItem["onSelect"];
   /** 丁 D-主-249：新增支線（主題） */
@@ -129,19 +111,13 @@ function newMenuItems(o: {
   trainWhy: string | null;
   /** 這條路線已收進車庫＝為什麼不能發券（O-3）；在跑＝null */
   parkedWhy: string | null;
-  lines: NodeRow[];
-  currentLineId: string | null;
 }): PopMenuItem[] {
-  const routeItems = addMenuItems(o.lines, o.currentLineId);
-  if (routeItems.length) routeItems[0] = { ...routeItems[0], cut: true };
   const trainWhy = o.parkedWhy ?? o.trainWhy;
   const branchWhy = o.parkedWhy ?? o.branchWhy;
   return [
-    // 丁 D-主-249：三種各附一句用途（設計題丙題五：把三種的差別寫在入口上）；車庫裡的路線三種都淡掉（③ O-3）
-    { key: "train", label: "列車", hint: "一件要做的事，可拆成車廂與車票", disabled: !!trainWhy, why: trainWhy ?? undefined, onSelect: o.addTrain },
     { key: "ticket", label: "車票", hint: "最小的待辦", disabled: !!o.parkedWhy, why: o.parkedWhy ?? undefined, onSelect: o.addTicket },
+    { key: "train", label: "列車", hint: "一件要做的事，可拆成車廂與車票", disabled: !!trainWhy, why: trainWhy ?? undefined, onSelect: o.addTrain },
     { key: "branch", label: "支線（主題）", hint: "裝相關事項的主題，沒有日期", disabled: !!branchWhy, why: branchWhy ?? undefined, onSelect: o.addBranch },
-    ...routeItems,
   ];
 }
 
@@ -255,8 +231,6 @@ export function Outline() {
   const setQuickJumpOpen = useUiStore((s) => s.setQuickJumpOpen);
   const stations = useNodeStore((s) => s.stations);
   const serials = useNodeStore((s) => s.serials);
-  // 「＋ 路線 ▾」只列還在跑的幹線（車庫與回顧 D-主-206 #16）
-  const lines = useNodeStore((s) => s.liveLines);
   const showLoading = useDelayedFlag(c.loading, 200);
   const doy = dayOfYear();
   // 丁 D-主-243：眉標一律是麵包屑「路線圖 › 路線名」（聚焦時延伸到節點）；「路線圖」＝回路線一覽
@@ -585,7 +559,7 @@ export function Outline() {
             add={{
               label: "新增",
               haspopup: true,
-              title: "新增列車、車票、路線或幹線",
+              title: "新增車票、列車或支線",
               onClick: (e) => {
                 const el = e.currentTarget;
                 setAddAnchor((cur) => (cur ? null : el));
@@ -644,7 +618,7 @@ export function Outline() {
           <PopMenu
             anchor={addAnchor}
             overline={{ zh: "新增", latin: "New" }}
-            label="新增列車、車票、路線或幹線"
+            label="新增車票、列車或支線"
             items={newMenuItems({
               addTrain,
               addTicket,
@@ -656,8 +630,6 @@ export function Outline() {
               branchWhy: c.zoom && c.zoom.kind !== "branch" ? `${KIND_LABEL[c.zoom.kind]}裡不能放支線` : null,
               trainWhy: topMakesTrain ? null : `${c.zoom ? KIND_LABEL[c.zoom.kind] : "這裡"}裡不能再放列車——用「新增車票」`,
               parkedWhy: c.parked ? PARKED_ADD_WHY : null,
-              lines,
-              currentLineId: c.route?.line_id ?? null,
             })}
             onClose={() => setAddAnchor(null)}
           />

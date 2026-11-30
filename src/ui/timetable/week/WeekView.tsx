@@ -14,15 +14,16 @@
  *   待確認 ⇒ 其實到幾點（longRun）、運行中 ⇒ 不開面板（同軸：toast「運行中」那句）、其餘 ⇒ 改一塊（edit）。
  * - 點空白：`openSheet({ kind: "fill", start, end })`（那段空白的起訖；未來的部分 segmentsOfDay 已夾到現在）。
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHotkeyRevision } from "../../shell/useHotkeyRevision";
 import { blockMarker, TT_TEXT, useTimetableStore, type TimetableView } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
 import { useUiStore } from "../../../store/uiStore";
 import { shiftPeriod } from "../../../domain/timetableStats";
 import { weekStartKey } from "../../../domain/timetable";
-import { addDays } from "../../../lib/date";
+import { addDays, todayKey } from "../../../lib/date";
 import { DateNav } from "../../common/DateNav";
+import { PeriodJump } from "../../common/periodJump/PeriodJump";
 import { DnTitle } from "../parts/DateNavTitle";
 import { useNow } from "../useNow";
 import { WeekGrid, type WeekBlockItem } from "./WeekGrid";
@@ -63,8 +64,10 @@ export function WeekView({ shell }: { shell: "desktop" | "mobile" }) {
   const weekFollow = useTimetableStatsStore((s) => s.weekFollow);
   const error = useTimetableStatsStore((s) => s.error);
   const weekStart = useUiStore((s) => s.weekStart);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
   const openSheet = useTimetableStore((s) => s.openSheet);
   const now = useNow(60_000);
+  const [jumpAnchor, setJumpAnchor] = useState<HTMLElement | null>(null);
   const T = TT_TEXT.weekUi;
   const isDesk = shell === "desktop";
 
@@ -86,19 +89,19 @@ export function WeekView({ shell }: { shell: "desktop" | "mobile" }) {
     else st.checkDay();
   }, [now]);
 
+  const today = week?.todayKey ?? todayKey(dayStartHour, new Date(now));
   const key = week?.key ?? weekKey;
   const isCurrent = week ? week.isCurrent : weekFollow;
   const tag = isCurrent
     ? T.tagThisWeek
-    : week && week.todayKey && key === shiftPeriod("week", weekStartKey(week.todayKey, weekStart), -1, weekStart)
+    : key === shiftPeriod("week", weekStartKey(today, weekStart), -1, weekStart)
       ? T.tagLastWeek
       : null;
 
   return (
     <section className={"ns-tt-week" + (isDesk ? " is-desk" : "")} aria-label={T.tagThisWeek}>
       <div className="ns-tt-week-bar ns-washi-strip">
-        {/* UI 丙-4 D9：‹ 週 › ＋「回到本週」膠囊換共用 DateNav（「今天」chip＝回到本週，同行程表週視圖）。
-            動作＝鍵盤 ←／→／T 的同一支 weekStep／weekToCurrent；已在本週 › 停用、chip 原地不動 */}
+        {/* UI 丙-4 D9 ＋ v1.40 D-1.40-3：‹ 週 › ＋「回到本週」膠囊換共用 DateNav，點標題彈出精準選週 */}
         <DateNav
           className="ns-tt-dnav"
           unit="week"
@@ -111,6 +114,8 @@ export function WeekView({ shell }: { shell: "desktop" | "mobile" }) {
             if (!isCurrent) useTimetableStatsStore.getState().weekToCurrent();
           }}
           isToday={isCurrent}
+          onTitle={(el) => setJumpAnchor(el)}
+          titleExpanded={jumpAnchor !== null}
         />
         <span className="ns-tt-week-legend" aria-hidden="true">
           <i className="is-pend" />
@@ -135,6 +140,21 @@ export function WeekView({ shell }: { shell: "desktop" | "mobile" }) {
       )}
 
       <p className="ns-tt-week-foot">{T.foot(isDesk)}</p>
+      {jumpAnchor !== null && (
+        <PeriodJump
+          unit="week"
+          anchor={jumpAnchor}
+          value={key}
+          today={today}
+          weekStart={weekStart}
+          maxDate={today}
+          onPickWeek={(wk) => useTimetableStatsStore.getState().setWeekKey(wk)}
+          onToday={() => useTimetableStatsStore.getState().weekToCurrent()}
+          onClose={() => setJumpAnchor(null)}
+          shell={shell}
+          backId="timetable.weekJump"
+        />
+      )}
     </section>
   );
 }

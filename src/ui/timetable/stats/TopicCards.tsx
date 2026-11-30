@@ -13,7 +13,7 @@ import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
 import { EmptyState } from "../../common/EmptyState";
 import { IconDots, IconPlus } from "../../common/icons";
 import { PopMenu, type PopMenuItem } from "../../common/PopMenu";
-import { mdw, periodName, scopeText, useCatById, useTagNameOf } from "./format";
+import { md, mdw, periodName, scopeText, useCatById, useTagNameOf } from "./format";
 import { Delta } from "./parts";
 
 const pad2 = (h: number): string => String(h).padStart(2, "0");
@@ -122,18 +122,21 @@ function TopicCard({
   );
 
   const topicTodayRow = v.days.find((d) => d.isToday);
-  const pn = periodName(
-    v.period,
-    v.key,
-    topicTodayRow?.dateKey ?? v.key,
-    v.effectiveDayStartHour,
-    ws,
-  );
+  const pn =
+    v.mode === "custom"
+      ? { name: v.key === v.endKey ? mdw(v.key) : `${md(v.key)}–${md(v.endKey)}`, tag: "" }
+      : periodName(
+          v.mode,
+          v.key,
+          topicTodayRow?.dateKey ?? v.key,
+          v.effectiveDayStartHour,
+          ws,
+        );
 
-  const avgLabel = v.period === "day" ? "近7日均" : "日均";
-  const avgVal = v.period === "day" ? v.trendAvgDayMs : v.avgDayMs;
+  const avgLabel = v.isMultiDay ? "日均" : "近7日均";
+  const avgVal = v.isMultiDay ? v.avgDayMs : v.trendAvgDayMs;
   const maxDayMs = Math.max(1, ...v.days.map((d) => d.ms));
-  const detailRows = v.period === "month" ? v.days.filter((d) => !d.future || d.ms > 0) : v.days;
+  const detailRows = v.mode === "month" || v.mode === "year" || v.mode === "custom" ? v.days.filter((d) => !d.future || d.ms > 0) : v.days;
 
   if (v.emptyScope && topic.categoryIds.length === 0) {
     return (
@@ -190,6 +193,9 @@ function TopicCard({
           <div className="ns-tt-topic-secondary">
             <span className="ns-tt-topic-avg ns-tt-num">
               {avgLabel} {fmtDur(avgVal)}
+              {v.isMultiDay && v.isOngoingPartial && (
+                <small className="ns-tt-topic-avg-note">（按已過 {v.elapsedDays} 日計）</small>
+              )}
             </span>
             <span className="ns-tt-topic-dl ns-tt-num">
               <Delta ms={v.totalMs - v.prevMs} prevMs={v.prevMs} showTitle={desktop} inert />

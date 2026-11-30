@@ -18,14 +18,24 @@ import { isUnder, keyOf } from "./tags.ts";
 import { MASK_STARS, formatDisplayMoney, moneyText } from "./ticket.ts";
 import { slicePreparedTime, topFourCats, type ReportPreparedSpan } from "./reportTime.ts";
 
-/* ═══════════ 期間與跨模組篩選型別（v1.33 3A-2） ═══════════ */
+/* ═══════════ 期間與跨模組篩選型別（v1.33 3A-2 ＋ v1.40 D-1.40-4 五段大一統） ═══════════ */
 
-export type ReportPeriodMode = "today" | "7d" | "30d" | "month" | "custom";
+/** 現役五段期間模式：日 ｜ 週 ｜ 月 ｜ 年 ｜ 自訂 */
+export type ReportPeriodMode = "day" | "week" | "month" | "year" | "custom";
+/** 舊版持久化／呼叫端相容別名 */
+export type ReportLegacyPeriodMode = "today" | "7d" | "30d";
+export type ReportPeriodModeInput = ReportPeriodMode | ReportLegacyPeriodMode;
 
 export interface ReportPeriodSpec {
-  mode: ReportPeriodMode;
+  mode: ReportPeriodModeInput;
+  /** mode === "day" 時的 YYYY-MM-DD（省略＝today） */
+  day?: string;
+  /** mode === "week" 時的週首 YYYY-MM-DD（省略＝today 所在本週） */
+  week?: string;
   /** mode === "month" 時的 YYYY-MM（省略＝today 所在月份） */
   month?: string;
+  /** mode === "year" 時的 YYYY（省略＝today 所在年份） */
+  year?: string;
   /** mode === "custom" 時的起日 YYYY-MM-DD */
   customFrom?: string;
   /** mode === "custom" 時的迄日 YYYY-MM-DD */
@@ -36,7 +46,13 @@ export interface ResolvedReportRange {
   mode: ReportPeriodMode;
   from: string;
   to: string;
+  day: string;
+  week: string;
   month: string;
+  year: string;
+  prevFrom: string;
+  prevTo: string;
+  cmpLabel: string;
   label: string;
 }
 
@@ -512,12 +528,21 @@ export interface OperationReport {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_RE = /^\d{4}-\d{2}$/;
+const YEAR_RE = /^\d{4}$/;
 
 function isValidDateKey(s: string | undefined | null): s is string {
   if (!s || !DATE_RE.test(s)) return false;
   const [y, m, d] = s.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function reportDaySpan(from: string, to: string): number {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  const d0 = Math.floor(Date.UTC(fy, fm - 1, fd) / 86_400_000);
+  const d1 = Math.floor(Date.UTC(ty, tm - 1, td) / 86_400_000);
+  return Math.max(1, d1 - d0 + 1);
 }
 
 export function monthLastDay(ym: string): string {
@@ -531,78 +556,260 @@ export function shiftReportMonth(ym: string, delta: number): string {
   const total = y * 12 + (m - 1) + delta;
   const ny = Math.floor(total / 12);
   const nm = (total % 12) + 1;
-  return `${ny}-${String(nm).padStart(2, "0")}`;
+  return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}`;
 }
 
-/** 解析彈性期間設定為明確的 `[from, to]` 營業日區間（迄日不超過 `today`） */
-export function resolveReportRange(today: string, spec: ReportPeriodSpec): ResolvedReportRange {
+export function shiftReportYear(yr: string, delta: number): string {
+  const ny = Number(yr) + delta;
+  return String(Math.max(1970, Math.min(9999, ny))).padStart(4, "0");
+}
+
+/** 解析五段彈性期間設定（含舊版 today/7d/30d 向下相容）為明確的 `[from, to]` 營業日區間（迄日不超過 `today`） */
+export function resolveReportRange(today: string, spec: ReportPeriodSpec, weekStart: 0 | 1 = 1): ResolvedReportRange {
   const curMonth = today.slice(0, 7);
+  const curYear = today.slice(0, 4);
+  const thisWeek = weekStartOf(today, weekStart);
+  const fmt = (k: string) => `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`;
+
   switch (spec.mode) {
     case "today":
-      return { mode: "today", from: today, to: today, month: curMonth, label: "今日" };
-    case "7d":
-      return { mode: "7d", from: addDays(today, -6), to: today, month: curMonth, label: "近 7 天" };
-    case "30d":
-      return { mode: "30d", from: addDays(today, -29), to: today, month: curMonth, label: "近 30 天" };
+    case "day": {
+      const d = spec.mode === "today" ? today : isValidDateKey(spec.day) && spec.day <= today ? spec.day : today;
+      const prev = addDays(d, -1);
+      const label =
+        d === today
+          ? "今日"
+          : d === addDays(today, -1)
+            ? "昨日"
+            : `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`;
+      return {
+        mode: "day",
+        from: d,
+        to: d,
+        day: d,
+        week: weekStartOf(d, weekStart),
+        month: d.slice(0, 7),
+        year: d.slice(0, 4),
+        prevFrom: prev,
+        prevTo: prev,
+        cmpLabel: d === today ? "比昨天" : "比前一日",
+        label,
+      };
+    }
+    case "week": {
+      const rawWk = isValidDateKey(spec.week) ? weekStartOf(spec.week, weekStart) : thisWeek;
+      const wk = rawWk <= thisWeek ? rawWk : thisWeek;
+      const wkEnd = addDays(wk, 6);
+      const to = wkEnd > today ? today : wkEnd;
+      const span = reportDaySpan(wk, to);
+      const prevFrom = addDays(wk, -7);
+      const prevTo = addDays(prevFrom, span - 1);
+      const ongoing = wk === thisWeek && to < wkEnd;
+      const label =
+        wk === thisWeek
+          ? "本週"
+          : wk === addDays(thisWeek, -7)
+            ? "上週"
+            : `${fmt(wk)} – ${fmt(wkEnd)}`;
+      return {
+        mode: "week",
+        from: wk,
+        to,
+        day: to,
+        week: wk,
+        month: to.slice(0, 7),
+        year: to.slice(0, 4),
+        prevFrom,
+        prevTo,
+        cmpLabel: ongoing ? "比上週同期" : "比上週",
+        label,
+      };
+    }
     case "month": {
       const m = spec.month && MONTH_RE.test(spec.month) && spec.month <= curMonth ? spec.month : curMonth;
       const from = `${m}-01`;
       const last = monthLastDay(m);
-      const to = m === curMonth && today < last ? today : last;
+      const ongoing = m === curMonth && today < last;
+      const to = ongoing ? today : last;
+      const span = reportDaySpan(from, to);
+      const pm = shiftReportMonth(m, -1);
+      const pLast = monthLastDay(pm);
+      const prevFrom = `${pm}-01`;
+      const candPrevTo = addDays(prevFrom, span - 1);
+      const prevTo = ongoing ? (candPrevTo <= pLast ? candPrevTo : pLast) : pLast;
       const [yy, mm] = m.split("-").map(Number);
-      return { mode: "month", from, to, month: m, label: `${yy}年${mm}月` };
+      return {
+        mode: "month",
+        from,
+        to,
+        day: to,
+        week: weekStartOf(to, weekStart),
+        month: m,
+        year: m.slice(0, 4),
+        prevFrom,
+        prevTo,
+        cmpLabel: ongoing ? "比上月同期" : "比上月",
+        label: `${yy}年${mm}月`,
+      };
     }
+    case "year": {
+      const y = spec.year && YEAR_RE.test(spec.year) && spec.year <= curYear ? spec.year : curYear;
+      const from = `${y}-01-01`;
+      const last = `${y}-12-31`;
+      const ongoing = y === curYear && today < last;
+      const to = ongoing ? today : last;
+      const span = reportDaySpan(from, to);
+      const py = shiftReportYear(y, -1);
+      const pLast = `${py}-12-31`;
+      const prevFrom = `${py}-01-01`;
+      const candPrevTo = addDays(prevFrom, span - 1);
+      const prevTo = ongoing ? (candPrevTo <= pLast ? candPrevTo : pLast) : pLast;
+      return {
+        mode: "year",
+        from,
+        to,
+        day: to,
+        week: weekStartOf(to, weekStart),
+        month: to.slice(0, 7),
+        year: y,
+        prevFrom,
+        prevTo,
+        cmpLabel: ongoing ? "比去年同期" : "比去年",
+        label: `${y}年`,
+      };
+    }
+    case "7d":
+    case "30d":
     case "custom": {
-      let a = isValidDateKey(spec.customFrom) ? spec.customFrom : addDays(today, -13);
-      let b = isValidDateKey(spec.customTo) ? spec.customTo : today;
+      let a: string;
+      let b: string;
+      if (spec.mode === "7d") {
+        a = addDays(today, -6);
+        b = today;
+      } else if (spec.mode === "30d") {
+        a = addDays(today, -29);
+        b = today;
+      } else {
+        a = isValidDateKey(spec.customFrom) ? spec.customFrom : addDays(today, -6);
+        b = isValidDateKey(spec.customTo) ? spec.customTo : today;
+      }
       if (a > b) [a, b] = [b, a];
       if (b > today) b = today;
       if (a > b) a = b;
-      const fmt = (k: string) => `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`;
+      const span = reportDaySpan(a, b);
+      const prevFrom = addDays(a, -span);
+      const prevTo = addDays(a, -1);
+      const is7d = a === addDays(today, -6) && b === today;
+      const is30d = a === addDays(today, -29) && b === today;
+      const label = is7d ? "近 7 天" : is30d ? "近 30 天" : a === b ? fmt(a) : `${fmt(a)} – ${fmt(b)}`;
       return {
         mode: "custom",
         from: a,
         to: b,
+        day: b,
+        week: weekStartOf(b, weekStart),
         month: b.slice(0, 7),
-        label: a === b ? fmt(a) : `${fmt(a)} – ${fmt(b)}`,
+        year: b.slice(0, 4),
+        prevFrom,
+        prevTo,
+        cmpLabel: "比上一區間",
+        label,
       };
     }
   }
 }
 
-/** 計算要向資料層撈取的事實窗：同時涵蓋上方「今天 vs 上週」卡片、近 30 天預設與當前自選區間（含前一週比較緩衝） */
-export function reportFetchWindow(today: string, weekStart: 0 | 1, range: { from: string; to: string }): { from: string; to: string } {
+/** 計算要向資料層撈取的事實窗：同時涵蓋上方「今天 vs 上週」卡片、近 30 天預設與當前自選區間（含前期比較緩衝） */
+export function reportFetchWindow(
+  today: string,
+  weekStart: 0 | 1,
+  range: { from: string; to: string; prevFrom?: string },
+): { from: string; to: string } {
   const baseFrom = factsFrom(today);
-  const rangeBufFrom = addDays(weekStartOf(range.from, weekStart), -7);
+  const weekBufFrom = addDays(weekStartOf(range.from, weekStart), -7);
+  const prevFloor = range.prevFrom && range.prevFrom < weekBufFrom ? range.prevFrom : weekBufFrom;
   return {
-    from: rangeBufFrom < baseFrom ? rangeBufFrom : baseFrom,
+    from: prevFloor < baseFrom ? prevFloor : baseFrom,
     to: range.to > today ? range.to : today,
   };
 }
 
-/** 本機記憶期間模式的編解碼（相容舊版 `"7"`／`"30"` 字串） */
-export function parseReportPeriodPref(raw: string | null | undefined, today: string): ReportPeriodSpec {
-  if (!raw) return { mode: "7d" };
-  if (raw === "30") return { mode: "30d" };
-  if (raw === "7") return { mode: "7d" };
+/**
+ * 本機記憶期間模式的編解碼（v1.40 D-1.40-4 向下相容遷移）：
+ * - 舊 `"today"` 自動轉為 `"day"` 且錨點為今日
+ * - 舊 `"7"` / `"7d"` 自動轉為 `"custom"` 近 7 天 `[today - 6d, today]`
+ * - 舊 `"30"` / `"30d"` 自動轉為 `"custom"` 近 30 天 `[today - 29d, today]`
+ */
+export function parseReportPeriodPref(
+  raw: string | null | undefined,
+  today: string,
+  weekStart: 0 | 1 = 1,
+): ReportPeriodSpec {
+  if (!raw) return { mode: "week" };
+  if (raw === "30") return { mode: "custom", customFrom: addDays(today, -29), customTo: today };
+  if (raw === "7") return { mode: "custom", customFrom: addDays(today, -6), customTo: today };
   try {
     const o = JSON.parse(raw) as Partial<ReportPeriodSpec>;
-    if (!o || typeof o !== "object") return { mode: "7d" };
-    if (o.mode === "today" || o.mode === "7d" || o.mode === "30d") return { mode: o.mode };
-    if (o.mode === "month") return { mode: "month", month: today.slice(0, 7) };
+    if (!o || typeof o !== "object") return { mode: "week" };
+    if (o.mode === "today") return { mode: "day", day: today };
+    if (o.mode === "7d") return { mode: "custom", customFrom: addDays(today, -6), customTo: today };
+    if (o.mode === "30d") return { mode: "custom", customFrom: addDays(today, -29), customTo: today };
+    if (o.mode === "day") {
+      const d = isValidDateKey(o.day) && o.day <= today ? o.day : today;
+      return { mode: "day", day: d };
+    }
+    if (o.mode === "week") {
+      const thisWk = weekStartOf(today, weekStart);
+      const wk = isValidDateKey(o.week) ? weekStartOf(o.week, weekStart) : thisWk;
+      return { mode: "week", week: wk <= thisWk ? wk : thisWk };
+    }
+    if (o.mode === "month") {
+      const curMonth = today.slice(0, 7);
+      const m = o.month && MONTH_RE.test(o.month) && o.month <= curMonth ? o.month : curMonth;
+      return { mode: "month", month: m };
+    }
+    if (o.mode === "year") {
+      const curYear = today.slice(0, 4);
+      const y = o.year && YEAR_RE.test(o.year) && o.year <= curYear ? o.year : curYear;
+      return { mode: "year", year: y };
+    }
     if (o.mode === "custom") {
-      const r = resolveReportRange(today, { mode: "custom", customFrom: o.customFrom, customTo: o.customTo });
+      const r = resolveReportRange(today, { mode: "custom", customFrom: o.customFrom, customTo: o.customTo }, weekStart);
       return { mode: "custom", customFrom: r.from, customTo: r.to };
     }
-    return { mode: "7d" };
+    return { mode: "week" };
   } catch {
-    return { mode: "7d" };
+    return { mode: "week" };
   }
 }
 
-export function serializeReportPeriodPref(spec: ReportPeriodSpec): string {
+export function serializeReportPeriodPref(spec: ReportPeriodSpec, today?: string, weekStart: 0 | 1 = 1): string {
   if (spec.mode === "custom") {
     return JSON.stringify({ mode: "custom", customFrom: spec.customFrom, customTo: spec.customTo });
+  }
+  if (spec.mode === "7d" && today) {
+    return JSON.stringify({ mode: "custom", customFrom: addDays(today, -6), customTo: today });
+  }
+  if (spec.mode === "30d" && today) {
+    return JSON.stringify({ mode: "custom", customFrom: addDays(today, -29), customTo: today });
+  }
+  if (spec.mode === "today") {
+    return JSON.stringify({ mode: "day" });
+  }
+  if (spec.mode === "day") {
+    return JSON.stringify(today && spec.day === today ? { mode: "day" } : { mode: "day", day: spec.day });
+  }
+  if (spec.mode === "week") {
+    const isCur = today ? (!spec.week || weekStartOf(spec.week, weekStart) === weekStartOf(today, weekStart)) : !spec.week;
+    return JSON.stringify(isCur ? { mode: "week" } : { mode: "week", week: spec.week });
+  }
+  if (spec.mode === "month") {
+    const isCur = today ? (!spec.month || spec.month === today.slice(0, 7)) : !spec.month;
+    return JSON.stringify(isCur ? { mode: "month" } : { mode: "month", month: spec.month });
+  }
+  if (spec.mode === "year") {
+    const isCur = today ? (!spec.year || spec.year === today.slice(0, 4)) : !spec.year;
+    return JSON.stringify(isCur ? { mode: "year" } : { mode: "year", year: spec.year });
   }
   return JSON.stringify({ mode: spec.mode });
 }
@@ -757,7 +964,7 @@ function wallClockOfIso(iso: string): string {
 export function buildOperationReport(f: ReportFacts, now: number): OperationReport {
   const { today, dayStartHour: h } = f;
   const spec: ReportPeriodSpec = f.period ?? { mode: f.days === 30 ? "30d" : "7d" };
-  const range = resolveReportRange(today, spec);
+  const range = resolveReportRange(today, spec, f.weekStart);
   const filter = f.filter;
   const filterActive = isReportFilterActive(filter);
   const floor = f.loadedFrom ?? factsFrom(today);
@@ -964,8 +1171,28 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
   const rows: ReportRow[] = [];
   const thisWeek = weekStartOf(today, f.weekStart);
 
-  if (range.mode === "today") {
-    rows.push(dayRow(today));
+  if (range.mode === "day") {
+    rows.push(dayRow(range.from));
+    if (spec.mode !== "today") {
+      const cur = sumOf(range.from, range.to);
+      const prev = sumOf(range.prevFrom, range.prevTo);
+      if (cur && prev) {
+        rows.push({
+          kind: "sum",
+          which: "period",
+          weekOf: range.from,
+          reference: false,
+          ...cur,
+          cmp: {
+            seals: cur.seals - prev.seals,
+            timeMs: diff(cur.timeMs, prev.timeMs),
+            spent: diff(cur.spent, prev.spent),
+            notes: diff(cur.notes, prev.notes),
+          },
+          cmpLabel: range.cmpLabel,
+        });
+      }
+    }
   } else {
     let cursor = range.to;
     while (cursor >= range.from) {
@@ -997,21 +1224,30 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
       cursor = addDays(groupStart, -1);
     }
 
-    if (range.mode === "7d") {
+    if (spec.mode === "7d" || (range.mode === "custom" && range.from === addDays(today, -6) && range.to === today)) {
       const lw = addDays(thisWeek, -7);
       const ref = sumOf(lw, addDays(lw, 6));
       if (ref) rows.push({ kind: "sum", which: "last", weekOf: lw, reference: true, ...ref, cmp: null, cmpLabel: null });
-    } else if ((range.mode === "month" || range.mode === "custom") && range.from < range.to) {
+    }
+    if ((range.mode === "month" || range.mode === "year" || range.mode === "custom") && range.from < range.to && spec.mode !== "7d" && spec.mode !== "30d") {
       const totalCur = sumOf(range.from, range.to);
       if (totalCur) {
+        const totalPrev = sumOf(range.prevFrom, range.prevTo);
         rows.push({
           kind: "sum",
           which: "period",
           weekOf: range.from,
           reference: false,
           ...totalCur,
-          cmp: null,
-          cmpLabel: null,
+          cmp: totalPrev
+            ? {
+                seals: totalCur.seals - totalPrev.seals,
+                timeMs: diff(totalCur.timeMs, totalPrev.timeMs),
+                spent: diff(totalCur.spent, totalPrev.spent),
+                notes: diff(totalCur.notes, totalPrev.notes),
+              }
+            : null,
+          cmpLabel: totalPrev ? range.cmpLabel : null,
         });
       }
     }

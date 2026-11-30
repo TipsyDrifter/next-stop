@@ -27,7 +27,7 @@
 import { create } from "zustand";
 import { timetableRepo } from "../data/timetableRepository";
 import { nodeRepo, settingsRepo } from "../data";
-import { todayKey } from "../lib/date";
+import { addDays, todayKey } from "../lib/date";
 import { blockThresholdOf, isoOf } from "../domain/timetable";
 import { taskEstimateOf } from "../domain/timetableLink";
 import {
@@ -38,8 +38,10 @@ import {
   buildStatTopics,
   buildStats,
   buildWeek,
+  customPeriodWindows,
   dayRolledOver,
   goalsFromMs,
+  normalizeCustomStatsRange,
   parseGoal,
   parseStatTopic,
   periodWindow,
@@ -47,7 +49,7 @@ import {
   routeKeyOf,
   routesChanged,
   staleNodeIds,
-  statsFromMs,
+  statsFromMsForMode,
   stepView,
   toStatsSpan,
   topicsEndMs,
@@ -63,6 +65,8 @@ import {
   type StatsResult,
   type StatsSortBy,
   type StatsSpan,
+  type TimetableStatsMode,
+  type TimetableStatsStepMode,
   type WeekResult,
 } from "../domain/timetableStats";
 import { EMPTY_TAG_MAPS, blockTags, tagMapsOf, tagShareRows, type TimetableTagMaps } from "../domain/timetableTags";
@@ -73,6 +77,7 @@ import { useTagStore } from "./tagStore";
 import { useUiStore } from "./uiStore";
 
 export type {
+  CustomStatsRange,
   Goal,
   GoalView,
   RouteTreeNode,
@@ -81,6 +86,8 @@ export type {
   StatsResult,
   StatsSortBy,
   StatsTagRow,
+  TimetableStatsMode,
+  TimetableStatsStepMode,
   WeekResult,
 } from "../domain/timetableStats";
 
@@ -113,7 +120,13 @@ export interface GoalNodeName {
 }
 
 export interface StatsState {
+  /** 舊三段別名（供 navHistoryStore / timetableStore 向下相容） */
   period: StatsPeriod;
+  /** v1.40 D-1.40-4：五段期間模式（日｜週｜月｜年｜自訂） */
+  mode: TimetableStatsMode;
+  /** `mode === "custom"` 時的自訂區間起迄日（含頭含尾，`YYYY-MM-DD`） */
+  customFrom: string;
+  customTo: string;
   /** 正在看的期的第一天（依目前週起點／日界線對齊過；followCurrent 時每次重算都會跟著今天）。**顯示用**，別拿它當「看哪一期」的依據 */
   key: string;
   /** 正在看的期的參考日（那一期裡的某一天；翻期時設成新那期的第一天）。設定改了不會動它——`key` 由它重新對齊 */
@@ -148,8 +161,12 @@ export interface StatsState {
   /** 目標綁定的支線／列車／車廂／車票節點 id → 名字與種類 */
   goalNodeNames: Record<string, GoalNodeName>;
 
-  setPeriod(p: StatsPeriod): void;
-  /** 翻期：+1 下一期、−1 上一期；不能翻到未來（到本期就停） */
+  setPeriod(p: TimetableStatsMode): void;
+  /** 精準跳到某日／週／月／年（夾在不超過本期） */
+  jumpTo(targetKey: string): void;
+  /** 設定自訂區間並切入 `custom` 模式 */
+  setCustomRange(from: string, to: string): void;
+  /** 翻期：+1 下一期、−1 上一期；不能翻到未來（到本期就停；custom 時安全無動作） */
   step(delta: number): void;
   toCurrent(): void;
   /** 字串＝分類 id（③ 的舊呼叫法，讀成 `{kind:"cat"}`）；null＝取消 */
@@ -160,6 +177,8 @@ export interface StatsState {
   setSortBy(v: StatsSortBy): void;
   weekStep(delta: number): void;
   weekToCurrent(): void;
+  /** 週視圖精準跳到指定週（夾在不超過本週） */
+  setWeekKey(weekStartKey: string): void;
   /** 統計頁掛上／需要重算時叫；叫了就算「開著」。回傳的 promise 在這一輪（含合併進來的重算）算完時 resolve */
   load(): Promise<void>;
   /** 週視圖同上 */
@@ -185,9 +204,14 @@ let goalSpansCache: { rev: number; today: string; from: number; spans: StatsSpan
 
 const uiNow = () => useUiStore.getState();
 
-function currentKeyOf(p: StatsPeriod): string {
+function currentKeyOf(p: TimetableStatsStepMode): string {
   const { dayStartHour: h, weekStart } = uiNow();
   return periodWindow(p, todayKey(h, new Date()), h, weekStart).key;
+}
+
+function currentTodayKey(): string {
+  const { dayStartHour: h } = uiNow();
+  return todayKey(h, new Date());
 }
 
 function currentWeekKey(): string {
@@ -253,6 +277,15 @@ async function restoreSortByOnce(): Promise<void> {
   }
 }
 
+let periodTouched = false;
+
+function serializePeriodPref(mode: TimetableStatsMode, customFrom: string, customTo: string): string {
+  if (mode === "custom") {
+    return JSON.stringify({ mode: "custom", from: customFrom, to: customTo });
+  }
+  return mode;
+}
+
 async function restorePeriodOnce(): Promise<void> {
   void restoreShareByOnce();
   void restoreSortByOnce();
@@ -260,12 +293,37 @@ async function restorePeriodOnce(): Promise<void> {
   periodRestored = true;
   try {
     const raw = await settingsRepo.get(storageKey());
-    if (raw === "day" || raw === "week" || raw === "month") {
-      const s = useTimetableStatsStore.getState();
-      if (raw !== s.period) {
-        const { dayStartHour: h, weekStart } = uiNow();
-        useTimetableStatsStore.setState({ period: raw, key: resolveViewKey(raw, s.followCurrent, s.ref, todayKey(h, new Date()), h, weekStart) });
+    if (periodTouched || !raw) return;
+    const s = useTimetableStatsStore.getState();
+    const { dayStartHour: h, weekStart } = uiNow();
+    const today = todayKey(h, new Date());
+    if (raw === "day" || raw === "week" || raw === "month" || raw === "year") {
+      if (raw !== s.mode) {
+        useTimetableStatsStore.setState({
+          mode: raw,
+          period: raw === "year" ? s.period : raw,
+          key: resolveViewKey(raw, s.followCurrent, s.ref, today, h, weekStart),
+        });
       }
+      return;
+    }
+    if (raw === "custom" || raw.startsWith("{")) {
+      let from = addDays(today, -6);
+      let to = today;
+      if (raw.startsWith("{")) {
+        const parsed = JSON.parse(raw) as { mode?: unknown; from?: unknown; to?: unknown };
+        if (parsed.mode !== "custom") return;
+        if (typeof parsed.from === "string") from = parsed.from;
+        if (typeof parsed.to === "string") to = parsed.to;
+      }
+      const norm = normalizeCustomStatsRange({ from, to }, today);
+      useTimetableStatsStore.setState({
+        mode: "custom",
+        customFrom: norm.from,
+        customTo: norm.to,
+        key: norm.from,
+        followCurrent: false,
+      });
     }
   } catch {
     /* 本機鍵讀不到就用預設（週） */
@@ -509,10 +567,11 @@ async function computeStats(): Promise<void> {
   if (!tt.ready) return; // 起手分類與第一次 refresh 還沒好：等 ready／rev 變了再來（訂閱會叫）
   const st = useTimetableStatsStore.getState();
   const { dayStartHour: h, weekStart } = uiNow();
-  const { period, followCurrent: follow, ref } = st;
+  const { mode, period, followCurrent: follow, ref, customFrom, customTo } = st;
   const now = Date.now();
   const today = todayKey(h, new Date(now));
-  const key = resolveViewKey(period, follow, ref, today, h, weekStart);
+  const normCustom = mode === "custom" ? normalizeCustomStatsRange({ from: customFrom, to: customTo }, today) : undefined;
+  const key = mode === "custom" ? normCustom!.from : resolveViewKey(mode, follow, ref, today, h, weekStart);
   useTimetableStatsStore.setState({ loading: true });
   try {
     const [goalRows, topicRows] = await Promise.all([
@@ -532,11 +591,14 @@ async function computeStats(): Promise<void> {
     const activeTopics = allTopics.filter((t) => !t.archived);
     const archivedTopics = allTopics.filter((t) => t.archived);
 
-    const baseFrom = statsFromMs(period, key, h, weekStart);
-    const topicFrom = topicsFromMs(activeTopics, period, follow, ref, now, h, weekStart);
+    const baseFrom = statsFromMsForMode(mode, key, h, weekStart, normCustom, today);
+    const topicFrom = topicsFromMs(activeTopics, mode, follow, ref, now, h, weekStart, normCustom);
     const from = topicFrom !== null ? Math.min(baseFrom, topicFrom) : baseFrom;
-    const win = periodWindow(period, key, h, weekStart);
-    const topicEnd = topicsEndMs(activeTopics, period, follow, ref, now, h, weekStart);
+    const win =
+      mode === "custom"
+        ? customPeriodWindows(normCustom!, now, h).cur
+        : periodWindow(mode, key, h, weekStart);
+    const topicEnd = topicsEndMs(activeTopics, mode, follow, ref, now, h, weekStart, normCustom);
     const queryEnd = Math.max(now, win.end, topicEnd ?? 0);
     const fromIso = isoOf(from);
     const c = statsBlocksCache;
@@ -586,6 +648,8 @@ async function computeStats(): Promise<void> {
       cats,
       goals: active,
       period,
+      mode,
+      customRange: normCustom,
       key,
       now,
       h,
@@ -617,6 +681,8 @@ async function computeStats(): Promise<void> {
     });
     const topics = buildStatTopics(activeTopics, tagged, cats, {
       period,
+      mode,
+      customRange: normCustom,
       followCurrent: follow,
       ref,
       now,
@@ -631,7 +697,21 @@ async function computeStats(): Promise<void> {
     const routeNames = await routeNamesOf(result, goalLinks.extraRouteIds);
     // 算的期間使用者又換了期 ⇒ 這份作廢（下一趟已經排好；沒排下一趟〔例如已 release〕就把 loading 放下）
     const cur = useTimetableStatsStore.getState();
-    if (viewChangedSince({ period, follow, key }, { period: cur.period, follow: cur.followCurrent, ref: cur.ref }, today, h, weekStart)) {
+    if (
+      viewChangedSince(
+        { period: mode, follow, key, customTo: normCustom?.to },
+        {
+          period: cur.mode,
+          follow: cur.followCurrent,
+          ref: cur.ref,
+          customFrom: cur.customFrom,
+          customTo: cur.customTo,
+        },
+        today,
+        h,
+        weekStart,
+      )
+    ) {
       if (!statsDirty) useTimetableStatsStore.setState({ loading: false });
       return;
     }
@@ -727,6 +807,9 @@ function reloadOpen(): void {
 
 export const useTimetableStatsStore = create<StatsState>((set, get) => ({
   period: "week",
+  mode: "week",
+  customFrom: addDays(currentTodayKey(), -6),
+  customTo: currentTodayKey(),
   key: currentKeyOf("week"),
   ref: currentKeyOf("week"),
   followCurrent: true,
@@ -750,22 +833,73 @@ export const useTimetableStatsStore = create<StatsState>((set, get) => ({
   goalNodeNames: {},
 
   setPeriod(p) {
+    periodTouched = true;
     const s = get();
-    if (p === s.period) return;
+    if (p === s.mode) return;
     const { dayStartHour: h, weekStart } = uiNow();
+    const today = todayKey(h, new Date());
+    if (p === "custom") {
+      const norm = normalizeCustomStatsRange({ from: s.customFrom, to: s.customTo }, today);
+      set({
+        mode: "custom",
+        customFrom: norm.from,
+        customTo: norm.to,
+        key: norm.from,
+        followCurrent: false,
+        ...filterPatch(null),
+      });
+      void settingsRepo.set(storageKey(), serializePeriodPref("custom", norm.from, norm.to)).catch(() => undefined);
+      if (attached.stats) void runStats();
+      return;
+    }
     const curKey = currentKeyOf(p);
     // 停在本期就跟著今天；翻到過去某一期的，換成「包含那一天」的新期（參考日不動）。
     // 沒開著（已 release）也照改——下次 load() 會依這個狀態重算
-    const key = resolveViewKey(p, s.followCurrent, s.ref, todayKey(h, new Date()), h, weekStart);
-    set({ period: p, key, followCurrent: key === curKey, ...filterPatch(null) });
-    void settingsRepo.set(storageKey(), p).catch(() => undefined);
+    const key = resolveViewKey(p, s.followCurrent, s.ref, today, h, weekStart);
+    const nextPeriod: StatsPeriod = p === "year" ? s.period : p;
+    set({ mode: p, period: nextPeriod, key, followCurrent: key === curKey, ...filterPatch(null) });
+    void settingsRepo.set(storageKey(), serializePeriodPref(p, s.customFrom, s.customTo)).catch(() => undefined);
+    if (attached.stats) void runStats();
+  },
+
+  jumpTo(targetKey) {
+    const s = get();
+    if (s.mode === "custom") return;
+    const { dayStartHour: h, weekStart } = uiNow();
+    const today = todayKey(h, new Date());
+    const curKey = periodWindow(s.mode, today, h, weekStart).key;
+    const aligned = periodWindow(s.mode, targetKey, h, weekStart).key;
+    const clamped = aligned > curKey ? curKey : aligned;
+    const nextFollow = clamped === curKey;
+    if (clamped === s.key && nextFollow === s.followCurrent) return;
+    set({ key: clamped, ref: clamped, followCurrent: nextFollow });
+    if (attached.stats) void runStats();
+  },
+
+  setCustomRange(from, to) {
+    periodTouched = true;
+    const { dayStartHour: h } = uiNow();
+    const today = todayKey(h, new Date());
+    const norm = normalizeCustomStatsRange({ from, to }, today);
+    const s = get();
+    if (s.mode === "custom" && s.customFrom === norm.from && s.customTo === norm.to) return;
+    set({
+      mode: "custom",
+      customFrom: norm.from,
+      customTo: norm.to,
+      key: norm.from,
+      followCurrent: false,
+      ...filterPatch(s.mode === "custom" ? s.filter : null),
+    });
+    void settingsRepo.set(storageKey(), serializePeriodPref("custom", norm.from, norm.to)).catch(() => undefined);
     if (attached.stats) void runStats();
   },
 
   step(delta) {
     const s = get();
+    if (s.mode === "custom") return;
     const { dayStartHour: h, weekStart } = uiNow();
-    const r = stepView(s.period, s.followCurrent, s.ref, todayKey(h, new Date()), delta, h, weekStart); // 未來的期不能翻
+    const r = stepView(s.mode, s.followCurrent, s.ref, todayKey(h, new Date()), delta, h, weekStart); // 未來的期不能翻
     if (!r) return;
     set({ key: r.key, ref: r.ref, followCurrent: r.follow });
     if (attached.stats) void runStats();
@@ -773,7 +907,8 @@ export const useTimetableStatsStore = create<StatsState>((set, get) => ({
 
   toCurrent() {
     const s = get();
-    const cur = currentKeyOf(s.period);
+    if (s.mode === "custom") return;
+    const cur = currentKeyOf(s.mode);
     set({ key: cur, ref: cur, followCurrent: true });
     if (attached.stats) void runStats();
   },
@@ -813,6 +948,19 @@ export const useTimetableStatsStore = create<StatsState>((set, get) => ({
   weekToCurrent() {
     const cur = currentWeekKey();
     set({ weekKey: cur, weekRef: cur, weekFollow: true });
+    if (attached.week) void runWeek();
+  },
+
+  setWeekKey(weekStartKey) {
+    const { dayStartHour: h, weekStart } = uiNow();
+    const today = todayKey(h, new Date());
+    const cur = periodWindow("week", today, h, weekStart).key;
+    const aligned = periodWindow("week", weekStartKey, h, weekStart).key;
+    const clamped = aligned > cur ? cur : aligned;
+    const nextFollow = clamped === cur;
+    const s = get();
+    if (clamped === s.weekKey && nextFollow === s.weekFollow) return;
+    set({ weekKey: clamped, weekRef: clamped, weekFollow: nextFollow });
     if (attached.week) void runWeek();
   },
 

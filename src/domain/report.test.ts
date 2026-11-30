@@ -204,34 +204,83 @@ function makeBaseFacts(overrides: Partial<ReportFacts> = {}): ReportFacts {
   };
 }
 
-describe("3A-2 彈性期間解析與本機記憶編解碼", () => {
-  test("resolveReportRange：今日、近 7 天、近 30 天、按月翻頁（當月夾至 today、過往月取整月）、自訂區間防呆", () => {
-    assert.deepEqual(resolveReportRange(TODAY, { mode: "today" }), {
-      mode: "today",
-      from: "2026-11-18",
-      to: "2026-11-18",
-      month: "2026-11",
-      label: "今日",
-    });
+describe("3A-2 ＆ v1.40 D-1.40-4 五段式期間解析（日／週／月／年／自訂）與舊版遷移", () => {
+  test("resolveReportRange：日（含歷史單日）、週、月、年、自訂（含舊 today/7d/30d 相容）與前期對比區間", () => {
+    const todayR = resolveReportRange(TODAY, { mode: "today" }, 1);
+    assert.equal(todayR.mode, "day");
+    assert.equal(todayR.from, "2026-11-18");
+    assert.equal(todayR.to, "2026-11-18");
+    assert.equal(todayR.prevFrom, "2026-11-17");
+    assert.equal(todayR.cmpLabel, "比昨天");
+    assert.equal(todayR.label, "今日");
+
+    // 歷史單日翻頁（不再鎖死今天）
+    const pastDay = resolveReportRange(TODAY, { mode: "day", day: "2026-11-10" }, 1);
+    assert.equal(pastDay.mode, "day");
+    assert.equal(pastDay.from, "2026-11-10");
+    assert.equal(pastDay.to, "2026-11-10");
+    assert.equal(pastDay.prevFrom, "2026-11-09");
+    assert.equal(pastDay.cmpLabel, "比前一日");
+    assert.equal(pastDay.label, "11月10日");
+
+    // 本週進行中（週三）：2026-11-16（一）～ 2026-11-18（三），對比上週同期 11-09 ～ 11-11
+    const curWk = resolveReportRange(TODAY, { mode: "week" }, 1);
+    assert.equal(curWk.mode, "week");
+    assert.equal(curWk.from, "2026-11-16");
+    assert.equal(curWk.to, "2026-11-18");
+    assert.equal(curWk.prevFrom, "2026-11-09");
+    assert.equal(curWk.prevTo, "2026-11-11");
+    assert.equal(curWk.cmpLabel, "比上週同期");
+
+    // 過往完整週：2026-11-09 ～ 2026-11-15，對比整週 11-02 ～ 11-08
+    const pastWk = resolveReportRange(TODAY, { mode: "week", week: "2026-11-12" }, 1);
+    assert.equal(pastWk.from, "2026-11-09");
+    assert.equal(pastWk.to, "2026-11-15");
+    assert.equal(pastWk.prevFrom, "2026-11-02");
+    assert.equal(pastWk.prevTo, "2026-11-08");
+    assert.equal(pastWk.cmpLabel, "比上週");
 
     const r7 = resolveReportRange(TODAY, { mode: "7d" });
+    assert.equal(r7.mode, "custom");
     assert.equal(r7.from, "2026-11-12");
     assert.equal(r7.to, "2026-11-18");
+    assert.equal(r7.label, "近 7 天");
 
     const r30 = resolveReportRange(TODAY, { mode: "30d" });
+    assert.equal(r30.mode, "custom");
     assert.equal(r30.from, "2026-10-20");
     assert.equal(r30.to, "2026-11-18");
+    assert.equal(r30.label, "近 30 天");
 
     const curM = resolveReportRange(TODAY, { mode: "month", month: "2026-11" });
     assert.equal(curM.from, "2026-11-01");
     assert.equal(curM.to, "2026-11-18");
+    assert.equal(curM.prevFrom, "2026-10-01");
+    assert.equal(curM.prevTo, "2026-10-18");
+    assert.equal(curM.cmpLabel, "比上月同期");
     assert.equal(curM.label, "2026年11月");
 
     const febLeap = resolveReportRange(TODAY, { mode: "month", month: "2024-02" });
     assert.equal(febLeap.from, "2024-02-01");
     assert.equal(febLeap.to, "2024-02-29");
+    assert.equal(febLeap.cmpLabel, "比上月");
 
-    // 起訖顛倒自動對調，超過 today 自動夾回 today
+    // 年模式：今年進行中對比去年同期，去年完整年對比前年
+    const curY = resolveReportRange(TODAY, { mode: "year", year: "2026" });
+    assert.equal(curY.from, "2026-01-01");
+    assert.equal(curY.to, "2026-11-18");
+    assert.equal(curY.prevFrom, "2025-01-01");
+    assert.equal(curY.prevTo, "2025-11-18");
+    assert.equal(curY.cmpLabel, "比去年同期");
+
+    const pastY = resolveReportRange(TODAY, { mode: "year", year: "2025" });
+    assert.equal(pastY.from, "2025-01-01");
+    assert.equal(pastY.to, "2025-12-31");
+    assert.equal(pastY.prevFrom, "2024-01-01");
+    assert.equal(pastY.prevTo, "2024-12-31");
+    assert.equal(pastY.cmpLabel, "比去年");
+
+    // 起訖顛倒自動對調，超過 today 自動夾回 today，等長前一區間比較
     const custom = resolveReportRange(TODAY, {
       mode: "custom",
       customFrom: "2026-12-05",
@@ -239,26 +288,53 @@ describe("3A-2 彈性期間解析與本機記憶編解碼", () => {
     });
     assert.equal(custom.from, "2026-11-01");
     assert.equal(custom.to, "2026-11-18");
+    assert.equal(custom.prevFrom, "2026-10-14");
+    assert.equal(custom.prevTo, "2026-10-31");
+    assert.equal(custom.cmpLabel, "比上一區間");
     assert.equal(custom.label, "11/1 – 11/18");
   });
 
-  test("shiftReportMonth 與 reportFetchWindow 跨年翻月及擴充撈取窗", () => {
+  test("shiftReportMonth 與 reportFetchWindow 跨年翻月及擴充撈取窗（含 prevFrom）", () => {
     assert.equal(shiftReportMonth("2026-01", -1), "2025-12");
     assert.equal(shiftReportMonth("2025-12", 1), "2026-01");
 
-    const win = reportFetchWindow(TODAY, 1, { from: "2026-08-01", to: "2026-08-31" });
-    // 2026-08-01 為週六，週一週首為 2026-07-27，再往前 7 天緩衝＝2026-07-20
-    assert.equal(win.from, "2026-07-20");
+    const win = reportFetchWindow(TODAY, 1, { from: "2026-08-01", to: "2026-08-31", prevFrom: "2026-07-01" });
+    assert.equal(win.from, "2026-07-01");
     assert.equal(win.to, TODAY);
   });
 
-  test("parseReportPeriodPref／serializeReportPeriodPref：相容舊版 7/30 並持久化期間模式", () => {
-    assert.deepEqual(parseReportPeriodPref(null, TODAY), { mode: "7d" });
-    assert.deepEqual(parseReportPeriodPref("30", TODAY), { mode: "30d" });
-    assert.deepEqual(parseReportPeriodPref("7", TODAY), { mode: "7d" });
+  test("parseReportPeriodPref／serializeReportPeriodPref：舊 today/7/7d/30/30d 無縫遷移至五段模式", () => {
+    assert.deepEqual(parseReportPeriodPref(null, TODAY), { mode: "week" });
+    assert.deepEqual(parseReportPeriodPref('{"mode":"today"}', TODAY), { mode: "day", day: TODAY });
+    assert.deepEqual(parseReportPeriodPref("7", TODAY), {
+      mode: "custom",
+      customFrom: "2026-11-12",
+      customTo: TODAY,
+    });
+    assert.deepEqual(parseReportPeriodPref('{"mode":"7d"}', TODAY), {
+      mode: "custom",
+      customFrom: "2026-11-12",
+      customTo: TODAY,
+    });
+    assert.deepEqual(parseReportPeriodPref("30", TODAY), {
+      mode: "custom",
+      customFrom: "2026-10-20",
+      customTo: TODAY,
+    });
+    assert.deepEqual(parseReportPeriodPref('{"mode":"30d"}', TODAY), {
+      mode: "custom",
+      customFrom: "2026-10-20",
+      customTo: TODAY,
+    });
 
-    const savedMonth = serializeReportPeriodPref({ mode: "month", month: "2026-09" });
-    assert.deepEqual(parseReportPeriodPref(savedMonth, TODAY), { mode: "month", month: "2026-11" });
+    const savedDay = serializeReportPeriodPref({ mode: "day", day: "2026-11-10" }, TODAY);
+    assert.deepEqual(parseReportPeriodPref(savedDay, TODAY), { mode: "day", day: "2026-11-10" });
+
+    const savedMonth = serializeReportPeriodPref({ mode: "month", month: "2026-09" }, TODAY);
+    assert.deepEqual(parseReportPeriodPref(savedMonth, TODAY), { mode: "month", month: "2026-09" });
+
+    const savedYear = serializeReportPeriodPref({ mode: "year", year: "2025" }, TODAY);
+    assert.deepEqual(parseReportPeriodPref(savedYear, TODAY), { mode: "year", year: "2025" });
 
     const savedCustom = serializeReportPeriodPref({
       mode: "custom",

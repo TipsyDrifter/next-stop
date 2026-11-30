@@ -28,15 +28,6 @@
 }
 .m-dt-fare.is-teiki { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .m-dt-fare.is-seat { border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-soft); }
-.m-dt-fare.is-pickable {
-  display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 2px 8px 2px 10px;
-  background: transparent; cursor: pointer; font-family: var(--font-body);
-  -webkit-tap-highlight-color: transparent;
-  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
-}
-.m-dt-fare.is-pickable:active { border-style: solid; border-color: var(--accent); background: var(--sel-bg); color: var(--accent); }
-.m-dt-fare.is-pickable:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
-.m-dt-fare-caret { font-size: 10px; letter-spacing: 0; opacity: .75; }
 
 /* 無框單行空概要（v1.36 D-1.36-6：點擊才展開多行） */
 .m-dt-note-add {
@@ -290,60 +281,91 @@
 }
 .m-dt-val > .num input:focus { border-bottom-color: var(--accent); }
 
-/* v1.31 D-1.31-4：結案印記（蓋済／途中下車）雙印章鈕＋一鍵復原列（44px 觸控目標、全語意 token） */
+/* ── v1.40 D-1.40-1：行車排程首列「票種」模型選擇器觸發器與 MSheet 選項 ── */
+.m-dt-fare-picker {
+  flex: 1 1 auto; min-width: 0; min-height: 40px; padding: 6px 12px;
+  display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer; text-align: left;
+  font-family: var(--font-body); color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.m-dt-fare-picker.is-teiki {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.m-dt-fare-picker.is-teiki .m-dt-fare-picker-name { color: var(--accent); }
+.m-dt-fare-picker.is-seat {
+  border-style: dashed; border-color: var(--color-dash);
+}
+.m-dt-fare-picker:active {
+  border-style: solid; border-color: var(--accent); background: var(--sel-bg);
+}
+.m-dt-fare-picker:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.m-dt-fare-picker-name {
+  flex: none; font-size: var(--fs-body); font-weight: 600; letter-spacing: .08em; color: var(--color-ink);
+}
+.m-dt-fare-picker-sub {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink-faint);
+}
+.m-dt-fare-picker-caret { flex: none; font-size: var(--fs-xs); color: var(--color-ink-faint); }
+
+.ns-msheet-item.m-dt-fare-opt.is-on { background: var(--sel-bg); }
+.m-dt-fare-opt-title { font-weight: 600; letter-spacing: .08em; color: var(--color-ink); }
+.ns-msheet-item.m-dt-fare-opt.is-on .m-dt-fare-opt-title { color: var(--sel-fg); }
+.m-dt-fare-opt-check { margin-left: auto; font-weight: 700; color: var(--sel-fg); }
+
+/* ── v1.40 D-1.40-1：統一單一圓形「( 検印 )」印鑑格＋副印記（44px 觸控目標、全語意 token） ── */
 .m-dt-seals-wrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
-.m-dt-seals-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
-.m-dt-seal-btn {
-  min-height: 44px; padding: 4px 10px;
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+.m-dt-unin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.m-dt-unin-stamp {
+  flex: none; width: 44px; min-height: 44px; margin-left: -4px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-soft);
+}
+.m-dt-unin-stamp:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.m-dt-unin-stamp:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.m-dt-unin-stamp:disabled { opacity: var(--disabled); cursor: not-allowed; }
+.m-dt-unin-stamp .m2-seal-done { margin: 0; }
+.m-dt-stamp-slot {
+  width: 36px; height: 36px; box-sizing: border-box;
+  display: grid; place-items: center;
+  border: 1.5px dashed var(--color-dash); border-radius: 50%;
+  font-family: var(--font-body); font-size: var(--fs-micro); letter-spacing: .12em; text-indent: .12em; line-height: 1;
+  color: var(--color-ink-faint);
+  transition: border-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.m-dt-unin-stamp:active:not(:disabled) .m-dt-stamp-slot {
+  border-color: var(--accent); color: var(--accent);
+}
+.m-dt-unin-acts {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto;
+}
+.m-dt-unin-act {
+  min-height: 38px; padding: 0 12px;
+  display: inline-flex; align-items: center; justify-content: center;
   border: 1px dashed var(--color-dash); border-radius: var(--radius-ctl);
   background: transparent; color: var(--color-ink-soft);
-  font-family: var(--font-body); font-size: var(--fs-body); letter-spacing: .08em;
+  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .08em; white-space: nowrap;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
-.m-dt-seal-btn:active:not(:disabled) { background: var(--hover-bg); border-color: var(--accent); }
-.m-dt-seal-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.m-dt-seal-btn:disabled { opacity: var(--disabled); cursor: not-allowed; }
-.m-dt-seal-mark {
-  flex: none; display: inline-grid; place-items: center; box-sizing: border-box;
-  font-family: var(--font-display); font-weight: 700; line-height: 1;
-  transition: transform var(--dur-fast) var(--ease-spring, var(--ease));
-}
-.m-dt-seal-mark.is-sumi {
-  width: 22px; height: 22px; border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--seal) 65%, transparent); color: var(--seal); font-size: 12px;
-}
-.m-dt-seal-mark.is-geshya {
-  min-height: 20px; padding: 1px 5px; border-radius: var(--radius-ctl);
-  border: 1.4px solid color-mix(in srgb, var(--stamp-ink) 65%, transparent); color: var(--stamp-ink); font-size: 10px; letter-spacing: .06em;
-}
-.m-dt-seal-btn.is-sumi.is-on {
-  border-style: solid; border-color: color-mix(in srgb, var(--seal) 55%, transparent);
-  background: color-mix(in srgb, var(--seal) 10%, transparent); color: var(--seal); font-weight: 600;
-}
-.m-dt-seal-btn.is-sumi.is-on .m-dt-seal-mark.is-sumi { border-color: var(--seal); transform: rotate(-8deg); }
-.m-dt-seal-btn.is-geshya.is-on {
-  border-style: solid; border-color: color-mix(in srgb, var(--stamp-ink) 55%, transparent);
+.m-dt-unin-act:active:not(:disabled) { background: var(--hover-bg); border-color: var(--accent); color: var(--color-ink); }
+.m-dt-unin-act:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.m-dt-unin-act:disabled { opacity: var(--disabled); cursor: not-allowed; }
+.m-dt-unin-act.is-on {
+  border-style: solid; border-color: color-mix(in srgb, var(--stamp-ink) 60%, transparent);
   background: var(--hover-bg); color: var(--color-ink); font-weight: 600;
 }
-.m-dt-seal-btn.is-geshya.is-on .m-dt-seal-mark.is-geshya { border-color: var(--stamp-ink); transform: rotate(-5deg); }
 @keyframes mDtSealIn {
   0% { transform: scale(1.36) rotate(2deg); opacity: .35; }
   65% { transform: scale(.95) rotate(-8deg); opacity: 1; }
   100% { transform: scale(1) rotate(-6deg); opacity: 1; }
 }
-.m-dt-seal-btn.is-fresh .m-dt-seal-mark { animation: mDtSealIn .28s var(--ease-spring, ease-out); }
 .m-dt-seals-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.m-dt-seal-restore {
-  min-height: 36px; padding: 0 8px;
-  border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
-  background: transparent; color: var(--accent);
-  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .06em;
-  cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.m-dt-seal-restore:active { background: var(--hover-bg); }
-.m-dt-seal-restore:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* ── v1.36 D-1.36-6：三段式大硬券區段標題與歸屬帶 ── */
 .m-dt-group.is-affil { border-top: 1px dashed var(--color-dash); }
@@ -356,34 +378,64 @@
 .m-dt-band-title::after { content: ""; flex: 1; height: 0; border-top: 1px dashed var(--color-dash); }
 .m-dt-due-row { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 
-/* ── v1.36 D-1.36-6：單行「時段與預估」漸進式揭露膠囊（手機） ── */
-.m-dt-sched-sum { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.m-dt-sched-pill {
-  width: 100%; min-height: 40px; padding: 6px 12px;
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+/* ── v1.40 D-1.40-2：手機「乘車日時」組合列（日期膠囊＋時刻膠囊＋展開起訖列） ── */
+.m-dt-dt-wrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 2px 0; }
+.m-dt-dt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.m-dt-datechip-wrap { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+.m-dt-datechip {
+  min-height: 38px; padding: 4px 10px;
+  display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
   background: transparent; cursor: pointer; text-align: left;
-  font-family: var(--font-body); font-size: var(--fs-body); letter-spacing: .03em; color: var(--color-ink);
+  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .03em; color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+.m-dt-datechip.is-empty {
+  border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-faint);
+}
+.m-dt-datechip:active { border-color: var(--accent); background: var(--hover-bg); }
+.m-dt-datechip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.m-dt-datechip-x.ns-iconbtn { width: 32px; height: 32px; flex: none; color: var(--color-ink-faint); }
+
+.m-dt-timechip {
+  min-height: 38px; padding: 4px 10px;
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer; text-align: left;
+  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .03em; color: var(--color-ink);
   -webkit-tap-highlight-color: transparent;
   transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
-.m-dt-sched-pill.has-val .m-dt-sched-text {
+.m-dt-timechip.has-val .m-dt-timechip-text {
   font-family: var(--font-latin); font-variant-numeric: tabular-nums; font-weight: 500;
 }
-.m-dt-sched-pill.is-empty {
-  border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-faint); font-size: var(--fs-sm);
+.m-dt-timechip.is-empty {
+  border-style: dashed; border-color: var(--color-dash); color: var(--color-ink-soft);
 }
-.m-dt-sched-pill:active { background: var(--hover-bg); border-color: var(--accent); }
-.m-dt-sched-pill.is-open {
-  border-style: solid; border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+.m-dt-timechip:active { border-color: var(--accent); background: var(--hover-bg); }
+.m-dt-timechip.is-open {
+  border-style: solid; border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--sel-bg); color: var(--sel-fg);
 }
-.m-dt-sched-pill:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.m-dt-sched-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-dt-sched-caret { flex: none; font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .06em; }
-.m-dt-sched-pill.is-open .m-dt-sched-caret { color: var(--sel-fg); }
-.m-dt-sched-body { padding: 4px 0 6px; }
-.m-dt-sched-edit-block { display: flex; flex-direction: column; gap: 10px; }
+.m-dt-timechip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.m-dt-timechip-caret { font-size: var(--fs-xs); color: var(--color-ink-faint); }
+.m-dt-timechip.is-open .m-dt-timechip-caret { color: var(--sel-fg); }
+.m-dt-span-drawer {
+  padding: 6px 8px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+}
+.m-dt-span-x.ns-iconbtn { width: 36px; height: 36px; flex: none; color: var(--color-ink-faint); }
+.m-dt-flex-hint { font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .04em; }
+.m-dt-add-slot-row { display: flex; align-items: center; }
+.m-dt-add-slot {
+  min-height: 32px; padding: 0 4px; border: 0; background: transparent; cursor: pointer;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .08em; color: var(--accent);
+  text-decoration: underline dotted; text-underline-offset: 3px;
+  -webkit-tap-highlight-color: transparent;
+}
+.m-dt-add-slot:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* ── v1.36 D-1.36-6：下半主段「直屬子車票清單」（手機 44px 觸控目標） ── */
 .m-dt-kids { padding: 4px 0 8px; }
@@ -461,6 +513,6 @@
 .m-dt-kids-in::placeholder { color: var(--color-ink-faint); }
 
 @media (prefers-reduced-motion: reduce) {
-  .m-dt-sec-body, .m-dt-seal-btn.is-fresh .m-dt-seal-mark, .m-dt-kid-stamp.is-fresh span { animation: none; }
-  .m-dt-mood span, .m-dt-caret, .m-dt-hmbtn, .m-dt-seal-btn, .m-dt-seal-mark, .m-dt-fare.is-pickable, .m-dt-sched-pill, .m-dt-kid-stamp span { transition: none; }
+  .m-dt-sec-body, .m-dt-kid-stamp.is-fresh span { animation: none; }
+  .m-dt-mood span, .m-dt-caret, .m-dt-hmbtn, .m-dt-unin-stamp, .m-dt-stamp-slot, .m-dt-unin-act, .m-dt-fare-picker, .m-dt-datechip, .m-dt-timechip, .m-dt-kid-stamp span { transition: none; }
 }

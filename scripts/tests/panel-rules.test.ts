@@ -300,3 +300,131 @@ test("v1.31 D-1.31-4：PROGRESS_OPTIONS 與 settlementViewOf 推進狀態／結�
   assert.deepEqual([retiredNoSeal.settled, retiredNoSeal.noSeal, retiredNoSeal.canStampDone], ["done", true, true]);
   assert.match(retiredNoSeal.retiredNote ?? "", /重新排班/);
 });
+
+test("v1.40 D-1.40-1：fareOptionsOf 模型選擇器三選項（乘車券／定期券／預留席）", () => {
+  const opts = P.fareOptionsOf("乘車券");
+  assert.deepEqual(
+    opts.map((o) => [o.mode, o.label, o.shortSub]),
+    [
+      ["plain", "乘車券", "一般單次待辦"],
+      ["teiki", "定期券", "自動重複排班"],
+      ["seat", "預留席", "虛線空位待入座"],
+    ],
+  );
+});
+
+test("v1.40 D-1.40-1：unifiedStampViewOf 上方合一検印——一般單次車票絕不出現運休，定期券支援本班検印／本班運休／途中下車", () => {
+  // 1. 一般單次車票：未完成、已完成、已途中下車
+  const plainTodo = P.unifiedStampViewOf(
+    { repeat_rule: null, is_placeholder: null, status: "todo", scheduled_on: "2026-10-26", completed_at: null },
+    undefined,
+  );
+  assert.equal(plainTodo.isTeiki, false);
+  assert.equal(plainTodo.showRunSuspend, false);
+  assert.equal(plainTodo.stamped, false);
+  assert.equal(plainTodo.stampDisabled, false);
+  assert.equal(plainTodo.statusNote, null);
+
+  const plainDone = P.unifiedStampViewOf(
+    { repeat_rule: null, is_placeholder: null, status: "done", scheduled_on: "2026-10-26", completed_at: "2026-10-26T09:00:00Z" },
+    undefined,
+  );
+  assert.equal(plainDone.showRunSuspend, false);
+  assert.equal(plainDone.stamped, true);
+  assert.equal(plainDone.statusNote, "已済");
+
+  const plainPaused = P.unifiedStampViewOf(
+    { repeat_rule: null, is_placeholder: 1, status: "paused", scheduled_on: "2026-10-26", completed_at: null },
+    undefined,
+  );
+  assert.equal(plainPaused.showRunSuspend, false);
+  assert.equal(plainPaused.paused, true);
+  assert.equal(plainPaused.stampDisabled, true);
+  assert.match(plainPaused.statusNote ?? "", /途中下車/);
+
+  // 2. 定期券：本班未完成、本班已済、本班運休、整張途中下車、整張退役
+  const teikiOpen = P.unifiedStampViewOf(
+    { repeat_rule: weekly, is_placeholder: null, status: "todo", scheduled_on: "2026-10-26", completed_at: null },
+    undefined,
+  );
+  assert.equal(teikiOpen.isTeiki, true);
+  assert.equal(teikiOpen.showRunSuspend, true);
+  assert.equal(teikiOpen.railDate, "2026-10-26");
+  assert.equal(teikiOpen.stamped, false);
+  assert.equal(teikiOpen.runSuspended, false);
+
+  const teikiRunDone = P.unifiedStampViewOf(
+    { repeat_rule: weekly, is_placeholder: null, status: "todo", scheduled_on: "2026-10-28", completed_at: null },
+    { id: "o1", due_on: "2026-10-26", status: "done" },
+  );
+  assert.equal(teikiRunDone.stamped, true);
+  assert.equal(teikiRunDone.railDate, "2026-10-26");
+  assert.equal(teikiRunDone.statusNote, "本班已済");
+
+  const teikiSkipped = P.unifiedStampViewOf(
+    { repeat_rule: weekly, is_placeholder: null, status: "todo", scheduled_on: "2026-10-28", completed_at: null },
+    { id: "o2", due_on: "2026-10-26", status: "skipped" },
+  );
+  assert.equal(teikiSkipped.runSuspended, true);
+  assert.equal(teikiSkipped.stamped, false);
+  assert.equal(teikiSkipped.statusNote, "本班已運休");
+
+  const teikiPaused = P.unifiedStampViewOf(
+    { repeat_rule: weekly, is_placeholder: null, status: "paused", scheduled_on: "2026-10-26", completed_at: null },
+    undefined,
+  );
+  assert.equal(teikiPaused.paused, true);
+  assert.equal(teikiPaused.stampDisabled, true);
+  assert.equal(teikiPaused.runSuspendDisabled, true);
+  assert.match(teikiPaused.statusNote ?? "", /整張定期券已途中下車/);
+
+  const teikiRetired = P.unifiedStampViewOf(
+    { repeat_rule: weekly, is_placeholder: null, status: "done", scheduled_on: null, completed_at: "2026-10-26T10:00:00Z" },
+    undefined,
+  );
+  assert.equal(teikiRetired.retired, true);
+  assert.equal(teikiRetired.stamped, true);
+  assert.equal(teikiRetired.stampDisabled, false);
+  assert.match(teikiRetired.retiredNote ?? "", /重新排班/);
+});
+
+test("v1.40 D-1.40-2：formatTimeTrigger 乘車日時與每班時刻觸發器文案", () => {
+  assert.deepEqual(P.formatTimeTrigger({ start: null, estimateMin: null }), { hasTime: false, text: "排時刻" });
+  assert.deepEqual(P.formatTimeTrigger({ start: null, estimateMin: 60, prefix: "每班" }), { hasTime: false, text: "排每班時刻" });
+  assert.deepEqual(P.formatTimeTrigger({ start: "14:00", estimateMin: null }), { hasTime: true, text: "14:00 発" });
+  assert.deepEqual(P.formatTimeTrigger({ start: "14:00", estimateMin: 90 }), { hasTime: true, text: "14:00–15:30" });
+  assert.deepEqual(P.formatTimeTrigger({ start: "08:00", estimateMin: 30, prefix: "每班" }), {
+    hasTime: true,
+    text: "每班 08:00–08:30",
+  });
+});
+
+test("v1.40 D-1.40-1 / D-1.40-2 雙端結構契約：唯讀角標、廢除分裂検印與 FareRow、路線內頁新增純淨化", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const taskFieldsSrc = stripComments(readFileSync(path.join(root, "src/ui/panel/TaskFields.tsx"), "utf8"));
+  const repeatSrc = stripComments(readFileSync(path.join(root, "src/ui/panel/RepeatRuleEditor.tsx"), "utf8"));
+  const mobileHostSrc = stripComments(readFileSync(path.join(root, "src/ui/mobile/detail/MobileDetailHost.tsx"), "utf8"));
+  const timeFieldSrc = stripComments(readFileSync(path.join(root, "src/ui/panel/TimeField.tsx"), "utf8"));
+  const outlineSrc = stripComments(readFileSync(path.join(root, "src/ui/outline/Outline.tsx"), "utf8"));
+
+  // 1. 票頭右上角恢復唯讀（移除 is-pickable）
+  assert.ok(!taskFieldsSrc.includes("is-pickable"), "桌機 NameBlock 右上角票種應為純唯讀角標");
+  assert.ok(!mobileHostSrc.includes("is-pickable"), "手機 Stub 右上角票種應為純唯讀角標");
+
+  // 2. 清理死碼 FareRow 與底部分裂的 TeikiStampRow / <SectionRule title="検印" />
+  assert.ok(!repeatSrc.includes("export function FareRow"), "RepeatRuleEditor 已移除死碼 FareRow");
+  assert.ok(!repeatSrc.includes('title="検印"'), "RepeatRuleEditor 已移除底部分裂的検印區段");
+  assert.ok(!repeatSrc.includes("TeikiStampRow"), "RepeatRuleEditor 已移除分裂的 TeikiStampRow");
+
+  // 3. TimeField.tsx 的 LengthField 使用單行可收合 DurationField
+  assert.ok(timeFieldSrc.includes("<DurationField"), "LengthField 應使用單行可收合 DurationField");
+
+  // 4. Outline.tsx 的 newMenuItems 不再混入跨路線「新增路線到…」與「新增幹線」
+  assert.ok(!outlineSrc.includes("function addMenuItems"), "Outline 內頁已移除跨路線 addMenuItems");
+  assert.ok(!outlineSrc.includes("新增路線到「"), "Outline 內頁新增選單不再出現『新增路線到…』");
+});
