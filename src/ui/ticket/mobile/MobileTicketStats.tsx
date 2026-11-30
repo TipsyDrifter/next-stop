@@ -9,7 +9,7 @@ import { isTicketAmountMasked, useTicketStore } from "../../../store/ticketStore
 import { useNodeStore } from "../../../store/nodeStore";
 import { useUiStore } from "../../../store/uiStore";
 import { todayKey } from "../../../lib/date";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import {
   MASK_STARS,
   UNCAT_EXPENSE_ID,
@@ -788,13 +788,7 @@ function Breakdown({ stats, dec, mainCode, masked }: { stats: StatsData; dec: nu
       const rt = routes.find((x) => x.id === r.key && x.deleted_at === null);
       return (
         <>
-          {rt ? (
-            <span className="roundel" aria-hidden style={roundelStyle(rt.color)}>
-              {rt.code ?? rt.name.slice(0, 1)}
-            </span>
-          ) : (
-            <span className="roundel is-empty" aria-hidden />
-          )}
+          <RouteRoundel route={rt ?? null} size={18} fallback="initial" emptyMode="blank" />
           <span className={"t" + (faint ? " is-faint" : "")}>{r.label}</span>
         </>
       );

@@ -114,7 +114,7 @@ export function MonthGrid() {
                       nodes={c.nodes}
                       routes={c.routes}
                       focusable={inRange && day === focusDay}
-                      open={c.popTarget?.day === day}
+                      open={c.openDayKey === day}
                       truncate
                       onOpen={(anchor) => c.openDay(day, anchor)}
                       onAdd={() => c.addOn(day)}
@@ -133,6 +133,15 @@ export function MonthGrid() {
                     const rangeText = seg.node.scheduled_on
                       ? formatDateRangeBadge(seg.node.scheduled_on, seg.node.scheduled_end)
                       : "";
+                    const timePrefix = seg.node.scheduled_time ?? null;
+                    const ribbonBadge = timePrefix
+                      ? seg.span >= 2 && rangeText
+                        ? `${timePrefix} · ${rangeText}`
+                        : timePrefix
+                      : seg.span >= 2
+                        ? rangeText
+                        : "";
+                    const titleRange = timePrefix && rangeText ? `${timePrefix} · ${rangeText}` : (rangeText || timePrefix || "");
                     const statusSuffix = seg.done ? "（已済）" : seg.paused ? "（途中下車）" : seg.late ? "（誤點）" : "";
                     const style: CssVars = {
                       gridColumn: `${seg.startCol + 1} / span ${seg.span}`,
@@ -153,8 +162,8 @@ export function MonthGrid() {
                           seg.late && "is-late",
                         )}
                         style={style}
-                        title={`${seg.node.name}（${rangeText}）${statusSuffix}`}
-                        aria-label={`多日行程：${seg.node.name}，${rangeText}${statusSuffix}`}
+                        title={`${seg.node.name}${titleRange ? `（${titleRange}）` : ""}${statusSuffix}`}
+                        aria-label={`多日行程：${seg.node.name}${titleRange ? `，${titleRange}` : ""}${statusSuffix}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           openTicketPanel(seg.nodeId);
@@ -166,9 +175,9 @@ export function MonthGrid() {
                           </span>
                         )}
                         <span className="cal-ribbon-name">{seg.node.name}</span>
-                        {seg.span >= 2 && rangeText && (
+                        {ribbonBadge && (
                           <span className="cal-ribbon-range" aria-hidden>
-                            {rangeText}
+                            {ribbonBadge}
                           </span>
                         )}
                         {seg.done && (

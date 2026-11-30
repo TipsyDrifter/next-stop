@@ -46,6 +46,7 @@ import { useUiStore } from "../../store/uiStore";
 import { lineCalendarMarks } from "../../lines/runtime";
 import type { LineId } from "../../lines/types";
 import { useScheduleUiStore } from "../schedule/scheduleUiStore";
+import { clearIfAny } from "../common/selection/desktopSelection";
 import type { CalendarKeyActions } from "./useCalendarKeyboard";
 import { useAimLanding } from "../search/aimLanding";
 
@@ -135,9 +136,14 @@ export interface CalendarControllerApi {
   selectedDay: string | null;
   selectDay(day: string | null): void;
 
+  /** 右側常駐「一日行路日頁」目前開啟的那一天（panelOpen && calendarDayPanel ? day : null） */
+  openDayKey: string | null;
+  /** 相容欄位（舊 DayPopover 已升格為右側常駐 CalendarDayPanel） */
   popTarget: CalendarDayTarget | null;
   openDay(day: string, anchor: HTMLElement | null, opts?: { draft?: boolean }): void;
   closeDay(): void;
+  /** 目前月／週格內可見車票的畫面順序（供 Ctrl/Shift 多選與 SelectionBar 全選共用） */
+  scheduleOrder: readonly string[];
   /** 格內「＋」：開那一天的浮層＋草稿列（錨＝那一格） */
   addOn(day: string): void;
   /** 頁首「＋ 車票」（月／週／時段）：開今天的浮層＋草稿列；今天不在目前區間就先回今天所在的月／週 */
@@ -265,8 +271,16 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
     setAnchor(day);
     setSelectedDay(null);
   });
-  const [popTarget, setPopTarget] = useState<CalendarDayTarget | null>(null);
-  const popSeq = useRef(0);
+  const panelOpen = useUiStore((s) => s.panelOpen);
+  const calendarDayPanel = useUiStore((s) => s.calendarDayPanel);
+  const openDayKey = panelOpen && calendarDayPanel ? calendarDayPanel.day : null;
+  const popTarget = useMemo<CalendarDayTarget | null>(
+    () =>
+      openDayKey && calendarDayPanel
+        ? { day: openDayKey, anchor: null, draft: calendarDayPanel.draft, seq: calendarDayPanel.seq }
+        : null,
+    [openDayKey, calendarDayPanel],
+  );
   /** 頁首「＋ 車票」要回到今天所在的月／週之後才開的那一天（格畫好、錨找得到才開） */
   const [pendingDraft, setPendingDraft] = useState<string | null>(null);
   const [tipTarget, setTipTarget] = useState<CalendarDayTarget | null>(null);
@@ -361,6 +375,22 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   const loaded = view !== "stream" && calendar.from === range.from && calendar.to === range.to;
   const empty = loaded && stats.total === 0 && stats.dues === 0;
 
+  const scheduleOrder = useMemo(() => {
+    if (view === "stream") return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const day of days) {
+      if (day < range.from || day > range.to) continue;
+      for (const e of byDate.entries[day] ?? []) {
+        if (!seen.has(e.node_id)) {
+          seen.add(e.node_id);
+          out.push(e.node_id);
+        }
+      }
+    }
+    return out;
+  }, [view, days, range.from, range.to, byDate.entries]);
+
   const routeOf = useCallback(
     (nodeId: string): NodeRow | undefined => {
       const rid = calendar.nodes[nodeId]?.route_id;
@@ -375,14 +405,16 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   const selectDay = useCallback((day: string | null) => setSelectedDay(day), []);
 
   const closeDay = useCallback(() => {
-    setPopTarget(null);
+    const ui = useUiStore.getState();
+    ui.closeCalendarDay();
+    ui.setPanelOpen(false);
     focusContainer();
   }, [focusContainer]);
 
-  const openDay = useCallback((day: string, el: HTMLElement | null, opts?: { draft?: boolean }) => {
-    setTipTarget(null); // 開浮層就收 tip（原型 :1147）
+  const openDay = useCallback((day: string, _el: HTMLElement | null, opts?: { draft?: boolean }) => {
+    setTipTarget(null);
     setSelectedDay(day);
-    setPopTarget({ day, anchor: el, draft: opts?.draft === true, seq: ++popSeq.current });
+    useUiStore.getState().openCalendarDay(day, opts);
   }, []);
 
   /** 那一天的格：共用 DayCell 的點擊面優先（它才是可聚焦、蓋滿整格的那顆），退回任何掛 data-day 的元素 */
@@ -406,7 +438,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   const hideTip = useCallback(() => setTipTarget(null), []);
 
   const openJump = useCallback((el: HTMLElement | null) => {
-    setPopTarget(null); // 跳轉卡與當日浮層互斥（兩張卡同時開會搶「點外關閉」）
     setTipTarget(null);
     setJump({ anchor: el });
   }, []);
@@ -421,7 +452,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
       if (next === view) return;
       // 記憶＝settings key calendar_view（r4）；`stream`、`time` 也記
       void setCalendarView(next);
-      setPopTarget(null);
       setTipTarget(null);
     },
     [view, setCalendarView],
@@ -432,7 +462,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
 
   const go = useCallback(
     (delta: number) => {
-      setPopTarget(null);
       setTipTarget(null);
       if (view === "stream") {
         requestScroll(addDays(focusDay ?? today, 7 * delta)); // ‹ › ＝ ±7 天
@@ -451,7 +480,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   const jumpTo = useCallback((year: number, month: number) => {
     const y = clamp(Math.round(year), YEAR_MIN, YEAR_MAX);
     const m = clamp(Math.round(month), 1, 12);
-    setPopTarget(null);
     setTipTarget(null);
     const first = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-01`;
     if (view === "stream") {
@@ -473,7 +501,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
         y === rawYear
           ? weekStartKey
           : `${String(y).padStart(4, "0")}${weekStartKey.slice(4)}`;
-      setPopTarget(null);
       setTipTarget(null);
       if (view === "stream") {
         requestScroll(target);
@@ -492,7 +519,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
    */
   const shiftMonths = useCallback(
     (months: number) => {
-      setPopTarget(null);
       setTipTarget(null);
       if (view === "stream") {
         const next = addMonths(monthStart(focusDay ?? today), months);
@@ -512,7 +538,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   );
 
   const goToday = useCallback(() => {
-    setPopTarget(null);
     setTipTarget(null);
     if (view === "stream") {
       requestScroll(today); // 捲回今天（不動 anchor、不選格）
@@ -531,13 +556,12 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
       return;
     }
     // 在別的月份／週：先回今天所在的月／週（P4），格畫好之後由下面的 effect 開
-    setPopTarget(null);
     setAnchor(today);
     setSelectedDay(today);
     setPendingDraft(today);
   }, [view, today, range.from, range.to, openDay, cellOf]);
 
-  // 回到今天的格畫好了（days 換成新區間）⇒ 開那一天的浮層＋草稿（錨找不到就置中落位）
+  // 回到今天的格畫好了（days 換成新區間）⇒ 開那一天的右側日頁＋草稿
   useEffect(() => {
     if (!pendingDraft) return;
     if (pendingDraft < range.from || pendingDraft > range.to) return; // 區間還沒換過來
@@ -585,7 +609,6 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
       // 月：落在新月的同一個日數（月底溢位由 addMonths 落 1 日→改取同日數保底）
       const day = view === "month" ? clampToMonth(next, Number(base.slice(8, 10))) : next;
       setSelectedDay(day);
-      setPopTarget(null);
       setTipTarget(null);
     },
     [cursorDay, view],
@@ -597,10 +620,22 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
   }, [cursorDay, cellOf, openDay]);
 
   const escape = useCallback(() => {
-    if (popTarget) closeDay();
-    else if (jump) closeJump(); // 小卡自己也攔 Esc（不冒泡）；這條是焦點在卡外時的收尾護欄
-    else if (tipTarget) hideTip();
-  }, [popTarget, closeDay, jump, closeJump, tipTarget, hideTip]);
+    if (clearIfAny("schedule")) return;
+    if (jump) {
+      closeJump();
+      return;
+    }
+    if (tipTarget) {
+      hideTip();
+      return;
+    }
+    const ui = useUiStore.getState();
+    if (ui.panelOpen && ui.selectedId && ui.calendarDayPanel) {
+      ui.select(null);
+      return;
+    }
+    if (ui.panelOpen) closeDay();
+  }, [jump, closeJump, tipTarget, hideTip, closeDay]);
 
   const keys: CalendarKeyActions = useMemo(
     () => ({
@@ -635,9 +670,7 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
     if (document.activeElement === document.body) containerRef.current?.focus();
   }, [containerRef]);
 
-  /* ───────── `?day=YYYY-MM-DD`：進頁直開該日的當日清單（dev／mock 專用，DEV_FLAGS） ─────────
-   * 只開一次（開完關掉就不再自己跳出來）；錨取那一格的元素，浮層才會落在格下方而不是視窗置中。
-   * effect 跑在子層 render 之後，格必定已在 DOM 裡。 */
+  /* ───────── `?day=YYYY-MM-DD`：進頁直開該日的當日清單（dev／mock 專用，DEV_FLAGS） ───────── */
   const devDayOpened = useRef(false);
   useEffect(() => {
     if (devDayOpened.current || !DEV_FLAGS.day) return;
@@ -659,9 +692,11 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
     today,
     selectedDay,
     selectDay,
+    openDayKey,
     popTarget,
     openDay,
     closeDay,
+    scheduleOrder,
     addOn,
     addTicket,
     cellOf,
@@ -681,8 +716,8 @@ export function useCalendarController(containerRef: RefObject<HTMLElement | null
     empty,
     marks,
     weekOrder,
-    // 覆蓋層開著＝格層鍵盤表整張停用只留 Esc（當日浮層／月年跳轉小卡各自吃自己的鍵）
-    blocked: popTarget !== null || jump !== null,
+    // 只有月／週快速跳轉小卡開著時停用格層鍵盤表；右側常駐 CalendarDayPanel 不阻擋格層方向鍵走訪
+    blocked: jump !== null,
     keys,
     focusContainer,
   };

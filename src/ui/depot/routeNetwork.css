@@ -55,8 +55,7 @@
 .ns-rn-term { fill: var(--ns-depot-dot); stroke: var(--color-ink); stroke-width: 2.2; }
 .ns-rn-termc { fill: var(--color-ink); }
 .ns-rn-bd { fill: var(--ns-depot-dot); stroke-width: 1.6; }
-.ns-rn-bdt { font-family: var(--font-latin); font-weight: 600; font-size: 10.5px; } /* 地圖專用：徽 */
-.ns-rn-bdt.long { font-size: 8.5px; } /* 地圖專用：三字代碼 */
+.ns-rn-bdt { font-family: var(--font-latin); font-optical-sizing: auto; font-weight: 700; font-size: 10.5px; } /* 地圖專用：正圓襯線番號章（字級由 svgRoundelFontProps 依 1~4 碼動態收斂） */
 .ns-rn-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-ui); letter-spacing: .08em; fill: var(--color-ink); }
 .ns-rn-sl { font-size: 10.5px; letter-spacing: .04em; fill: var(--color-ink-soft); } /* 地圖專用：站名 */
 .ns-rn-date { font-family: var(--font-latin); font-size: 10.5px; fill: var(--color-ink-soft); } /* 地圖專用：到站日 */

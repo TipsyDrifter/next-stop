@@ -108,6 +108,7 @@
   color: var(--color-book-ink); letter-spacing: 0;
 }
 .cover .roundel .dot { display: block; width: 9px; height: 9px; border-radius: 50%; }
+.cover .ns-roundel.is-filled.is-dot { border-color: color-mix(in srgb, var(--book-muted) 45%, transparent); }
 
 /* ⋯（幹線列／路線列共用；回饋乙起取代 ✎——「詳情…／編輯…」在 ⋯ 裡）：常駐淡態 --dim（規範法則 05、§3.1-1），
    列 hover／鍵盤聚焦轉實。常駐之後路線名不能再鑽到它底下：路線列右邊讓出 ⋯ 的寬。
@@ -209,7 +210,8 @@
   margin-left: auto; flex: none; font-family: var(--font-latin); font-size: var(--fs-xs); letter-spacing: .04em; color: var(--book-muted);
 }
 .cover .page-aux .roundel { width: 19px; height: 19px; font-size: 9px; } /* 字面值：頁務件的小圓牌（同 §2.9 圓牌微字） */
-.cover .page-aux .roundel.is-blank { border: 1px dashed color-mix(in srgb, var(--book-muted) 70%, transparent); }
+.cover .page-aux .roundel.is-blank,
+.cover .page-aux .ns-roundel.is-blank { border-color: color-mix(in srgb, var(--book-muted) 70%, transparent); color: var(--book-muted); }
 
 /* ─── 第三梯 v1.29（回饋筆記②）：側邊欄群組標題可點擊收合／展開 ─── */
 .cover .trunk-toggle {

@@ -17,7 +17,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import type { TodayRow } from "../../../data";
@@ -29,7 +28,7 @@ import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { placeBelow, useOutsideDismiss } from "../../common/anchorPop";
 import { EmptyState } from "../../common/EmptyState";
 import { MSheet } from "../../common/MSheet";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel as CommonRouteRoundel } from "../../common/RouteRoundel";
 import { useShell } from "../../mobile/useShell";
 import {
   flattenAttachTree,
@@ -67,7 +66,7 @@ export function useRouteById(): Record<string, NodeRow> {
   }, [routes]);
 }
 
-/** 路線圓牌：亮盤深字（顏色換算走核心的 roundelStyle）；沒代碼＝圓點；沒路線（臨時車票）＝虛線「臨」 */
+/** 路線圓牌：正圓襯線番號章（委派共用 RouteRoundel）；沒代碼＝圓點；沒路線（臨時車票）＝虛線「臨」或「－」 */
 export function RouteRoundel({
   route,
   gone = false,
@@ -77,32 +76,15 @@ export function RouteRoundel({
   gone?: boolean;
   emptyGlyph?: string;
 }) {
-  if (gone) {
-    return (
-      <span className="ns-tt-roundel is-temp" aria-hidden="true">
-        －
-      </span>
-    );
-  }
-  if (!route) {
-    return (
-      <span className={"ns-tt-roundel is-temp" + (emptyGlyph === "" ? " is-blank" : "")} aria-hidden="true">
-        {emptyGlyph}
-      </span>
-    );
-  }
-  const disc = roundelStyle(route.color);
-  if (!route.code) {
-    return (
-      <span className="ns-tt-roundel" aria-hidden="true">
-        <i className="ns-tt-roundel-dot" style={{ background: disc.background }} />
-      </span>
-    );
-  }
   return (
-    <span className="ns-tt-roundel" style={disc as CSSProperties} aria-hidden="true">
-      {route.code}
-    </span>
+    <CommonRouteRoundel
+      route={route}
+      size={22}
+      fallback="dot"
+      gone={gone}
+      emptyMode={emptyGlyph === "" ? "blank" : emptyGlyph === "－" ? "dash" : "temp"}
+      className="ns-tt-roundel"
+    />
   );
 }
 

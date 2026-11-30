@@ -8,21 +8,33 @@
  *
  * 列（li）帶 data-drag-id 給 useDragReorder；⋯ 與検印是按鈕，共用拖曳元件不從按鈕上起拖。滑鼠的選取與開側板由 `onPress` 交給呼叫端（桌機用）；手機給 `onOpen`（點卡）、`onMore`（⋯ 開底部面板）、`leading`（多選的勾選圈）。
  */
-import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { parseRule, type NodeRow } from "../../domain";
 import { isTaskDone, isTaskLate, isTaskSettled, type OccurrenceLike } from "../../domain/taskFilter";
 import { IconDots } from "../common/icons";
 import { PopMenu, type PopMenuItem } from "../common/PopMenu";
 import { PriorityMark } from "../common/PriorityMark";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { EntityTagPills } from "../common/TagPills";
 import { SealStopover } from "../stamps";
-import { roundelStyle } from "../common/roundel";
 import { rowContextMenu } from "../common/contextMenu";
 import { STATUS_COLUMN_LABEL, cardStatus } from "../../domain/board";
+import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { useUiStore } from "../../store/uiStore";
 import { cardOverline } from "./boardMenu";
 
 const md = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+
+/** 取得非定期券、非期間自由券任務的最大額外場次日（供看板與篩選視圖對齊 Last Session Rule） */
+export function lastSlotDayForNode(
+  node: Pick<NodeRow, "id" | "repeat_rule" | "scheduled_on" | "scheduled_end" | "is_multi_day">,
+  slotDaysByNode: Readonly<Record<string, readonly string[] | undefined>>,
+): string | null {
+  if (parseRule(node.repeat_rule)) return null;
+  if (node.scheduled_on && node.scheduled_end && node.scheduled_end > node.scheduled_on && !node.is_multi_day) return null;
+  const days = slotDaysByNode[node.id];
+  return days?.length ? days[days.length - 1] ?? null : null;
+}
 
 export interface CardMeta {
   /** 執行日 chip；null＝不畫 */
@@ -37,15 +49,22 @@ export interface CardMeta {
 }
 
 /** 卡與手機票卡共用的字：今天、M/D、〆 */
-export function cardMeta(node: NodeRow, occ: OccurrenceLike | undefined, today: string): CardMeta {
+export function cardMeta(
+  node: NodeRow,
+  occ: OccurrenceLike | undefined,
+  today: string,
+  lastSlotDay?: string | null,
+): CardMeta {
   const done = isTaskDone(node, occ);
   const settled = isTaskSettled(node, occ);
   const teiki = parseRule(node.repeat_rule) !== null;
+  const isFlex = Boolean(node.scheduled_on && node.scheduled_end && node.scheduled_end > node.scheduled_on && !node.is_multi_day);
+  const effLastSlot = !teiki && !isFlex ? (lastSlotDay ?? null) : null;
   const skipped = occ?.status === "skipped";
-  const late = isTaskLate(node, occ, today);
+  const late = isTaskLate(node, occ, today, effLastSlot);
   const label = (d: string) => (d === today ? "今天" : md(d));
   // 還沒交代的講這一班（定期券看目前班次）；交代完的定期券 scheduled_on 已是下一班，退役的（沒有班次）不講；済了的單發票不再寫日子（原型）
-  const rail = settled ? null : (occ?.due_on ?? node.scheduled_on);
+  const rail = settled ? null : (occ?.due_on ?? node.scheduled_on ?? effLastSlot);
   const next = teiki && occ && settled && node.scheduled_on ? `下一班 ${md(node.scheduled_on)}` : null;
   return {
     run: rail ? { text: label(rail), late } : null,
@@ -88,13 +107,14 @@ export interface BoardCardProps {
 }
 
 export function BoardCard({ node, today, occurrence, path, route, showStatus, selected, picked, fresh, stampWhy, onStamp, menu, onPress, onOpen, onMore, leading, returnFocus }: BoardCardProps) {
-  const m = cardMeta(node, occurrence, today);
+  const slotDays = useTimetablePlanStore((s) => s.slotDaysByNode[node.id]);
+  const lastSlotDay = slotDays?.length ? slotDays[slotDays.length - 1] ?? null : null;
+  const m = cardMeta(node, occurrence, today, lastSlotDay);
   const status = cardStatus(node, occurrence);
   const paused = !m.done && !m.skipped && node.status === "paused";
   const label = m.skipped ? "取消本班運休" : paused ? "解除途中下車" : m.done ? "取消完成" : "蓋章完成";
   const btn = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<PopMenuItem[] | null>(null);
-  const rd: CSSProperties | undefined = route ? roundelStyle(route.color) : undefined;
   return (
     <li
       className={"ns-bc-li" + (fresh ? " fresh" : "")}
@@ -117,14 +137,7 @@ export function BoardCard({ node, today, occurrence, path, route, showStatus, se
           <div className="ns-bc-meta">
             {(route !== undefined || path) && (
               <span className="ns-bc-path">
-                {route !== undefined &&
-                  (route ? (
-                    <i className="rd" style={rd} aria-hidden>
-                      {route.code ?? ""}
-                    </i>
-                  ) : (
-                    <i className="rd is-blank" aria-hidden />
-                  ))}
+                {route !== undefined && <RouteRoundel route={route} size={15} fallback="initial" emptyMode="blank" className="rd" />}
                 {route !== undefined && <span className="tx is-route">{route ? route.name : "臨時車票"}</span>}
                 {path && <span className="tx">{route !== undefined ? `› ${path}` : path}</span>}
               </span>

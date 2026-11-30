@@ -33,6 +33,7 @@ import { EntityTagPills } from "../common/TagPills";
 import { IconChevron, IconPlus } from "../common/icons";
 import { PageHeader } from "../common/PageHeader";
 import { runOnBlankClick } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import { useImeGuard } from "../ticket/dialogs/dialogBits";
 import { CategoryCombo } from "../ticket/TicketPanel";
 import { bootWaitroom, buyFromWaitroom, gotoRealized } from "./waitroomActs";
@@ -97,6 +98,20 @@ export function WaitroomView() {
   const [doneOpen, setDoneOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [listEl, setListEl] = useState<HTMLUListElement | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useMarqueeSelection({
+    containerRef: sectionRef,
+    itemSelector: ".ns-wr-list > li.ns-wr-row[data-drag-id]",
+    getItemId: (el) => el.dataset.dragId ?? null,
+    getSelectedIds: () => useWaitroomSelectStore.getState().ids,
+    onSelectIds: (ids) => {
+      if (ids.length > 0) setOpen(null);
+      useWaitroomSelectStore.getState().setAll(ids);
+    },
+    disabled: shown.length === 0,
+    excludeSelector: ".ns-wr-chips, .ns-wr-add, .ns-wr-done",
+  });
 
   useEffect(() => {
     void bootWaitroom();
@@ -133,6 +148,7 @@ export function WaitroomView() {
 
   return (
     <section
+      ref={sectionRef}
       className="page ns-waitroom"
       tabIndex={-1}
       aria-label="候車室"

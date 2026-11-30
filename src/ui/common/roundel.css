@@ -1,0 +1,98 @@
+/* ─────────────────────────────────────────────────────
+ * roundel.css — 全站唯一指定「50% 正圓 × 經典襯線體」路線番號章（v1.41 2D · D-1.41-3）
+ *   嚴守視覺規範 v2.3 與 D-1.31-7：
+ *   - 外框永遠為 50% 正圓（禁止 9999px 橢圓膠囊）
+ *   - 字體永遠為經典襯線（Fraunces 可變光學尺寸 + Noto Serif TC 明朝體）
+ *   - 全面採用語意層 CSS Tokens（零裸色碼）
+ * ───────────────────────────────────────────────────── */
+
+.ns-roundel {
+  --rd-size: 23px;
+  --rd-fs: 11px;
+  --rd-fscale: 0.42;
+  --rd-scale-x: 1;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--rd-size);
+  height: var(--rd-size);
+  aspect-ratio: 1 / 1;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: 50%;
+  overflow: hidden;
+  font-family: var(--font-latin);
+  font-optical-sizing: auto;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 1;
+  user-select: none;
+  vertical-align: middle;
+}
+
+.ns-roundel.is-filled {
+  color: var(--on-roundel);
+  border: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+
+.ns-roundel.is-filled.is-dot {
+  background: transparent;
+  border-color: var(--color-line);
+}
+
+.ns-roundel.is-outline {
+  background: transparent;
+  border: 1.5px solid var(--rd-stroke, var(--color-ink-soft));
+  color: var(--rd-stroke, var(--color-ink-soft));
+}
+
+.ns-roundel.is-empty {
+  background: transparent;
+  border: 1px dashed var(--color-dash);
+  color: var(--color-ink-faint);
+  font-weight: 600;
+}
+
+.ns-roundel.is-dashed {
+  border-style: dashed;
+}
+
+.ns-roundel-txt {
+  display: inline-block;
+  font-family: var(--font-latin);
+  font-size: var(--rd-fs);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  transform: scaleX(var(--rd-scale-x, 1));
+  transform-origin: center;
+}
+
+.ns-roundel.is-t3 > .ns-roundel-txt {
+  letter-spacing: -0.015em;
+}
+
+.ns-roundel.is-t4 > .ns-roundel-txt {
+  letter-spacing: -0.03em;
+}
+
+.ns-roundel-dot {
+  display: block;
+  width: calc(var(--rd-size) * 0.38);
+  height: calc(var(--rd-size) * 0.38);
+  border-radius: 50%;
+  background: var(--rd-dot-bg, var(--route-preset-4));
+}
+
+/* 運行報告各容器透過 .ns-rp-badge 縮放圓牌尺寸時，圓內鉛字依 --rd-fscale 同步等比收斂 */
+.ns-rp-fbtn .ns-roundel.ns-rp-badge > .ns-roundel-txt {
+  font-size: max(5.8px, calc(16px * var(--rd-fscale, 0.42)));
+}
+.ns-rp-pop-opt .ns-roundel.ns-rp-badge > .ns-roundel-txt,
+.ns-rp-spread-block .blk-head .ns-roundel.ns-rp-badge > .ns-roundel-txt,
+.ns-rp-spread-expense .exp-head .ns-roundel.ns-rp-badge > .ns-roundel-txt {
+  font-size: max(5.8px, calc(18px * var(--rd-fscale, 0.42)));
+}
+[data-shell="mobile"] .ns-report .ns-rp-top .ns-roundel.ns-rp-badge > .ns-roundel-txt {
+  font-size: max(5.8px, calc(20px * var(--rd-fscale, 0.42)));
+}

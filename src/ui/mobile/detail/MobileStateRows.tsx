@@ -14,16 +14,23 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTaskKind, parseRule, runOrigin, type NodeRow } from "../../../domain";
+import type { UpcomingRunItem } from "../../../domain/repeat";
 import { effectiveTime, isTimeOverridden } from "../../../domain/scheduledTime";
 import { lineNodeFields } from "../../../lines/runtime";
 import { autoProgress, descendantCount, isSettling, openDescendantCount, useNodeStore } from "../../../store/nodeStore";
 import { shortDayKey } from "../../common/DatePicker";
 import { CommitInput, NumberField } from "../../common/fields";
+import { IconClock } from "../../common/icons";
 import { Segmented } from "../../common/Segmented";
 import { releaseSeatedFlow } from "../../common/seating";
 import "../../common/seating/flexible-seating.css";
 import { changeStatusFlow, moveRunFlow, openKidsOf, panelStampFlow, panelSuspendFlow } from "../../outline/nodeFlows";
 import { fmtDateTime } from "../../panel/format";
+import {
+  toggleFutureRunSkipFlow,
+  useSeatedTicketNames,
+  useUpcomingRuns,
+} from "../../panel/useRepeatDraft";
 import { SealDone } from "../../stamps";
 import { lenText } from "../MobileTimeSheet";
 import {
@@ -225,6 +232,7 @@ export function TeikiRunMobileRows({
   node,
   railDate,
   locked,
+  isTarget,
   onRunTime,
   onRunDate,
   onRunSeat,
@@ -232,12 +240,19 @@ export function TeikiRunMobileRows({
   node: NodeRow;
   railDate: string;
   locked: boolean;
+  isTarget?: boolean;
   onRunTime: () => void;
   onRunDate: (railDate: string) => void;
   onRunSeat?: (railDate: string, slotName: string) => void;
 }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isTarget) boxRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [isTarget]);
+
   return (
-    <>
+    <div ref={boxRef} className={isTarget ? "m-teiki-cur-box is-target-run" : "m-teiki-cur-box"}>
       <RunDateRow node={node} railDate={railDate} locked={locked} onOpen={onRunDate} />
       <RunTimeRow node={node} railDate={railDate} onOpen={onRunTime} />
       <RunContentAndSeatMobileRows
@@ -246,7 +261,7 @@ export function TeikiRunMobileRows({
         locked={locked}
         onRunSeat={onRunSeat}
       />
-    </>
+    </div>
   );
 }
 
@@ -266,6 +281,8 @@ function RunContentAndSeatMobileRows({
   const ovr = runOverrides.find((o) => !o.deleted_at && o.node_id === node.id && o.due_on === railDate);
   const customTitle = ovr?.custom_title ?? "";
   const seatedId = ovr?.seated_node_id ?? null;
+  const seatedNames = useSeatedTicketNames(seatedId ? [seatedId] : []);
+  const seatedLabel = seatedId ? (seatedNames[seatedId] ?? "已有待辦車票入座") : "";
 
   return (
     <>
@@ -292,7 +309,9 @@ function RunContentAndSeatMobileRows({
       <Row label="本班入座">
         {seatedId ? (
           <div className="ns-range-row-acts">
-            <span className="ns-seat-badge">已有待辦車票入座</span>
+            <span className="ns-seat-badge" title={seatedLabel}>
+              ⇄ {seatedLabel}
+            </span>
             {!locked && (
               <button
                 type="button"
@@ -316,6 +335,223 @@ function RunContentAndSeatMobileRows({
         )}
       </Row>
     </>
+  );
+}
+
+/* ───────────── 定期券「後續班次預排座位表」（v1.41 D-1.41-1，手機詳情頁） ───────────── */
+
+export function TeikiUpcomingMobileRows({
+  node,
+  railDate,
+  targetRunDate,
+  onRunTime,
+  onRunSeat,
+}: {
+  node: NodeRow;
+  railDate: string | null;
+  targetRunDate?: string | null;
+  onRunTime: (railDate: string) => void;
+  onRunSeat: (railDate: string, slotName: string) => void;
+}) {
+  const runOverrides = useNodeStore((s) => s.runOverrides);
+  const [limit, setLimit] = useState(5);
+
+  useEffect(() => {
+    setLimit(5);
+  }, [node.id]);
+
+  const { mode, runs, hasMore } = useUpcomingRuns(node, railDate, limit, targetRunDate);
+
+  const seatedIds = runs
+    .map((r) => runOverrides.find((o) => !o.deleted_at && o.node_id === node.id && o.due_on === r.dueOn)?.seated_node_id ?? "")
+    .filter(Boolean);
+  const seatedNames = useSeatedTicketNames(seatedIds);
+
+  if (mode === "none") return null;
+
+  if (mode === "after") {
+    return (
+      <div className="m-teiki-upcoming-after" role="note">
+        完成後間隔型定期券，會在當班完成後自動推算下一班日期
+      </div>
+    );
+  }
+
+  if (!runs.length) {
+    return (
+      <div className="m-teiki-upcoming-after" role="note">
+        已無後續預定班次
+      </div>
+    );
+  }
+
+  const rule = parseRule(node.repeat_rule);
+
+  return (
+    <div className="m-teiki-upcoming">
+      <div className="m-teiki-upcoming-head">
+        <span className="m-teiki-upcoming-title">後續班次預排</span>
+        <span className="m-teiki-upcoming-sub">接下來 {runs.length} 班</span>
+      </div>
+
+      <ul className="m-teiki-upcoming-list">
+        {runs.map((run) => {
+          const ovr = runOverrides.find((o) => !o.deleted_at && o.node_id === node.id && o.due_on === run.dueOn);
+          return (
+            <UpcomingRunMobileItem
+              key={run.dueOn}
+              node={node}
+              run={run}
+              origin={rule ? runOrigin(rule, run.dueOn) : null}
+              customTitle={ovr?.custom_title ?? ""}
+              seatedId={ovr?.seated_node_id ?? null}
+              seatedName={ovr?.seated_node_id ? (seatedNames[ovr.seated_node_id] ?? "已入座車票") : null}
+              isTarget={targetRunDate === run.dueOn}
+              onRunTime={() => onRunTime(run.dueOn)}
+              onRunSeat={() => onRunSeat(run.dueOn, (ovr?.custom_title ?? "") || node.name)}
+            />
+          );
+        })}
+      </ul>
+
+      {hasMore && (
+        <button
+          type="button"
+          className="m-teiki-upcoming-more"
+          onClick={() => setLimit((n) => n + 5)}
+        >
+          更多班次 ▾
+        </button>
+      )}
+    </div>
+  );
+}
+
+function UpcomingRunMobileItem({
+  node,
+  run,
+  origin,
+  customTitle,
+  seatedId,
+  seatedName,
+  isTarget,
+  onRunTime,
+  onRunSeat,
+}: {
+  node: NodeRow;
+  run: UpcomingRunItem;
+  origin: string | null;
+  customTitle: string;
+  seatedId: string | null;
+  seatedName: string | null;
+  isTarget: boolean;
+  onRunTime: () => void;
+  onRunSeat: () => void;
+}) {
+  const setRunCustomTitle = useNodeStore((s) => s.setRunCustomTitle);
+  const liRef = useRef<HTMLLIElement>(null);
+
+  useEffect(() => {
+    if (isTarget) {
+      liRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [isTarget]);
+
+  const isSkipped = run.status === "skipped";
+  const isDone = run.status === "done";
+  const overridden = isTimeOverridden(node, run.dueOn);
+  const shownTime = overridden ? effectiveTime(node, run.dueOn) : node.scheduled_time;
+  const dateLabel = mdwText(run.dueOn);
+
+  return (
+    <li
+      ref={liRef}
+      className={
+        "m-teiki-up-item" +
+        (isSkipped ? " is-skipped" : "") +
+        (isDone ? " is-done" : "") +
+        (isTarget ? " is-target-run" : "")
+      }
+    >
+      <div className="m-teiki-up-head">
+        <div className="m-teiki-up-date-wrap">
+          <span className="m-teiki-up-date">{dateLabel}</span>
+          {run.isCurrent && <span className="m-teiki-up-tag is-cur">下一班</span>}
+          {origin && <span className="m-teiki-up-origin">原定 {shortDayKey(origin)}</span>}
+          {isSkipped && <span className="m-teiki-up-tag is-skip">運休</span>}
+          {isDone && <span className="m-teiki-up-tag">済</span>}
+        </div>
+
+        <div className="m-teiki-up-acts">
+          <button
+            type="button"
+            className={"m-teiki-up-btn" + (overridden ? " is-on" : "")}
+            onClick={onRunTime}
+          >
+            <IconClock size={13} />
+            <span>{shownTime ?? "排時刻"}</span>
+          </button>
+
+          {!isDone && (
+            <button
+              type="button"
+              className={"m-teiki-up-btn" + (isSkipped ? " is-on" : "")}
+              aria-pressed={isSkipped}
+              onClick={() => void toggleFutureRunSkipFlow(node.id, run.dueOn, !isSkipped)}
+            >
+              {isSkipped ? "復駛" : "運休"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="m-teiki-up-body">
+        <div className="m-teiki-up-title-row">
+          <CommitInput
+            key={`${node.id}-${run.dueOn}-${customTitle}`}
+            value={customTitle}
+            onCommit={(val) => void setRunCustomTitle(node.id, run.dueOn, val.trim() || null)}
+            ariaLabel={`${dateLabel} 當班內容填空`}
+            placeholder="當班內容填空…"
+          />
+          {customTitle && (
+            <button
+              type="button"
+              className="ns-seat-release"
+              onClick={() => void setRunCustomTitle(node.id, run.dueOn, null)}
+            >
+              還原
+            </button>
+          )}
+        </div>
+
+        <div className="m-teiki-up-seat-row">
+          {seatedId ? (
+            <div className="ns-range-row-acts">
+              <span className="ns-seat-badge" title={seatedName ?? undefined}>
+                ⇄ {seatedName}
+              </span>
+              <button
+                type="button"
+                className="ns-seat-release"
+                onClick={() => void releaseSeatedFlow(node.id, run.dueOn, seatedId)}
+              >
+                釋出
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ns-seat-dropbtn m-teiki-up-seatbtn"
+              disabled={isSkipped || isDone}
+              onClick={onRunSeat}
+            >
+              ⇄ 入座
+            </button>
+          )}
+        </div>
+      </div>
+    </li>
   );
 }
 

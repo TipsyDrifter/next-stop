@@ -45,6 +45,7 @@ import { lineTodayRowActions } from "../../lines/runtime";
 import { SelectCheck } from "./mobileSelect";
 import { useMobileDetailStore } from "./detail/mobileDetailStore";
 import { PriorityMark } from "../common/PriorityMark";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { NodeCrumb } from "../common/NodeCrumb";
 import { EntityTagPills } from "../common/TagPills";
 import { toggleStopoverFlow } from "../outline/nodeFlows";
@@ -151,7 +152,6 @@ export function MobileTicket({
   const hasRange = Boolean(!card.isRepeat && card.scheduledOn && card.scheduledEnd && card.scheduledEnd > card.scheduledOn);
 
   const accent = route?.color ?? "var(--route-none)";
-  const badge = route?.code ?? (route ? route.name.slice(0, 1) : "臨");
   const lineName = route?.name ?? "無路線";
 
   /* meta 第二行：路線名 ・ 票號 ・（誤點語彙／規則／子項）；用陣列串「・」，空項不留分隔 */
@@ -253,7 +253,7 @@ export function MobileTicket({
             ? undefined
             : (e) => {
                 if ((e.target as HTMLElement).closest("button, a, input")) return;
-                useMobileDetailStore.getState().open(card.nodeId);
+                useMobileDetailStore.getState().open(card.nodeId, card.isRepeat ? card.railDate : null);
               }
         }
         className={
@@ -269,9 +269,9 @@ export function MobileTicket({
         }
       >
         {selecting && <SelectCheck picked={picked} />}
-        {/* 票根：只留一條路線色帶＋代碼（桌機那一欄的路線名／票號移到 meta 行） */}
+        {/* 票根：路線色帶＋正圓襯線番號章（桌機那一欄的路線名／票號移到 meta 行） */}
         <span className="m-tk-stub" style={{ color: accent }} aria-hidden>
-          <span className={route ? "m-tk-badge" : "m-tk-badge is-dashed"}>{badge}</span>
+          <RouteRoundel route={route ?? null} size={21} variant="outline" fallback="initial" emptyMode="temp" className="m-tk-roundel" />
         </span>
 
         <div className="m-tk-body">

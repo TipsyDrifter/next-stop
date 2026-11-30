@@ -50,10 +50,7 @@
   font-size: var(--fs-sm); padding: 2px 0;
   color: var(--color-ink-soft);
 }
-.ns-calendar .tip .trow .rl {
-  flex: none; font-family: var(--font-latin); font-size: 9px; font-weight: 600; /* 字面值：票券／圓牌專用微字（§2.9，不入字階） */
-  letter-spacing: .06em;
-}
+.ns-calendar .tip .trow .rl { flex: none; }
 .ns-calendar .tip .trow .tt {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

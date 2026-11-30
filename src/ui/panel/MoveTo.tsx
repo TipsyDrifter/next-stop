@@ -18,7 +18,7 @@ import { useNodeStore } from "../../store/nodeStore";
 import { AttachPicker } from "../common/AttachPicker";
 import type { AttachKind } from "../notes/useAttachOptions";
 import { FieldRow } from "./fields";
-import { Roundel } from "../notes/notesBits";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { reattachTo } from "../common/quickadd/reattach";
 import { moveNodeTo, useMoveRequest } from "../common/moveTo";
 import "../notes/notes.css";
@@ -203,13 +203,7 @@ export function LocationFieldRow({
           className={"panel-loc-btn" + (isOpen ? " is-open" : "")}
           onClick={() => (isOpen ? close() : void open())}
         >
-          {resolved.route ? (
-            <Roundel route={resolved.route} />
-          ) : (
-            <span className="panel-loc-none" aria-hidden>
-              臨
-            </span>
-          )}
+          <RouteRoundel route={resolved.route ?? null} size={18} fallback="dot" emptyMode="temp" />
           <span className={resolved.route ? "panel-loc-path" : "panel-loc-empty"}>{pathText}</span>
           <span className="panel-loc-chev" aria-hidden>
             ▾

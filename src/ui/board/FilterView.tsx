@@ -33,6 +33,7 @@ import {
 } from "../../store/boardStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { useSelectionStore } from "../../store/selectionStore";
+import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { useUiStore } from "../../store/uiStore";
 import { useOutsideDismiss, placeBelow } from "../common/anchorPop";
 import { rowContextMenu } from "../common/contextMenu";
@@ -42,7 +43,7 @@ import { OverlineText } from "../common/PageHeader";
 import { PopMenu, type PopMenuItem } from "../common/PopMenu";
 import { PriorityMark } from "../common/PriorityMark";
 import { DoneToggleChip } from "../common/quickadd";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { dragBatch, pickClick } from "../common/selection/desktopSelection";
 import { armOpenOnClick } from "../common/selection/openOnClick";
 import { SelectionBar } from "../common/selection/SelectionBar";
@@ -51,7 +52,7 @@ import { Tabs } from "../common/Tabs";
 import { ProgressRing } from "../outline/ProgressRing";
 import { EntityTagPills } from "../common/TagPills";
 import { SealStopover, SealSuspended } from "../stamps";
-import { BoardCard, cardMeta } from "./BoardCard";
+import { BoardCard, cardMeta, lastSlotDayForNode } from "./BoardCard";
 import { BoardColumns } from "./BoardColumns";
 import { moveCardsToStatus } from "./boardActions";
 import { boardCardMenu, cardOverline } from "./boardMenu";
@@ -444,9 +445,11 @@ const OutlineGroupRow = memo(function OutlineGroupRow({
 }) {
   const node = row?.node ?? null;
   const occ = useNodeStore((s) => (node ? s.currentOccurrences[node.id] : undefined));
-  const m = node ? cardMeta(node, occ, today) : null;
+  const slotDays = useTimetablePlanStore((s) => (node ? s.slotDaysByNode[node.id] : undefined));
+  const lastSlotDay = node ? lastSlotDayForNode(node, slotDays ? { [node.id]: slotDays } : {}) : null;
+  const m = node ? cardMeta(node, occ, today, lastSlotDay) : null;
   const status = node ? cardStatus(node, occ) : null;
-  const late = node ? isTaskLate(node, occ, today) : false;
+  const late = node ? isTaskLate(node, occ, today, lastSlotDay) : false;
   const btn = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<PopMenuItem[] | null>(null);
   const indentStyle = item.depth > 0 ? { paddingLeft: item.depth * 20 } : undefined;
@@ -576,9 +579,11 @@ const ResultRow = memo(function ResultRow({
 }) {
   const { node, route, crumb } = row;
   const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
-  const m = cardMeta(node, occ, today);
+  const slotDays = useTimetablePlanStore((s) => s.slotDaysByNode[node.id]);
+  const lastSlotDay = lastSlotDayForNode(node, slotDays ? { [node.id]: slotDays } : {});
+  const m = cardMeta(node, occ, today, lastSlotDay);
   const status = cardStatus(node, occ);
-  const late = isTaskLate(node, occ, today);
+  const late = isTaskLate(node, occ, today, lastSlotDay);
   const done = isTaskDone(node, occ);
   const paused = !done && !m.skipped && node.status === "paused";
   const btn = useRef<HTMLButtonElement>(null);
@@ -594,9 +599,7 @@ const ResultRow = memo(function ResultRow({
     >
       <article className={"ticket" + (late ? " late-t" : "") + (selected ? " selected" : "") + (picked ? " is-picked" : "") + (done ? " done" : "") + (m.skipped ? " is-suspended" : "") + (paused ? " is-paused" : "") + (fresh ? " fresh" : "")}>
         <div className="stub" style={{ color: route?.color ?? "var(--route-none)" }}>
-          <span aria-hidden className={route ? "badge" : "badge dashed"}>
-            {route ? (route.code ?? route.name.slice(0, 1)) : "臨"}
-          </span>
+          <RouteRoundel route={route} size={31} variant="outline" fallback="initial" emptyMode="temp" />
           <span className="line-name">{route?.name ?? "臨時車票"}</span>
         </div>
         <div className="body">
@@ -872,13 +875,7 @@ export function FilterView() {
         {outlineSections.map((sec) => (
           <section key={sec.routeKey} className="ns-bf-rsec" aria-label={sec.route?.name ?? "臨時車票"}>
             <header className="ns-bf-rsec-hd">
-              <span
-                aria-hidden
-                className={"roundel ns-bf-rbadge" + (sec.route ? "" : " is-temp")}
-                style={sec.route ? roundelStyle(sec.route.color) : undefined}
-              >
-                {sec.route ? (sec.route.code ?? sec.route.name.slice(0, 1)) : "臨"}
-              </span>
+              <RouteRoundel route={sec.route} size={20} fallback="initial" emptyMode="temp" className="ns-bf-rbadge" />
               <span className="ns-bf-rname">
                 {sec.route ? (sec.route.arrived_on ? `${sec.route.name}・車庫` : sec.route.name) : "臨時車票"}
               </span>

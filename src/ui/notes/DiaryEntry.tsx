@@ -22,12 +22,16 @@ import type { NoteListItem } from "../../data/noteRepository";
 import { useNotesStore } from "../../store/notesStore";
 import { entryWrittenLabel } from "../../domain/notes";
 import { useTagStore } from "../../store/tagStore";
+import { runAtomicNav } from "../../store/navHistoryStore";
 import { DatePicker } from "../common/DatePicker";
+import { EntityTagPills } from "../common/TagPills";
 import { addDays } from "../../lib/date";
 import { matches } from "../shell/hotkeys";
 import { Kbd, capsOf, dayOf, fmtShort, fmtTime } from "./notesBits";
 import { MdBody } from "./md/MdBody";
 import { resolveLeaveDiary } from "./leaveSync";
+import { NoteExternalUpdateBar } from "./NoteExternalUpdateBar";
+import { useNoteExternalUpdate } from "./useNoteExternalUpdate";
 import { useInlineTagSuggest } from "./tags/useInlineTagSuggest";
 import { diaryBackRef } from "./tags/backRefs";
 import { useDiaryPickMarks } from "./useDiaryPickMarks";
@@ -83,42 +87,81 @@ export function DiaryEntry({
   const chain = useRef<Promise<void>>(Promise.resolve());
   /** 這一篇有字沒存成功（saveDiaryEntry 回 false）：離開編輯時以本地為準（見 leaveSync） */
   const saveFailed = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const latestLocalRef = useRef({ title, body });
+  latestLocalRef.current = { title, body };
+
+  const ext = useNoteExternalUpdate({
+    id,
+    remote: { title: item.title, body: item.body, updatedAt: item.updated_at },
+    local: { title, body },
+    editing,
+    isTitleFocused: () => titleRef.current !== null && document.activeElement === titleRef.current,
+    hasPendingLocalSave: () => Object.keys(pending.current).length > 0 || saveFailed.current,
+    cancelPendingSave: () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      pending.current = {};
+    },
+    applyLocal: (next) => {
+      latestLocalRef.current = next;
+      setTitle(next.title);
+      setBody(next.body);
+    },
+    persistSnapshot: async (targetId, next) => {
+      const ok = await useNotesStore.getState().saveDiaryEntry(targetId, { title: next.title, body: next.body });
+      saveFailed.current = !ok;
+      return ok;
+    },
+  });
+
   const flush = useCallback((): Promise<void> => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
+    if (ext.hasConflictRef.current) return chain.current;
     const patch = pending.current;
     if (!Object.keys(patch).length) return chain.current;
     pending.current = {};
+    ext.recordLocalCommit({
+      title: patch.title !== undefined ? patch.title : latestLocalRef.current.title,
+      body: patch.body !== undefined ? patch.body : latestLocalRef.current.body,
+    });
     chain.current = chain.current
       .then(async () => {
         if (!(await useNotesStore.getState().saveDiaryEntry(id, patch))) saveFailed.current = true;
       })
       .catch((e: unknown) => console.warn("DiaryEntry：存檔失敗", e));
     return chain.current;
-  }, [id]);
+  }, [id, ext.hasConflictRef, ext.recordLocalCommit]);
+
   const queue = (patch: Patch) => {
+    if (ext.hasConflictRef.current) return;
     Object.assign(pending.current, patch);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 500);
   };
+
+  const resolveOnLeaveRef = useRef(ext.resolveOnLeaveIfNeeded);
+  resolveOnLeaveRef.current = ext.resolveOnLeaveIfNeeded;
+  const flushOnSwitch = useCallback(async (): Promise<void> => {
+    if (ext.hasConflictRef.current) {
+      await resolveOnLeaveRef.current();
+      return;
+    }
+    await flush();
+  }, [ext.hasConflictRef, flush]);
+
   useEffect(() => {
-    const off = register(id, flush);
+    const off = register(id, flushOnSwitch);
     return () => {
-      void flush(); // 這一篇離開畫面（換日、被刪、改到別天）：沒送出的字照樣送
+      void flushOnSwitch(); // 這一篇離開畫面（換日、被刪、改到別天）：沒送出的字照樣送（若有未決外部衝突則零掉字合併）
       off();
     };
-  }, [id, flush, register]);
-
-  // 別台同步／別處改了這一篇（沒有在打字、也沒有沒送出的字）⇒ 跟上 store
-  const titleRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (editing || Object.keys(pending.current).length) return;
-    if (document.activeElement === titleRef.current) return;
-    setTitle(item.title ?? "");
-    setBody(item.body);
-  }, [item.updated_at]); // 只看 updated_at：editing 變了不該觸發「跟上」
+  }, [id, flushOnSwitch, register]);
 
   /* ── 讀寫兩態 ── */
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -165,12 +208,20 @@ export function DiaryEntry({
       if (st().diaryEditingId === id) st().setDiaryEditing(null);
       else if (focusRead) readRef.current?.focus({ preventScroll: true });
       // 編輯期間別台後寫贏了 ⇒ 本地換成 store 的、荷札依 store 的內文（leaveSync；與 NoteContent 同法）
-      const r = resolveLeaveDiary(id, local, Object.keys(pending.current).length > 0 || saveFailed.current);
+      const r = resolveLeaveDiary(
+        id,
+        local,
+        Object.keys(pending.current).length > 0 || saveFailed.current,
+        ext.hasConflictRef.current,
+      );
       if (r.remote) {
+        ext.recordLocalCommit({ title: r.title, body: r.body });
         setBody(r.body);
         if (document.activeElement !== titleRef.current) setTitle(r.title);
       }
-      void useTagStore.getState().syncNoteTags(id, r.body);
+      if (!ext.hasConflictRef.current) {
+        void useTagStore.getState().syncNoteTags(id, r.body);
+      }
     });
   };
 
@@ -188,6 +239,16 @@ export function DiaryEntry({
     >
       <div className="ns-notes-entrymeta">
         <span className="w">{meta}</span>
+        <EntityTagPills
+          entityType="note"
+          entityId={id}
+          max={4}
+          compact
+          className="ns-note-ext-metatags"
+          onPick={(tagKey) =>
+            void runAtomicNav(() => useTagStore.getState().openTagPage(tagKey, diaryBackRef(id, entryDay)))
+          }
+        />
         <button
           type="button"
           className="ns-notes-metabtn"
@@ -218,6 +279,15 @@ export function DiaryEntry({
           />
         )}
       </div>
+
+      <NoteExternalUpdateBar
+        update={ext.externalUpdate}
+        localTitle={title}
+        localBody={body}
+        onMergeBoth={ext.mergeBoth}
+        onApplyRemote={ext.applyRemote}
+        onKeepLocal={ext.keepLocal}
+      />
 
       <input
         ref={titleRef}

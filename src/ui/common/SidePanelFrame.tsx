@@ -39,6 +39,8 @@ export interface SidePanelFrameProps {
   className?: string;
   /** 皮：paper（預設）／ticket（data-skin="ticket"，樣式在售票口 css） */
   skin?: "paper" | "ticket";
+  /** 面板內部模式切換鍵（如一日行路 ⇄ 單票詳情）：切換且焦點掉回 body 或在面板內時，自動維持焦點於側板 */
+  focusKey?: string | null;
 }
 
 export function SidePanelFrame({
@@ -50,9 +52,11 @@ export function SidePanelFrame({
   closeLabel = "關閉詳情側板",
   className,
   skin = "paper",
+  focusKey,
 }: SidePanelFrameProps) {
   const ref = useRef<HTMLElement>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
+  const lastFocusKey = useRef(focusKey);
 
   useEffect(() => {
     if (!prevFocus.current && document.activeElement instanceof HTMLElement) prevFocus.current = document.activeElement;
@@ -63,6 +67,21 @@ export function SidePanelFrame({
       if (prev && prev.isConnected && (active === null || active === document.body)) prev.focus({ preventScroll: true });
     };
   }, []);
+
+  useEffect(() => {
+    if (lastFocusKey.current === focusKey) return;
+    lastFocusKey.current = focusKey;
+    if (hidden) return;
+    const id = window.setTimeout(() => {
+      const panelEl = ref.current;
+      if (!panelEl || panelEl.hidden) return;
+      const active = document.activeElement;
+      if (active === null || active === document.body || active === panelEl) {
+        panelEl.focus({ preventScroll: true });
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [focusKey, hidden]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;

@@ -154,6 +154,17 @@ export function isBlankSurfaceTarget(target: EventTarget | null, extraExclude?: 
 }
 
 let lastPress: { x: number; y: number; target: EventTarget | null } | null = null;
+let marqueeEndedUntil = 0;
+
+/** 拉框多選剛放開滑鼠時設 250ms 防呆視窗，避免緊接而來的 click 誤觸空白處取消選取或月曆格點開日頁 */
+export function markMarqueeJustEnded(ms = 250): void {
+  marqueeEndedUntil = Date.now() + ms;
+}
+
+export function wasMarqueeJustEnded(): boolean {
+  return Date.now() < marqueeEndedUntil;
+}
+
 if (typeof document !== "undefined") {
   document.addEventListener(
     "pointerdown",
@@ -166,6 +177,7 @@ if (typeof document !== "undefined") {
 
 function isPlainBlankClick(e: ReactMouseEvent<HTMLElement>, extraExclude?: string): boolean {
   if (e.defaultPrevented) return false;
+  if (wasMarqueeJustEnded()) return false;
   if (typeof window !== "undefined" && window.getSelection()?.toString()) return false;
   if (!isBlankSurfaceTarget(e.target, extraExclude)) return false;
   if (lastPress) {
@@ -181,6 +193,7 @@ export function dismissOnBlankClick(e: ReactMouseEvent<HTMLElement>): void {
   const sel = useSelectionStore.getState();
   if (sel.ids.length) sel.clear();
   const ui = useUiStore.getState();
+  if (ui.calendarDayPanel) ui.closeCalendarDay();
   if (ui.panelOpen) ui.setPanelOpen(false);
 }
 

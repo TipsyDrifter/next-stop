@@ -46,7 +46,7 @@ import { attachmentEntityKey } from "../../domain/attachments";
 import { AttachmentCountBadge } from "../common/attachments/AttachmentCountBadge";
 import { todayKey } from "../../lib/date";
 import { formatChord, hotkeyById } from "../shell/hotkeys";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import {
   ACCOUNT_GROUPS,
   UNCAT_EXPENSE_ID,
@@ -169,14 +169,9 @@ export function acctLabel(a: AccountRow | undefined, accounts: readonly AccountR
   return dup ? `${a.name}（${groupLabel(a.group_key)}）` : a.name;
 }
 
-/** 路線圓牌（亮盤深字；換算見 common/roundel.ts）；route＝null ⇒ 虛線空圓 */
+/** 路線圓牌（正圓襯線番號章；委派共用 RouteRoundel）；route＝null ⇒ 虛線空圓 */
 export function TkRoundel({ route }: { route: NodeRow | null | undefined }) {
-  if (!route) return <span aria-hidden className="roundel ns-tk-rd empty" />;
-  return (
-    <span aria-hidden className="roundel ns-tk-rd" style={roundelStyle(route.color)}>
-      {route.code ?? ""}
-    </span>
-  );
+  return <RouteRoundel route={route ?? null} size={17} fallback="dot" emptyMode="blank" className="ns-tk-rd" />;
 }
 
 /** 鍵帽字（registry 單一來源；不在 UI 寫死 Ctrl+…） */

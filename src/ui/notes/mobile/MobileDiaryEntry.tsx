@@ -33,16 +33,20 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { useUiStore } from "../../../store/uiStore";
 import { useNotesStore } from "../../../store/notesStore";
 import { useTagStore } from "../../../store/tagStore";
+import { runAtomicNav } from "../../../store/navHistoryStore";
 import { addDays, dayKeyOf } from "../../../lib/date";
 import { diaryDraftMeta, diaryPlaceholder, entryWrittenLabel, fmtMonthDay, fmtShortDay } from "../../../domain/notes";
 import type { NoteListItem } from "../../../data/noteRepository";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
+import { EntityTagPills } from "../../common/TagPills";
 import { useBackLayer } from "../../mobile/backStack";
 import { useDiaryPickMarks } from "../useDiaryPickMarks";
 import { charCount, hhmm } from "./mobileDiaryBits";
 import { MobileMdBody } from "./MobileMdBody";
 import { MobileTagToolbar } from "./MobileTagToolbar";
 import { resolveLeaveDiary } from "../leaveSync";
+import { NoteExternalUpdateBar } from "../NoteExternalUpdateBar";
+import { useNoteExternalUpdate } from "../useNoteExternalUpdate";
 import { insertTagsAt } from "./mobileTagBits";
 
 /** IME 護欄：組字中（含 Android 部分 IME 只送 229、不帶 isComposing）一律不攔鍵 */
@@ -144,28 +148,64 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
   const composing = useRef(false);
   const titleFocused = useRef(false);
 
+  const ext = useNoteExternalUpdate({
+    id: n.id,
+    remote: { title: n.title, body: n.body, updatedAt: n.updated_at },
+    local: { title, body },
+    editing,
+    isTitleFocused: () => titleFocused.current,
+    hasPendingLocalSave: () =>
+      pending.current ||
+      saveFailed.current ||
+      latest.current.title !== saved.current.title ||
+      latest.current.body !== saved.current.body,
+    cancelPendingSave: () => {
+      window.clearTimeout(timer.current);
+      pending.current = false;
+    },
+    applyLocal: (next) => {
+      latest.current = { ...next };
+      saved.current = { ...next };
+      setTitle(next.title);
+      setBody(next.body);
+    },
+    persistSnapshot: async (targetId, next) => {
+      saved.current = { ...next };
+      const ok = await saveDiaryEntry(targetId, { title: next.title, body: next.body });
+      saveFailed.current = !ok;
+      return ok;
+    },
+  });
+
   /** 排一次存檔到鏈尾；回傳鏈尾（await 它＝之前排的全部送完） */
   const enqueueSave = (): Promise<void> => {
     window.clearTimeout(timer.current);
     pending.current = false;
+    if (ext.hasConflictRef.current) return chain.current;
     chain.current = chain.current
       .then(async () => {
+        if (ext.hasConflictRef.current) return;
         const cur = latest.current;
         const patch: { title?: string; body?: string } = {};
         if (cur.title !== saved.current.title) patch.title = cur.title;
         if (cur.body !== saved.current.body) patch.body = cur.body;
         if (patch.title === undefined && patch.body === undefined) return;
         saved.current = { ...cur };
+        ext.recordLocalCommit(cur);
         if (!(await saveDiaryEntry(n.id, patch))) saveFailed.current = true;
       })
       .catch((e) => console.warn("MobileDiaryEntry 存檔失敗", e));
     return chain.current;
   };
   const scheduleSave = () => {
+    if (ext.hasConflictRef.current) return;
     window.clearTimeout(timer.current);
     pending.current = true;
     timer.current = window.setTimeout(() => void enqueueSave(), 500);
   };
+
+  const resolveOnLeaveRef = useRef(ext.resolveOnLeaveIfNeeded);
+  resolveOnLeaveRef.current = ext.resolveOnLeaveIfNeeded;
 
   /** 上一次解析荷札時的內文（同一份不重送；契約 0-13） */
   const syncedBody = useRef(n.body);
@@ -173,14 +213,16 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
     // 編輯期間別台後寫贏了（store 的字和本地不同、本地又沒有沒送出的字）⇒ 本地換成 store 的、荷札依 store 的內文（leaveSync）
     const unsent =
       saveFailed.current || latest.current.title !== saved.current.title || latest.current.body !== saved.current.body;
-    const r = resolveLeaveDiary(n.id, latest.current, unsent);
+    const r = resolveLeaveDiary(n.id, latest.current, unsent, ext.hasConflictRef.current);
     if (r.remote) {
       const next = { title: titleFocused.current ? latest.current.title : r.title, body: r.body };
       latest.current = next;
       saved.current = { ...next };
+      ext.recordLocalCommit(next);
       setTitle(next.title);
       setBody(next.body);
     }
+    if (ext.hasConflictRef.current) return;
     const b = r.body;
     if (b === syncedBody.current) return;
     syncedBody.current = b;
@@ -218,26 +260,15 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
     "page",
   );
 
-  // 卸載（翻日、切 tab）＝立即送出還在去抖的那一筆
+  // 卸載（翻日、切 tab）＝立即送出還在去抖的那一筆（若有未決外部衝突則零掉字合併）
   useEffect(
     () => () => {
-      if (pending.current) void enqueueSave();
+      if (ext.hasConflictRef.current) void resolveOnLeaveRef.current();
+      else if (pending.current) void enqueueSave();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-
-  // 同步／別處改了這篇：沒在打字、沒有未送出的字 ⇒ 跟上
-  useEffect(() => {
-    const incoming = { title: n.title ?? "", body: n.body };
-    if (incoming.title === saved.current.title && incoming.body === saved.current.body) return;
-    if (editing || titleFocused.current || pending.current || saveFailed.current) return; // 存檔失敗過：本地的字還沒進 DB，不讓 store 的舊值蓋掉
-    if (latest.current.title !== saved.current.title || latest.current.body !== saved.current.body) return;
-    saved.current = incoming;
-    latest.current = { ...incoming }; // render 之前就要讓 syncTags 看到對齊後的字（離開編輯的同一拍，這個 effect 先於存檔鏈收尾）
-    setTitle(incoming.title);
-    setBody(incoming.body);
-  }, [n.title, n.body, editing]);
 
   useAutoGrow(taRef, [body, editing]);
   useEffect(() => {
@@ -256,11 +287,15 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
   const changeDate = async (d: string) => {
     setPickDate(false);
     if (d === entryDate) return;
-    await enqueueSave();
+    if (ext.hasConflictRef.current) await resolveOnLeaveRef.current();
+    else await enqueueSave();
     void setDiaryEntryDate(n.id, d);
   };
   const remove = async () => {
-    await enqueueSave();
+    ext.hasConflictRef.current = false;
+    window.clearTimeout(timer.current);
+    pending.current = false;
+    await chain.current;
     void deleteDiaryEntry(n.id);
   };
 
@@ -268,6 +303,25 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
     <div className={"ns-notes-mentry" + (selected ? " is-sel" : "")} data-entry-id={n.id}>
       <div className="ns-notes-mentrymeta">
         <span className="w">{meta}</span>
+        <EntityTagPills
+          entityType="note"
+          entityId={n.id}
+          max={3}
+          compact
+          className="ns-note-ext-metatags"
+          onPick={(tagKey) =>
+            void runAtomicNav(() =>
+              useTagStore.getState().openTagPage(tagKey, {
+                label: `${fmtMonthDay(entryDate)}的日記`,
+                restore: () => {
+                  const st = useNotesStore.getState();
+                  st.openDiaryAt(entryDate);
+                  st.selectDiaryEntry(n.id);
+                },
+              }),
+            )
+          }
+        />
         <span className="sp" />
         <button type="button" className="ns-notes-mmetabtn" aria-label="改這篇的日期" onClick={() => setPickDate(true)}>
           改日期
@@ -277,11 +331,21 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
         </button>
       </div>
 
+      <NoteExternalUpdateBar
+        update={ext.externalUpdate}
+        localTitle={title}
+        localBody={body}
+        onMergeBoth={ext.mergeBoth}
+        onApplyRemote={ext.applyRemote}
+        onKeepLocal={ext.keepLocal}
+      />
+
       <input
         className="ns-notes-mtitlein"
         value={title}
         onChange={(e) => {
           setTitle(e.target.value);
+          latest.current = { ...latest.current, title: e.target.value };
           scheduleSave();
         }}
         onFocus={() => {
@@ -318,6 +382,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
             value={body}
             onChange={(e) => {
               setBody(e.target.value);
+              latest.current = { ...latest.current, body: e.target.value };
               scheduleSave();
             }}
             onBlur={() => {

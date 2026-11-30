@@ -755,7 +755,7 @@ export function MobileTicketSheet({
     <MSheetItem
       onClick={() => {
         onClose();
-        useMobileDetailStore.getState().open(card.nodeId);
+        useMobileDetailStore.getState().open(card.nodeId, card.isRepeat ? card.railDate : null);
       }}
     >
       詳情…

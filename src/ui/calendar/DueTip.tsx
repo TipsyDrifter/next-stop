@@ -22,6 +22,7 @@
  *     用 `useLayoutEffect` 在 paint 前寫死 left／top，避免先畫在左上角再跳過去。
  */
 import { useLayoutEffect, useRef } from "react";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { useCalendar } from "./useCalendarController";
 import "./duetip.css";
 
@@ -69,12 +70,9 @@ export function DueTip({ day, anchor }: DueTipProps) {
       {dues.map((d) => {
         const node = nodes[d.node_id];
         const route = routeOf(d.node_id);
-        const badge = route?.code ?? (route ? route.name.slice(0, 1) : "臨");
         return (
           <div className="trow" key={d.node_id}>
-            <span className="rl" style={{ color: route?.color ?? "var(--route-none)" }}>
-              {badge}
-            </span>
+            <RouteRoundel route={route ?? null} size={16} variant="outline" fallback="initial" emptyMode="temp" className="rl" />
             <span className="tt">{node?.name ?? ""}</span>
             {/* 無乘車日＝只有締切、還沒排哪天做 */}
             {node && node.scheduled_on === null && <span className="noexec">未排乘車日</span>}

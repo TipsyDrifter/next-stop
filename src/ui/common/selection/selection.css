@@ -13,11 +13,26 @@
   background: linear-gradient(var(--sel-bg), var(--sel-bg)), var(--color-paper-high);
 }
 .ticket-li > .ticket.is-picked { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent), var(--shadow-card); }
-/* 行程表串流的列（.prow，不是票形）：選中底＋左線 */
-.ns-sch .prow.is-picked {
+/* 行程表串流與一日行路日頁的列（.prow，不是票形）：選中底＋左線 */
+.ns-sch .prow.is-picked,
+.ns-cdp .prow.is-picked {
   background: var(--sel-bg);
   box-shadow: inset 2px 0 0 var(--accent);
   border-radius: var(--radius-ctl);
+}
+
+/* ───── 桌機空白處拉框多選虛線框（v1.41 回饋 14） ───── */
+.ns-marquee-box {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 950;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  will-change: transform, width, height;
 }
 
 /* ───── 選取列：內容區（<main>）底部置中 ───── */

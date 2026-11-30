@@ -65,6 +65,7 @@ import { useUiStore } from "../../store/uiStore";
 import { NEEDS_PASSPHRASE_TEXT } from "../common/SyncBanner";
 import { RECOVERY_CODE_LEN, formatRecoveryInput } from "../common/RecoveryCodeDialog";
 import { MergeNotices } from "../common/MergeNotices";
+import { PendingOutboxList, PendingOutboxToggle } from "../common/PendingOutboxList";
 import "./settings.css";
 
 export function SyncTab() {
@@ -109,6 +110,7 @@ export function SyncTab() {
    * 但因為鑰匙圈與 `joined`／`epoch` 都還在，Rust 會判成「重接」：只更新憑證，資料一個字不動。
    */
   const [updatingCreds, setUpdatingCreds] = useState(false);
+  const [outboxOpen, setOutboxOpen] = useState(false);
   const credsRejected = phase === "stopped" && !!status?.last_error?.includes("拒絕了這組憑證");
 
   return (
@@ -156,12 +158,24 @@ export function SyncTab() {
             </p>
           )}
         </div>
-        {!!status?.pending_ops && (
-          <span className="status ns-sy-pending" title="還沒推上雲端的變更筆數">
-            待上傳 {status.pending_ops}
-          </span>
+        {(configured || !!status?.pending_ops) && (
+          <PendingOutboxToggle
+            shell="desktop"
+            pendingOps={status?.pending_ops ?? 0}
+            open={outboxOpen}
+            onToggle={() => setOutboxOpen((v) => !v)}
+          />
         )}
       </section>
+
+      {outboxOpen && (
+        <PendingOutboxList
+          shell="desktop"
+          pendingOps={status?.pending_ops ?? 0}
+          lastSyncAt={status?.last_sync_at ?? null}
+          onClose={() => setOutboxOpen(false)}
+        />
+      )}
 
       {/* 主線③（契約 §4.1）：「最近兩台撞到的」——清單空時整區不出現；兩殼同一個元件 */}
       <MergeNotices shell="desktop" />

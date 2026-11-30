@@ -30,7 +30,9 @@ import { EntityTagPills } from "../common/TagPills";
 import { IconDots, IconEdit } from "../common/icons";
 import { PageHeader } from "../common/PageHeader";
 import { PopMenu } from "../common/PopMenu";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { runOnBlankClick } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import { InboxSelectionBar, useInboxSelectStore, usePruneInboxSelection } from "./InboxSelectionBar";
 import { Kbd, capsOf, dayOf, fmtShort, fmtTime, nextMonday } from "./notesBits";
 import { NotesFilterBar } from "./NotesFilterBar";
@@ -90,6 +92,17 @@ export function NotesInbox(p: NotesInboxProps) {
   const pickedIds = useInboxSelectStore((s) => s.ids);
   const pickedSet = useMemo(() => new Set(pickedIds), [pickedIds]);
   const multiActive = pickedIds.length > 0;
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useMarqueeSelection({
+    containerRef: bodyRef,
+    itemSelector: ".ns-notes-ilist > li.ns-notes-iitem[data-iid]",
+    getItemId: (el) => el.dataset.iid ?? null,
+    getSelectedIds: () => useInboxSelectStore.getState().ids,
+    onSelectIds: (ids) => useInboxSelectStore.getState().setAll(ids),
+    disabled: n === 0,
+    excludeSelector: ".ns-notes-fbar",
+  });
 
   const allowedIds = useMemo(
     () => new Set([...inboxNotes.map((x) => x.id), ...inboxTickets.map((x) => x.id)]),
@@ -139,6 +152,7 @@ export function NotesInbox(p: NotesInboxProps) {
         add={total > 0 ? { label: "記一句", onClick: capture, title: `記一句（${capsOf("notes.capture")}）` } : undefined}
       />
       <div
+        ref={bodyRef}
         className="ns-notes-body"
         onClick={(e) => {
           if (multiActive) {
@@ -474,9 +488,7 @@ function InboxRow({
       <article className="ticket ns-notes-iticket">
         <div className="ns-notes-trow" onClick={onRowClick}>
           <div className="stub" style={{ color: "var(--route-none)" }}>
-            <span aria-hidden className="badge dashed">
-              臨
-            </span>
+            <RouteRoundel route={null} size={31} variant="outline" emptyMode="temp" className="badge" />
             <span className="line-name">無路線</span>
             <span className="serial">{serial ? `No.${serial}` : ""}</span>
           </div>

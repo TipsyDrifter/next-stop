@@ -31,6 +31,7 @@ import { EmptyState } from "../../common/EmptyState";
 import { CommitInput, CommitTextarea } from "../../common/fields";
 import { IconPlus } from "../../common/icons";
 import { MSheet, MSheetItem } from "../../common/MSheet";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { fmtDateKey } from "../../panel/format";
 import { moveRouteToLine } from "../../panel/moveRouteToLine";
 import { addStation, removeStation, requestDeleteRoute, toggleStationArrived } from "../../panel/routeFlows";
@@ -78,9 +79,7 @@ export function MobileRouteBody({ route, onClose }: { route: NodeRow; onClose: (
   return (
     <div className="m-dt m-rt">
       <div className="m-dt-stub">
-        <span className="m-dt-route" style={{ ["--c" as string]: color }} aria-hidden="true">
-          {route.code ?? route.name.slice(0, 1)}
-        </span>
+        <RouteRoundel route={route} size={24} />
         <span className="m-dt-route-name">{line ? `幹線・${line.name}` : "幹線"}</span>
         <span className="m-dt-fare">路線</span>
       </div>

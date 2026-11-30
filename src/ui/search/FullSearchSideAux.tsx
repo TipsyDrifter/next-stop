@@ -21,7 +21,7 @@ import {
 } from "../../domain/fullSearch";
 import { useNodeStore } from "../../store/nodeStore";
 import { useSearchStore } from "../../store/searchStore";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 
 const STATUS_OPTS: readonly StatusFilter[] = ["all", "open", "done"];
 const KIND_OPTS: readonly KindFilter[] = ["all", "ticket", "tree", "aim"];
@@ -86,9 +86,23 @@ export function FullSearchSideAux() {
         <p className="trunk">種類</p>
         {KIND_OPTS.map((k) => item(`kd:${k}`, filter.kind === k, KIND_FILTER_LABEL[k], count({ kind: k }), () => setFilter({ kind: k })))}
         <p className="trunk">路線</p>
-        {item("rt:all", filter.route === "all", "全部", count({ route: "all" }), () => setFilter({ route: "all" }), <span aria-hidden className="roundel is-blank" />)}
+        {item(
+          "rt:all",
+          filter.route === "all",
+          "全部",
+          count({ route: "all" }),
+          () => setFilter({ route: "all" }),
+          <RouteRoundel route={null} size={19} emptyMode="blank" className="is-blank" />,
+        )}
         {(temp > 0 || filter.route === "temp") &&
-          item("rt:temp", filter.route === "temp", "臨時車票", temp, () => setFilter({ route: "temp" }), <span aria-hidden className="roundel is-blank" />)}
+          item(
+            "rt:temp",
+            filter.route === "temp",
+            "臨時車票",
+            temp,
+            () => setFilter({ route: "temp" }),
+            <RouteRoundel route={null} size={19} emptyMode="temp" className="is-blank" />,
+          )}
         {routeRows.map((r) =>
           item(
             `rt:${r.id}`,
@@ -96,9 +110,7 @@ export function FullSearchSideAux() {
             r.name,
             routeCounts.get(r.id)!,
             () => setFilter({ route: { routeId: r.id } }),
-            <span aria-hidden className="roundel" style={roundelStyle(r.color)}>
-              {r.code ?? ""}
-            </span>,
+            <RouteRoundel route={r} size={19} fallback="dot" />,
           ),
         )}
       </div>

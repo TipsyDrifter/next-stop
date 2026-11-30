@@ -34,12 +34,16 @@ import { useTagStore } from "../../../store/tagStore";
 import { dayKeyOf, todayKey, addDays } from "../../../lib/date";
 import { fmtMonthDay } from "../../../domain/notes";
 import type { NoteListItem, NotePatch } from "../../../data/noteRepository";
-import { MobileAttachPicker, RouteRoundel } from "../../common/MobileAttachPicker";
+import { MobileAttachPicker } from "../../common/MobileAttachPicker";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
+import { EntityTagPills } from "../../common/TagPills";
 import { shiftIsoToDay } from "./dayKeys";
 import { MobileMdBody } from "./MobileMdBody";
 import { MobileTagToolbar } from "./MobileTagToolbar";
 import { resolveLeaveNote } from "../leaveSync";
+import { NoteExternalUpdateBar } from "../NoteExternalUpdateBar";
+import { useNoteExternalUpdate } from "../useNoteExternalUpdate";
 import { insertTagsAt } from "./mobileTagBits";
 import { useBackLayer } from "../../mobile/backStack";
 
@@ -92,31 +96,73 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
   /** 有字沒存成功（saveNote 回 false）：離開編輯時以本地為準，別讓 store 的舊值把本地的字換掉（leaveSync） */
   const saveFailed = useRef(false);
   const timer = useRef<number | undefined>(undefined);
+  const pendingTimer = useRef(false);
+  const titleFocused = useRef(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const leaving = useRef(false);
   /** 變待辦預覽是從本頁開的（記那則的 id）：預覽關掉時若這則已不在＝已變成車票，關頁 */
   const fromPreview = useRef<string | null>(null);
 
+  const ext = useNoteExternalUpdate({
+    id: note?.id ?? null,
+    remote: note ? { title: note.title, body: note.body, updatedAt: note.updated_at } : null,
+    local: { title, body },
+    editing,
+    isTitleFocused: () =>
+      titleFocused.current ||
+      (document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-mtitlein")),
+    hasPendingLocalSave: () =>
+      pendingTimer.current ||
+      saveFailed.current ||
+      latest.current.title !== saved.current.title ||
+      latest.current.body !== saved.current.body,
+    cancelPendingSave: () => {
+      window.clearTimeout(timer.current);
+      pendingTimer.current = false;
+    },
+    applyLocal: (next) => {
+      latest.current = { ...next };
+      saved.current = { ...next };
+      setTitle(next.title);
+      setBody(next.body);
+    },
+    persistSnapshot: async (targetId, next) => {
+      const st = useNotesStore.getState();
+      if (st.selectedNoteId !== targetId) st.selectNote(targetId);
+      saved.current = { ...next };
+      const ok = await useNotesStore.getState().saveNote({ title: next.title, body: next.body });
+      saveFailed.current = !ok;
+      return ok;
+    },
+  });
+
   // 打開時 store 還沒載到這一則（少見）：載到的第一刻補初值
   useEffect(() => {
     if (inited.current || !note) return;
     inited.current = true;
-    setTitle(note.title ?? "");
-    setBody(note.body);
-    saved.current = { title: note.title ?? "", body: note.body };
-  }, [note]);
+    const initSnap = { title: note.title ?? "", body: note.body };
+    setTitle(initSnap.title);
+    setBody(initSnap.body);
+    latest.current = { ...initSnap };
+    saved.current = { ...initSnap };
+    ext.recordLocalCommit(initSnap);
+  }, [note, ext.recordLocalCommit]);
 
   /** 排一次存檔到鏈尾；回傳鏈尾（await 它＝之前排的全部送完） */
   const enqueueSave = (): Promise<void> => {
     window.clearTimeout(timer.current);
+    pendingTimer.current = false;
+    if (ext.hasConflictRef.current) return chain.current;
     chain.current = chain.current
       .then(async () => {
+        if (ext.hasConflictRef.current) return;
         const cur = latest.current;
         const st = useNotesStore.getState();
         if (st.draftNew) {
           if (!cur.title.trim() && !cur.body.trim()) return; // 空筆記不建
           saved.current = { ...cur };
+          ext.recordLocalCommit(cur);
           if (!(await st.saveNote({ title: cur.title, body: cur.body }))) saveFailed.current = true;
           return;
         }
@@ -126,14 +172,27 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
         if (cur.body !== saved.current.body) patch.body = cur.body;
         if (patch.title === undefined && patch.body === undefined) return;
         saved.current = { ...cur };
+        ext.recordLocalCommit(cur);
         if (!(await st.saveNote(patch))) saveFailed.current = true;
       })
       .catch((e) => console.warn("MobileNotePage 存檔失敗", e));
     return chain.current;
   };
   const scheduleSave = () => {
+    if (ext.hasConflictRef.current) return;
     window.clearTimeout(timer.current);
+    pendingTimer.current = true;
     timer.current = window.setTimeout(() => void enqueueSave(), 500);
+  };
+
+  const resolveOnLeaveRef = useRef(ext.resolveOnLeaveIfNeeded);
+  resolveOnLeaveRef.current = ext.resolveOnLeaveIfNeeded;
+  const flushOrResolveLeave = async (): Promise<void> => {
+    if (ext.hasConflictRef.current) {
+      await resolveOnLeaveRef.current();
+      return;
+    }
+    await enqueueSave();
   };
 
   /** 上一次解析荷札時的內文（同一份不重送；契約 0-13） */
@@ -145,15 +204,19 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
     // 編輯期間別台後寫贏了（store 的字和本地不同、本地又沒有沒送出的字）⇒ 本地換成 store 的、荷札依 store 的內文（leaveSync）
     const unsent =
       saveFailed.current || latest.current.title !== saved.current.title || latest.current.body !== saved.current.body;
-    const r = resolveLeaveNote(id, latest.current, unsent);
+    const r = resolveLeaveNote(id, latest.current, unsent, ext.hasConflictRef.current);
     if (r.remote) {
-      const titleFocused = document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-mtitlein");
-      const next = { title: titleFocused ? latest.current.title : r.title, body: r.body };
+      const isTitleIn =
+        titleFocused.current ||
+        (document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-mtitlein"));
+      const next = { title: isTitleIn ? latest.current.title : r.title, body: r.body };
       latest.current = next;
       saved.current = { ...next };
+      ext.recordLocalCommit(next);
       setTitle(next.title);
       setBody(next.body);
     }
+    if (ext.hasConflictRef.current) return;
     const b = r.body;
     if (b === syncedBody.current) return;
     syncedBody.current = b;
@@ -181,11 +244,11 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
     } else setEditing(true);
   };
 
-  // 卸載（切到別的 tab）＝立即送出還在去抖的那一筆
+  // 卸載（切到別的 tab）＝立即送出還在去抖的那一筆（若有未決外部衝突則零掉字合併）
   useEffect(
     () => () => {
       window.clearTimeout(timer.current);
-      if (!leaving.current) void enqueueSave();
+      if (!leaving.current) void flushOrResolveLeave();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -223,7 +286,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
 
   const back = async () => {
     leaving.current = true;
-    await enqueueSave();
+    await flushOrResolveLeave();
     syncTags();
     setEditing(false);
     selectNote(null); // 草稿還空著＝丟棄（store.selectNote 的規則）
@@ -231,7 +294,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
   };
 
   const toTodo = async () => {
-    await enqueueSave();
+    await flushOrResolveLeave();
     const id = useNotesStore.getState().selectedNoteId;
     if (!id) return; // 空草稿：沒有東西可變
     setEditing(false);
@@ -241,7 +304,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
 
   const toDiary = async () => {
     leaving.current = true;
-    await enqueueSave();
+    await flushOrResolveLeave();
     const id = useNotesStore.getState().selectedNoteId;
     if (!id) {
       leaving.current = false; // 空草稿：沒有東西可記
@@ -256,6 +319,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
 
   const remove = async () => {
     leaving.current = true;
+    ext.hasConflictRef.current = false;
     window.clearTimeout(timer.current);
     await chain.current;
     const id = useNotesStore.getState().selectedNoteId;
@@ -305,7 +369,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
               <span className="faint">原本掛的地方已刪除</span>
             ) : route ? (
               <>
-                <RouteRoundel route={route} className="ns-notes-mroundel xs" />
+                <RouteRoundel route={route} size={15} className="ns-notes-mroundel xs" />
                 <span>
                   {route.name}
                   {nodeLabel && <span className="faint"> › {nodeLabel}</span>}
@@ -327,16 +391,42 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
           >
             {fmtMonthDay(day)}（{weekday(day)}）
           </button>
+          {note && (
+            <EntityTagPills
+              entityType="note"
+              entityId={note.id}
+              max={3}
+              compact
+              className="ns-note-ext-metatags"
+              onPick={(tagKey) => onOpenTag(tagKey, note.id)}
+            />
+          )}
         </div>
+
+        <NoteExternalUpdateBar
+          update={ext.externalUpdate}
+          localTitle={title}
+          localBody={body}
+          onMergeBoth={ext.mergeBoth}
+          onApplyRemote={ext.applyRemote}
+          onKeepLocal={ext.keepLocal}
+        />
 
         <input
           className="ns-notes-mtitlein"
           value={title}
           onChange={(e) => {
             setTitle(e.target.value);
+            latest.current = { ...latest.current, title: e.target.value };
             scheduleSave();
           }}
-          onBlur={() => void enqueueSave()}
+          onFocus={() => {
+            titleFocused.current = true;
+          }}
+          onBlur={() => {
+            titleFocused.current = false;
+            void enqueueSave();
+          }}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || imeBusy(e)) return;
             e.preventDefault();
@@ -363,6 +453,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
               value={body}
               onChange={(e) => {
                 setBody(e.target.value);
+                latest.current = { ...latest.current, body: e.target.value };
                 scheduleSave();
               }}
               onBlur={() => {

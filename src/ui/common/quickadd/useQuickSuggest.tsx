@@ -30,6 +30,7 @@ import { useNodeStore } from "../../../store/nodeStore";
 import { useTagStore } from "../../../store/tagStore";
 import { useBackLayer } from "../../mobile/backStack";
 import { useShell } from "../../mobile/useShell";
+import { RouteRoundel } from "../RouteRoundel";
 import { rememberNodeName } from "../../notes/notesBits";
 import { TagSuggestRows, moveAct, suggestCount, suggestPick } from "../../notes/tags/TagSuggest";
 import { flattenAttachTree, type AttachKind, type AttachOption } from "../../notes/useAttachOptions";
@@ -522,13 +523,7 @@ export function useQuickSuggest(opts: UseQuickSuggestOptions): QuickSuggestApi {
                           onMouseEnter={() => setAct(row.pickIndex)}
                           onClick={() => pickDestAt(row.pickIndex)}
                         >
-                          <span
-                            aria-hidden
-                            className="ns-qa-rd"
-                            style={{ background: row.route.color ?? "var(--route-none)" }}
-                          >
-                            {row.route.code ?? ""}
-                          </span>
+                          <RouteRoundel route={row.route} size={17} fallback="initial" className="ns-qa-rd" />
                           <span className="nm">
                             {isScopeSelf ? `掛在「${row.route.name}」路線本身` : row.route.name}
                           </span>
@@ -570,9 +565,7 @@ export function useQuickSuggest(opts: UseQuickSuggestOptions): QuickSuggestApi {
                         onClick={() => pickDestAt(row.pickIndex)}
                       >
                         {row.cross && (
-                          <span aria-hidden className="ns-qa-rd" style={{ background: routeColor }}>
-                            {row.route.code ?? ""}
-                          </span>
+                          <RouteRoundel route={row.route} size={16} fallback="initial" className="ns-qa-rd" />
                         )}
                         <span
                           aria-hidden

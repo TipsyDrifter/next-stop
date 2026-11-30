@@ -21,20 +21,20 @@
  *   - 運休＝淡化不刪除線；已済＝淡＋刪除線；漏班＝赭（三者互斥，順序即優先權）。
  *   - 〆 只是標記，明細在 hover 的 tip（DueTip）與浮層締切段；點〆＝點格（〆 不吃 click，落到點擊面）。
  */
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { parseRule, type NodeRow } from "../../domain";
 import { formatDateRangeBadge, isFlexibleRangeTicket } from "../../domain/dateRange";
 import type { DateCount, DueEntry, ScheduleEntry } from "../../data";
-import { batchSetDate } from "../../store/batchActions";
 import { useNodeStore } from "../../store/nodeStore";
 import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { DayCell } from "../common/DayCell";
 import { useDragReorder } from "../common/dragReorder";
+import { pickClick, wasMarqueeJustEnded } from "../common/selection/desktopSelection";
 import { moveRunFlow } from "../outline/nodeFlows";
 import { HISTORY_MSG } from "../schedule/scheduleActions";
 import { mdw } from "../schedule/streamModel";
-import { dayRowModel } from "./DayRow";
+import { dayRowModel, dropScheduleDragItems, parseScheduleDragKey, scheduleEntryKey } from "./DayRow";
 import type { StationDayMark } from "../../domain/weekAims";
 import { StationMark } from "../weekAims/parts";
 import { useCalendar } from "./useCalendarController";
@@ -140,52 +140,82 @@ export function CalendarCell({
   // 三線格內記號（0-2 乙插槽）：直接取控制器 context；三線零登記＝undefined
   const cal = useCalendar();
   const marks = cal.marks[day];
+  const pickedIds = useSelectionStore((s) => (s.scope === "schedule" ? s.ids : null));
+  const pickedSet = useMemo(() => (pickedIds?.length ? new Set(pickedIds) : null), [pickedIds]);
   const visibleEntries = hiddenNodeIds && hiddenNodeIds.size > 0
     ? entries.filter((e) => !hiddenNodeIds.has(e.node_id))
     : entries;
   const shown = truncate ? visibleEntries.slice(0, MONTH_SHOWN) : visibleEntries;
 
-  // 回饋乙 ☎3①：格內的票拖到別的格子＝改到那一天（單張也走 batchSetDate，附復原）。
-  // 格內清單沒有縫（順序照時刻），只能拖到外部落點；已蓋済的不能改期（同推遲的守門）。
-  // 定期券（⑥ D-主-295）：來源這一格就是那一班，拖到別天＝只改這一班；運休中與過去的班擋下，其餘邊界（那天已有一班…）由 moveRunFlow 回原因
+  // 回饋乙 ☎3① ＋ v1.41 回饋 15：格內的票支援多選與整批跨格拖曳改期（含額外場次列 -slot:<planId> 獨立改期，附復原）。
   const [itemsEl, setItemsEl] = useState<HTMLDivElement | null>(null);
   useDragReorder({
     root: itemsEl,
-    items: shown.map((e) => ({ id: e.node_id })),
+    items: shown.map((e) => ({ id: scheduleEntryKey(e) })),
     slots: false,
     disabled: !inRange,
-    dragIds: (id) => {
+    dragIds: (dragKey) => {
+      const parsed = parseScheduleDragKey(dragKey);
+      const nid = parsed?.nodeId ?? dragKey;
       const sel = useSelectionStore.getState();
-      if (sel.scope !== "schedule" || !sel.ids.includes(id)) return [id];
+      if (sel.scope !== "schedule" || !sel.ids.includes(nid)) return [dragKey];
       const batch = sel.ids.filter((x) => {
-        const n = nodes[x];
-        return !!n && !parseRule(n.repeat_rule);
+        const n = nodes[x] ?? useNodeStore.getState().calendar.nodes[x];
+        return !n || !parseRule(n.repeat_rule);
       });
-      return batch.length > 0 ? batch : [id];
+      if (batch.length === 0) return [dragKey];
+      return batch.map((x) => {
+        if (x === nid) return dragKey;
+        const localHit = shown.find((e) => e.node_id === x);
+        return localHit ? scheduleEntryKey(localHit) : x;
+      });
     },
-    canDrag: (id) => {
-      const n = nodes[id];
+    canDrag: (dragKey) => {
+      const parsed = parseScheduleDragKey(dragKey);
+      const nid = parsed?.nodeId ?? dragKey;
+      const n = nodes[nid];
       if (!n) return "這一張不能拖";
-      const entry = entries.find((e) => e.node_id === id);
+      const entry = entries.find(
+        (e) => e.node_id === nid && (e.slot_plan_id ?? null) === (parsed?.slotPlanId ?? null),
+      );
       if (entry?.is_done) return "已蓋済的票不能改期——要改先取消済章";
-      if (entry && parseRule(n.repeat_rule)) {
+      if (entry && !entry.slot_plan_id && parseRule(n.repeat_rule)) {
         if (entry.occurrence_status === "skipped") return "運休中的班不能改期——要改先取消運休";
-        const occDue = useNodeStore.getState().currentOccurrences[id]?.due_on ?? null;
+        const occDue = useNodeStore.getState().currentOccurrences[nid]?.due_on ?? null;
         if (dayRowModel(entry, n, undefined, occDue, cal.today).isHistory) return HISTORY_MSG;
       }
       return true;
     },
     onRefuse: (_id, why) => useUiStore.getState().showToast({ message: why }, 3500),
-    resolve: (_ids, place) => {
+    resolve: (dragKeys, place) => {
       if (place.kind !== "target" || place.type !== "date") return "拖到某一天的格子上，就改到那一天";
-      if (place.target === day) return "已經是這一天";
       if (place.target < cal.today) return "不能排到過去的日子";
+      if (dragKeys.length === 1 && place.target === day) return "已經是這一天";
+      if (
+        dragKeys.length > 1 &&
+        dragKeys.every((k) => {
+          const p = parseScheduleDragKey(k);
+          if (p) return p.date === place.target;
+          return nodes[k]?.scheduled_on === place.target;
+        })
+      ) {
+        return "已經是這一天";
+      }
       return true;
     },
-    onDrop: (ids, place) => {
+    onDrop: (dragKeys, place) => {
       if (place.kind !== "target" || place.type !== "date") return;
-      if (parseRule(nodes[ids[0]]?.repeat_rule ?? null)) void moveRunFlow(ids[0], day, place.target);
-      else void batchSetDate(ids, place.target, `已改到 ${mdw(place.target)}`);
+      if (dragKeys.length === 1) {
+        const p0 = parseScheduleDragKey(dragKeys[0]);
+        const nid0 = p0?.nodeId ?? dragKeys[0];
+        if (!p0?.slotPlanId && parseRule(nodes[nid0]?.repeat_rule ?? null)) {
+          void moveRunFlow(nid0, day, place.target);
+          return;
+        }
+      }
+      void dropScheduleDragItems(dragKeys, place.target, {
+        singleLabel: `已改到 ${mdw(place.target)}`,
+      });
     },
   });
 
@@ -193,6 +223,17 @@ export function CalendarCell({
 
   const total = count?.total ?? entries.length;
   const rest = visibleEntries.length - shown.length;
+  const restNames =
+    rest > 0
+      ? visibleEntries
+          .slice(MONTH_SHOWN)
+          .map((e) => nodes[e.node_id]?.name ?? "")
+          .filter(Boolean)
+      : [];
+  const moreTitle =
+    restNames.length > 0
+      ? `還有 ${rest} 張：${restNames.join("、")}（點擊開啟右側一日行路）`
+      : `還有 ${rest} 張（點擊開啟右側一日行路）`;
   const dnum = Number(day.slice(8, 10));
   const label =
     `${Number(day.slice(5, 7))}月${dnum}日` +
@@ -206,10 +247,13 @@ export function CalendarCell({
       date={day}
       today={isToday}
       selected={open}
-      className="cal-cell"
+      className={cx("cal-cell", open && "is-day-open")}
       ariaLabel={label}
       tabIndex={focusable ? 0 : -1}
-      onClick={(_d, anchor) => onOpen(anchor)}
+      onClick={(_d, anchor) => {
+        if (wasMarqueeJustEnded()) return;
+        onOpen(anchor);
+      }}
       onAdd={isPast ? undefined : () => onAdd()}
       addLabel="在這天新增車票"
     >
@@ -251,21 +295,43 @@ export function CalendarCell({
           ref={setItemsEl}
           className="items"
           aria-hidden
-          // 清單要吃得到指標才拖得起來（calendar.css 打開 pointer-events）；點一下照舊＝點格（開當日浮層）
-          onClick={(e) => e.currentTarget.closest(".ns-daycell")?.querySelector<HTMLButtonElement>(".ns-daycell-hit")?.click()}
+          onClick={(e) => {
+            if (wasMarqueeJustEnded() || e.ctrlKey || e.metaKey || e.shiftKey) {
+              e.stopPropagation();
+              return;
+            }
+            e.currentTarget.closest(".ns-daycell")?.querySelector<HTMLButtonElement>(".ns-daycell-hit")?.click();
+          }}
         >
           {shown.map((e) => {
             const node = nodes[e.node_id];
             const route = node?.route_id ? routes.find((r) => r.id === node.route_id) : undefined;
             const isFlex = Boolean(node && isFlexibleRangeTicket(node));
+            const isPicked = Boolean(pickedSet?.has(e.node_id));
             const flexLabel =
               isFlex && node?.scheduled_on ? formatDateRangeBadge(node.scheduled_on, node.scheduled_end) : null;
-            return (
+              const entryKey = scheduleEntryKey(e);
+              return (
               <div
-                key={`${e.date}-${e.node_id}`}
-                className={cx("it", toneOf(e), isFlex && "is-flex")}
+                key={entryKey}
+                className={cx("it", toneOf(e), isFlex && "is-flex", isPicked && "is-picked")}
                 title={flexLabel ? `${node?.name ?? ""}（期間自由券 ${flexLabel}）` : node?.name}
-                data-drag-id={e.node_id}
+                data-drag-id={entryKey}
+                data-marquee-id={e.node_id}
+                onMouseDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    pickClick("schedule", e.node_id, cal.scheduleOrder, ev, useUiStore.getState().selectedId);
+                  }
+                }}
+                onClick={(ev) => {
+                  if (wasMarqueeJustEnded() || ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                  }
+                }}
               >
                 <i className="dot" style={{ background: route?.color ?? "var(--route-none)" }} />
                 <span className="nm">{node?.name ?? ""}</span>
@@ -273,7 +339,11 @@ export function CalendarCell({
               </div>
             );
           })}
-          {rest > 0 && <div className="more">＋{rest} 張</div>}
+          {rest > 0 && (
+            <div className="more" title={moreTitle}>
+              ＋{rest} 張
+            </div>
+          )}
         </div>
       )}
     </DayCell>

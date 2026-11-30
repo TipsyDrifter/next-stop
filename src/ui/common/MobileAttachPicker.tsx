@@ -42,20 +42,26 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeRow } from "../../domain";
 import type { AttachTarget } from "../../domain/notes";
 import { excludeSubtrees, pruneToSelectable } from "../../domain/moveTo";
-import { roundelStyle } from "./roundel";
+import { RouteRoundel as CommonRouteRoundel } from "./RouteRoundel";
 import { groupRoutesByLine, useAttachOptions, type AttachKind, type AttachOption } from "../notes/useAttachOptions";
 import { useBackLayer } from "../mobile/backStack";
 import { MSheet } from "./MSheet";
 
 /* ───────── 共用小件 ───────── */
 
-/** 路線圓牌（亮盤深字；顏色換算走 roundelStyle，與 Sidebar／MobileRouteMap 同法） */
-export function RouteRoundel({ route, className }: { route: Pick<NodeRow, "code" | "name" | "color">; className?: string }) {
-  return (
-    <span aria-hidden className={"roundel" + (className ? " " + className : "")} style={roundelStyle(route.color)}>
-      {route.code ?? route.name.slice(0, 1)}
-    </span>
-  );
+/** 路線圓牌（收斂委派共用正圓襯線番號章 RouteRoundel；向下相容 sm=18 / xs=15 class 慣例） */
+export function RouteRoundel({
+  route,
+  className,
+  size,
+}: {
+  route: Pick<NodeRow, "code" | "name" | "color">;
+  className?: string;
+  size?: number;
+}) {
+  const tokens = className ? className.split(/\s+/) : [];
+  const resolvedSize = size ?? (tokens.includes("xs") ? 15 : tokens.includes("sm") ? 18 : 24);
+  return <CommonRouteRoundel route={route} size={resolvedSize} fallback="initial" className={className} />;
 }
 
 /** 路線色點（7px；捕捉框落點與票根用） */

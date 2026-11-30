@@ -53,6 +53,7 @@ import { TicketTime } from "../calendar/DayRow";
 import { PunchNick, SealCarryOver, SealStopover, SealSuspended } from "../stamps";
 import { lineTodayRowActions } from "../../lines/runtime";
 import { PriorityMark } from "../common/PriorityMark";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { PopMenu, hotkeyCaps, type PopMenuItem } from "../common/PopMenu";
 import { IconDots } from "../common/icons";
 import { NodeCrumb } from "../common/NodeCrumb";
@@ -350,7 +351,6 @@ export function TodayRow({
   const fare = fareOf(rule, row);
   const status = STATUS_LABEL[row.status];
   const accent = route?.color ?? "var(--route-none)";
-  const badge = route?.code ?? (route ? route.name.slice(0, 1) : "臨");
   const lineName = route?.name ?? "無路線";
   const dueLate = !!row.due_on && row.due_on <= dateKey;
   /** 乘車日 chip 印的日子＝這一列在講的那一天（定期券吃班次日，其餘吃 scheduled_on） */
@@ -679,16 +679,12 @@ export function TodayRow({
                 reattach.open(e.currentTarget);
               }}
             >
-              <span aria-hidden className={route ? "badge" : "badge dashed"}>
-                {badge}
-              </span>
+              <RouteRoundel route={route ?? null} size={31} variant="outline" fallback="initial" emptyMode="temp" />
               <span className="line-name">{lineName}</span>
             </button>
           ) : (
             <>
-              <span aria-hidden className={route ? "badge" : "badge dashed"}>
-                {badge}
-              </span>
+              <RouteRoundel route={route ?? null} size={31} variant="outline" fallback="initial" emptyMode="temp" />
               <span className="line-name">{lineName}</span>
             </>
           )}

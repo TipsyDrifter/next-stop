@@ -29,10 +29,13 @@
  *
  * 使用者可見的頁名「行程表」（D-主-2／P2）：`PageId`／scope／settings key 仍叫 calendar，只改字。
  */
-import { useRef } from "react";
+import { useCallback, useEffect, useRef, type KeyboardEvent } from "react";
 import { useHotkeyRevision } from "../shell/useHotkeyRevision";
-import { capsOfHotkey } from "../shell/hotkeys";
+import { capsOfHotkey, isEditableTarget } from "../shell/hotkeys";
 import { addDays } from "../../lib/date";
+import { runAtomicNav } from "../../store/navHistoryStore";
+import { useNodeStore } from "../../store/nodeStore";
+import { selectedIn, useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { jumpToTimetableSchedule } from "../../store/timetableScheduleStore";
 import { hotkeyCaps } from "../common/PopMenu";
@@ -48,7 +51,7 @@ import { DateSeal } from "../stamps";
 import { StreamView } from "../schedule/StreamView";
 import { WeekTimeGrid } from "../schedule/WeekTimeGrid";
 import { useScheduleUiStore } from "../schedule/scheduleUiStore";
-import { DayPopover } from "./DayPopover";
+import { getCalendarDayCachedNode } from "./CalendarDayPanel";
 import { DueTip } from "./DueTip";
 import { MonthGrid } from "./MonthGrid";
 import { MonthMarginNote, MonthStats } from "./MonthHeaderNotes";
@@ -63,7 +66,9 @@ import {
   type CalendarViewMode,
 } from "./useCalendarController";
 import { useCalendarKeyboard } from "./useCalendarKeyboard";
-import { dismissOnBlankClick } from "../common/selection/desktopSelection";
+import { SelectionBar } from "../common/selection/SelectionBar";
+import { dismissOnBlankClick, selectAll } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import "./calendar.css";
 
 const MONTH_EN = [
@@ -122,9 +127,68 @@ export function CalendarView() {
   /** 時段（主線②）：週的另一種排法——頁首／‹ ›／統計全照週 */
   const timeView = c.view === "time";
   // 串流時格層表只剩 Esc（StreamView 自己吃 daylist 那張表）
-  const onKeyDown = useCalendarKeyboard(c.keys, c.blocked || stream);
+  const calKeyDown = useCalendarKeyboard(c.keys, c.blocked || stream);
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (
+      !stream &&
+      !timeView &&
+      !c.blocked &&
+      !e.nativeEvent.isComposing &&
+      e.keyCode !== 229 &&
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === "a" &&
+      !isEditableTarget(e.target) &&
+      c.scheduleOrder.length > 0
+    ) {
+      e.preventDefault();
+      selectAll("schedule", c.scheduleOrder);
+      return;
+    }
+    calKeyDown(e);
+  };
   const streamEmpty = useScheduleUiStore((st) => st.streamEmpty);
   const focusDay = useScheduleUiStore((st) => st.focusDay);
+
+  // 月／週視圖同步更新 schedule 範圍的可見順序；若右側日頁停在其他月份，保留其已選 id 以支援跨月整批拖曳
+  const scheduleOrderKey = c.scheduleOrder.join("|");
+  useEffect(() => {
+    if (stream) return;
+    const ui = useUiStore.getState();
+    const sel = useSelectionStore.getState();
+    const dayOut =
+      ui.panelOpen &&
+      ui.calendarDayPanel &&
+      (ui.calendarDayPanel.day < c.range.from || ui.calendarDayPanel.day > c.range.to);
+    const allowed =
+      dayOut && sel.scope === "schedule" && sel.ids.length > 0
+        ? [...new Set([...c.scheduleOrder, ...sel.ids])]
+        : c.scheduleOrder;
+    sel.prune("schedule", allowed);
+  }, [stream, scheduleOrderKey, c.range.from, c.range.to, c.scheduleOrder]);
+
+  useEffect(() => {
+    return () => {
+      if (useSelectionStore.getState().scope === "schedule") {
+        useSelectionStore.getState().clear();
+      }
+    };
+  }, []);
+
+  useMarqueeSelection({
+    containerRef,
+    itemSelector: ".cal-cell .it[data-marquee-id], .wk-card[data-marquee-id]",
+    getSelectedIds: () => selectedIn("schedule"),
+    onSelectIds: (ids) => useSelectionStore.getState().set("schedule", ids),
+    disabled: stream || timeView,
+    excludeSelector: ".ns-weekaims, .ns-aims, .wk-summary",
+  });
+
+  const lookupScheduleNode = useCallback((id: string) => {
+    const st = useNodeStore.getState();
+    return st.calendar.nodes[id] ?? getCalendarDayCachedNode(id) ?? st.tree.byId[id] ?? st.today.byId[id];
+  }, []);
 
   const cur = dateOf(c.cursor);
   const monthEn = MONTH_EN[cur.getMonth()];
@@ -161,9 +225,7 @@ export function CalendarView() {
       tabIndex={0}
       onKeyDown={onKeyDown}
       onClick={dismissOnBlankClick}
-      // 捲動即關浮層（技術自決；原型的浮層是 fixed、不跟捲動）
       onScroll={() => {
-        if (c.popTarget) c.closeDay();
         if (c.tipTarget) c.hideTip();
       }}
       aria-label="行程表"
@@ -220,13 +282,15 @@ export function CalendarView() {
                   type="button"
                   className="ns-cal-jump-tt"
                   title="前往時刻表 › 日程排時段"
-                  onClick={() =>
-                    jumpToTimetableSchedule(
-                      stream ? (focusDay ?? c.today) : (c.selectedDay ?? c.today),
-                      "desktop",
-                      c.view === "week" ? "week" : "day",
-                    )
-                  }
+                  onClick={() => {
+                    void runAtomicNav(() => {
+                      jumpToTimetableSchedule(
+                        stream ? (focusDay ?? c.today) : (c.openDayKey ?? c.selectedDay ?? c.today),
+                        "desktop",
+                        c.view === "week" ? "week" : "day",
+                      );
+                    });
+                  }}
                 >
                   排時段 ›
                 </button>
@@ -290,16 +354,8 @@ export function CalendarView() {
           )}
         </div>
 
-        {/* 當日清單浮層（底端草稿列由 popTarget.draft 決定；seq 變＝重開） */}
-        {c.popTarget && (
-          <DayPopover
-            day={c.popTarget.day}
-            anchor={c.popTarget.anchor}
-            draft={c.popTarget.draft === true}
-            seq={c.popTarget.seq ?? 0}
-            onClose={c.closeDay}
-          />
-        )}
+        {/* 全行程表共用底部批量操作列（月／週／串流／右側一日行路日頁共用） */}
+        <SelectionBar scope="schedule" lookup={lookupScheduleNode} />
         {/* 〆 hover 明細（WP5 填內容） */}
         {c.tipTarget && <DueTip day={c.tipTarget.day} anchor={c.tipTarget.anchor} />}
         {/* 期間快速跳轉（v1.40 D-1.40-3：月／串流選月份、週／時段選整週） */}

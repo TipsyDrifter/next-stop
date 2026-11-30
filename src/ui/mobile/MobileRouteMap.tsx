@@ -88,7 +88,7 @@ import {
   useNodeStore,
   type TreeIndex,
 } from "../../store/nodeStore";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel as CommonRouteRoundel } from "../common/RouteRoundel";
 import { dismissSelectionOnBlankClick } from "../common/selection/desktopSelection";
 import { EmptyState } from "../common/EmptyState";
 import { IconPlus } from "../common/icons";
@@ -274,19 +274,7 @@ function CaretRight() {
 
 /** 路線圓牌（沿 Sidebar 的 RouteRoundel：亮盤深字；無代碼時只留圓點，仍佔位不跳行） */
 function RouteRoundel({ route }: { route: NodeRow }) {
-  const disc = roundelStyle(route.color);
-  if (route.code) {
-    return (
-      <span aria-hidden className="roundel" style={disc}>
-        {route.code}
-      </span>
-    );
-  }
-  return (
-    <span aria-hidden className="roundel">
-      <i className="dot" style={{ background: disc.background }} />
-    </span>
-  );
+  return <CommonRouteRoundel route={route} size={23} fallback="dot" />;
 }
 
 /* ═══════════════ 第一層：我的路線 ═══════════════ */

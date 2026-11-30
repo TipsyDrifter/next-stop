@@ -35,6 +35,7 @@ import { REPEAT_ONLY_MSG, REPEAT_RESCHEDULE_MSG } from "../../data";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
 import { resetRunTimeFlow } from "../outline/nodeFlows";
 import { isSettling, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
+import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { addDays, todayKey } from "../../lib/date";
 import { canStampRow, dayRowModel, mmdd, type DayRowModel } from "../calendar/DayRow";
@@ -73,8 +74,8 @@ export interface ScheduleActions {
   deferRange(t: ScheduleTarget, start: string | null, end: string | null, isMultiDay?: boolean): void;
   /** 刪除（UI 丙-3 D5）：common/deleteNodeFlow（全 App 同一支：≥5 個子項先問、toast「已刪除『名稱』」＋「復原」） */
   remove(nodeId: string): void;
-  /** 桌機 `.`：select(id)＋setPanelOpen(true) */
-  openPanel(nodeId: string): void;
+  /** 桌機 `.` 或詳情選單：select(id, runDate)＋setPanelOpen(true) */
+  openPanel(nodeId: string, runDate?: string | null): void;
   /** 每班／單發票時刻（＋預計）：updateNode(id, { scheduled_time, estimate_min? })；estimateMin 為 undefined＝不送（主線② §3.10） */
   setTime(nodeId: string, time: string | null, estimateMin?: number | null): void;
   /** 定期券本班：setRunTime(nodeId, railDate, time)；非定期券 ⇒ toast TIME_REPEAT_ONLY_MSG */
@@ -342,8 +343,8 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
       void confirmAndDeleteNode(nodeId);
     },
 
-    openPanel(nodeId) {
-      ui().select(nodeId);
+    openPanel(nodeId, runDate) {
+      ui().select(nodeId, runDate ?? null);
       ui().setPanelOpen(true);
     },
 
@@ -393,7 +394,13 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
 export function scheduleRowMenu(
   actions: ScheduleActions,
   row: DayRowModel,
-  opts: { today: string; openDefer(): void; pick?(): void },
+  opts: {
+    today: string;
+    openDefer(): void;
+    pick?(): void;
+    picked?: boolean;
+    order?: readonly string[];
+  },
 ): PopMenuItem[] {
   const node = row.node;
   if (!node) return [];
@@ -448,11 +455,24 @@ export function scheduleRowMenu(
       items.push({ key: "pick", label: "選日期／區間…", onSelect: opts.openDefer });
     }
   }
-  // ⑧ 同類：多選的可點入口（只有串流有多選；當日清單不傳）
-  if (opts.pick) items.push({ key: "select", label: "選取", onSelect: opts.pick });
+  // ⑧ 同類：多選的可點入口（串流／週間見開き／一日行路皆支援）
+  if (opts.pick) {
+    items.push({ key: "select", label: "選取", onSelect: opts.pick });
+  } else if (opts.picked !== undefined || opts.order !== undefined) {
+    items.push({
+      key: "select",
+      label: opts.picked ? "取消選取" : "選取",
+      onSelect: () => {
+        const sel = useSelectionStore.getState();
+        if (opts.order) sel.toggle("schedule", node.id, opts.order);
+        else if (opts.picked) sel.clear();
+        else sel.start("schedule", node.id);
+      },
+    });
+  }
   items.push(
     { key: "move", label: "移動到…", onSelect: () => requestMoveTo(node.id) },
-    { key: "panel", label: "詳情", hotkeyId: "daylist.panel", onSelect: () => actions.openPanel(node.id) },
+    { key: "panel", label: "詳情", hotkeyId: "daylist.panel", onSelect: () => actions.openPanel(node.id, row.isRepeat ? row.entry.date : null) },
     { key: "del", label: "刪除", cut: true, danger: true, onSelect: () => actions.remove(node.id) },
   );
   return items;

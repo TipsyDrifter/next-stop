@@ -16,6 +16,7 @@ import { followRename } from "../data/tagRepository";
 import { MOCK_FIRST_TICKET, type MergeCellNow, type MergeNotice } from "../data/syncRepository";
 import { CONFLICT_COL_LABEL, KIND_LABEL, ruleValueText, type NodeRow } from "../domain";
 import { clipLabel, mergeObjectKey } from "../domain/syncMerge";
+import { groupOutboxRows, type GroupedOutboxItem } from "../domain/syncOutbox";
 import type { SyncRowLabel } from "../lines/types";
 import { lineSyncRowLabel } from "../lines/runtime";
 import { todayKey } from "../lib/date";
@@ -33,7 +34,11 @@ const CORE_TABLES = new Set(["nodes", "work_logs", "occurrences"]);
 
 /** 核心 settings 表（目前只有 `day_start_hour`）：Rust 對每張表都記通知，KeyValue 也算，所以主線自己解名字 */
 const SETTINGS_COL_LABEL: Readonly<Record<string, string>> = { value: "設定" };
-const SETTINGS_LABEL: Readonly<Record<string, string>> = { day_start_hour: "一天從幾點開始", saved_filters: "常用篩選" };
+const SETTINGS_LABEL: Readonly<Record<string, string>> = {
+  day_start_hour: "一天從幾點開始",
+  week_start: "每週從星期幾開始",
+  saved_filters: "常用篩選",
+};
 
 /**
  * 欄名表：核心三表＝`CONFLICT_COL_LABEL`（nodes 系專用）；三線表＝undefined（插槽沒給就印欄名原文，§0-1 第 16 條）。
@@ -200,11 +205,12 @@ export async function resolveMergeLabel(
       const known = Object.prototype.hasOwnProperty.call(SETTINGS_LABEL, n.row_id);
       return { label: known ? SETTINGS_LABEL[n.row_id] : "一項設定", cols: SETTINGS_COL_LABEL, generic: !known };
     }
-    const fn = lineSyncRowLabel(n.tbl, shell);
-    if (!fn) return n.tbl === "tags" ? tagLabel(n.row_id) : "fallback";
+    const tbl = n.tbl === "entity_tags" ? "taggings" : n.tbl;
+    const fn = lineSyncRowLabel(tbl, shell);
+    if (!fn) return tbl === "tags" ? tagLabel(n.row_id) : "fallback";
     // 一條線丟錯（同步丟或 reject）都當作 null（契約 §3.3）
     const r = await Promise.resolve()
-      .then(() => fn(n.tbl, n.row_id, shell))
+      .then(() => fn(tbl, n.row_id, shell))
       .catch(() => null);
     return r === SYNC_LABEL_FALLBACK ? "fallback" : r;
   } catch (e) {
@@ -276,4 +282,57 @@ export async function renameResidueKeys(list: readonly MergeNotice[]): Promise<S
 /** toast 用：清單恰好一筆時解它的 label（截 12 字）；多筆或解不到 ⇒ null */
 export async function resolveToastLabel(list: readonly MergeNotice[], shell: "desktop" | "mobile"): Promise<string | null> {
   return (await resolveToastParts(list, shell))?.label ?? null;
+}
+
+/**
+ * 第九本 2B（B4）：「待送出修改（離線佇列 sync_outbox）」檢視器共用白話解析入口——
+ * 100% 複用 `resolveMergeLabel` 跨模組名稱與欄位轉譯（支援 `entity_tags` 別名正規化為 `taggings`）。
+ */
+export async function resolveOutboxRowLabel(
+  tbl: string,
+  rowId: string,
+  shell: "desktop" | "mobile",
+): Promise<ResolvedMergeLabel | null | "fallback"> {
+  const synth: MergeNotice = {
+    kind: "overwritten",
+    tbl: tbl === "entity_tags" ? "taggings" : tbl,
+    row_id: rowId,
+    col: null,
+    mine: null,
+    theirs: null,
+    winner: "mine",
+    their_device: "",
+    by_me: true,
+    hlc: "",
+    at: "",
+  };
+  return resolveMergeLabel(synth, shell);
+}
+
+export interface PendingOutboxSnapshot {
+  rawCount: number;
+  items: GroupedOutboxItem[];
+  labels: Record<string, ResolvedMergeLabel | null | "fallback">;
+}
+
+/**
+ * 載入並轉譯目前待送出修改佇列（Store 層封裝，讓 UI 元件不必直接觸碰 `syncRepo`）。
+ */
+export async function loadPendingOutboxItems(
+  shell: "desktop" | "mobile",
+  limit = 300,
+): Promise<PendingOutboxSnapshot> {
+  const rows = await syncRepo.listOutbox(limit);
+  const items = groupOutboxRows(rows);
+  if (items.length === 0) {
+    return { rawCount: rows.length, items: [], labels: {} };
+  }
+  const pairs = await Promise.all(
+    items.map(async (it) => [it.key, await resolveOutboxRowLabel(it.tbl, it.row_id, shell)] as const),
+  );
+  return {
+    rawCount: rows.length,
+    items,
+    labels: Object.fromEntries(pairs),
+  };
 }

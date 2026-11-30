@@ -25,7 +25,8 @@ import type { ReactNode } from "react";
 import { useNotesStore, type InboxKind, type NotesSection } from "../../store/notesStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { useTagStore } from "../../store/tagStore";
-import { IconX, Roundel } from "./notesBits";
+import { RouteRoundel } from "../common/RouteRoundel";
+import { IconX } from "./notesBits";
 import { notesFlush } from "./notesFlush";
 import { SideWeeks } from "./SideWeeks";
 import { TagTree } from "./tags/TagTree";
@@ -147,8 +148,8 @@ export function NotesCoverAux() {
                   </div>
                 )}
                 {filterBtn("$all", undefined, "全部", <span aria-hidden className="roundel ns-notes-rdblank" />)}
-                {filterBtn("$none", "none", "無路線", <Roundel route={null} />)}
-                {routes.map((r) => filterBtn(r.id, r.id, r.name, <Roundel route={r} />))}
+                {filterBtn("$none", "none", "無路線", <RouteRoundel route={null} size={23} emptyMode="blank" className="ns-notes-aux-empty" />)}
+                {routes.map((r) => filterBtn(r.id, r.id, r.name, <RouteRoundel route={r} size={23} fallback="dot" />))}
               </>
             )}
           </div>

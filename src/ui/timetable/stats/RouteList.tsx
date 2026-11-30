@@ -22,7 +22,7 @@ import {
 import { TT_TEXT } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
 import { useNodeStore } from "../../../store/nodeStore";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { KIND_GLYPH } from "../../outline/OutlineRow";
 import { Delta } from "./parts";
 import {
@@ -254,14 +254,8 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
             <span className="ns-tt-stats-rlead-x" aria-hidden="true">
               {row.key === ROUTE_GONE ? "✕" : "—"}
             </span>
-          ) : node?.code ? (
-            <span className="roundel" style={roundelStyle(node.color)} aria-hidden="true">
-              {node.code}
-            </span>
           ) : (
-            <span className="roundel" aria-hidden="true">
-              <i className="dot" style={{ background: roundelStyle(node?.color).background }} />
-            </span>
+            <RouteRoundel route={node} size={23} fallback="dot" gone={deleted && !node} />
           );
 
           const rawTree = !special ? r.routeTrees[row.key] ?? [] : [];

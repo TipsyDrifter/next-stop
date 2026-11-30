@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import {
   WEEKDAYS_WORK,
   autoRoutineFor,
+  checkPlanTimes,
   checkRoutineDates,
   dayRoutineOf,
   isRoutineActiveOn,
@@ -23,10 +24,21 @@ import {
   routineRangeStatus,
   routinesOverlapDates,
   serializeRoutineItems,
+  slotsOfNode,
   weekdayOwners,
   type TimePlanRow,
   type TimeRoutineRow,
 } from "./timetableRoutine.ts";
+import {
+  DEFAULT_TASK_FILTER,
+  isTaskLate,
+  isTaskOverdue,
+  matchTask,
+  type TaskFilterCtx,
+  type TaskNode,
+} from "./taskFilter.ts";
+import { lateItemsOf, planItemOf, planTimeWrite } from "./timetableSchedule.ts";
+import { planSyncLabel, type SyncLabelLookup, type SyncLabelText } from "../lines/timetableSyncLabel.ts";
 
 function mkRoutine(id: string, overrides: Partial<TimeRoutineRow> = {}): TimeRoutineRow {
   return {
@@ -172,5 +184,227 @@ describe("G2 · 作息範本生效起日／結束日（start_day ～ end_day）"
     // 在 2027-03-01，fall 已到期，傳入 today 時週一歸屬 spring
     const ownersInSpring = weekdayOwners([fall, spring], "2027-03-01");
     assert.equal(ownersInSpring[0], "spring");
+  });
+});
+
+describe("v1.41 回饋 4 · 無時刻純日期場次與跨日多場次誤點判定（Last Session Rule）", () => {
+  test("checkPlanTimes：支援無時刻純日期場次（start_hm === '' && end_hm === ''），並攔截單邊空值與非法日期", () => {
+    assert.doesNotThrow(() => checkPlanTimes("2026-12-05", "", ""));
+    assert.doesNotThrow(() => checkPlanTimes("2026-12-05", "09:00", "10:30"));
+    assert.throws(() => checkPlanTimes("2026/12/05", "", ""), /日期不對/);
+    assert.throws(() => checkPlanTimes("2026-12-05", "09:00", ""), /時刻/);
+    assert.throws(() => checkPlanTimes("2026-12-05", "", "10:00"), /時刻/);
+    assert.throws(() => checkPlanTimes("2026-12-05", "11:00", "10:00"), /結束時間/);
+  });
+
+  test("slotsOfNode：同日內有時刻場次排在無時刻純日期場次之前", () => {
+    const mkSlot = (id: string, day: string, s: string, e: string): TimePlanRow => ({
+      id,
+      day,
+      start_hm: s,
+      end_hm: e,
+      category_id: null,
+      node_id: "node-1",
+      routine_id: null,
+      label: null,
+      kind: null,
+      route_id: null,
+      account_id: null,
+      device_id: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+      updated_at: "2026-12-01T00:00:00.000Z",
+      synced_at: null,
+      deleted_at: null,
+    });
+    const rows = [
+      mkSlot("s-untimed", "2026-12-05", "", ""),
+      mkSlot("s-morning", "2026-12-05", "09:00", "10:30"),
+      mkSlot("s-earlier-day", "2026-12-03", "", ""),
+    ];
+    assert.deepEqual(
+      slotsOfNode(rows, "node-1").map((r) => r.id),
+      ["s-earlier-day", "s-morning", "s-untimed"],
+    );
+  });
+
+  test("planSyncLabel：對 start_hm === '' 格式化為 M/D（未定時刻）", () => {
+    const look: SyncLabelLookup = {
+      now: Date.now(),
+      dayStartHour: 6,
+      categoryName: () => null,
+      nodeName: (id) => (id === "n-1" ? "專題彩排" : null),
+      routeName: () => null,
+    };
+    const text = {
+      syncNodeGone: "一張車票",
+      syncCatGone: "已刪除的分類",
+      syncSlotOrdinal: (n: number) => `第 ${n} 場`,
+      syncCols: { time_blocks: {}, time_categories: {}, time_goals: {}, time_plans: { day: "日期" } },
+      goalPeriodWord: {},
+      goalDirectionWord: {},
+    } as unknown as SyncLabelText;
+
+    const untimedRow: TimePlanRow = {
+      id: "p-u",
+      day: "2026-12-05",
+      start_hm: "",
+      end_hm: "",
+      category_id: null,
+      node_id: "n-1",
+      routine_id: null,
+      label: null,
+      kind: null,
+      route_id: null,
+      account_id: null,
+      device_id: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+      updated_at: "2026-12-01T00:00:00.000Z",
+      synced_at: null,
+      deleted_at: null,
+    };
+    const res = planSyncLabel(untimedRow, look, text, 2);
+    assert.equal(res.label, "12/5（未定時刻） 專題彩排 第 2 場");
+    assert.equal(res.fmt?.("start_hm", ""), "未定時刻");
+  });
+
+  test("isTaskLate & isTaskOverdue：跳日多場次在最後場次結束前絕不誤判誤點", () => {
+    const baseTask: TaskNode = {
+      id: "t-1",
+      kind: "ticket",
+      parent_id: null,
+      route_id: null,
+      status: "todo",
+      scheduled_on: "2026-12-01",
+      scheduled_end: null,
+      due_on: null,
+      priority: "mid",
+      updated_at: "2026-12-01T00:00:00.000Z",
+    };
+    // 中間空檔日 12/02，後續還有 12/03 場次：不算誤點
+    assert.equal(isTaskLate(baseTask, undefined, "2026-12-02", "2026-12-03"), false);
+    assert.equal(isTaskOverdue(baseTask, undefined, "2026-12-02", "2026-12-03"), false);
+    // 最後場次日當天 12/03：不算誤點
+    assert.equal(isTaskLate(baseTask, undefined, "2026-12-03", "2026-12-03"), false);
+    // 最後場次日過後 12/04：算誤點
+    assert.equal(isTaskLate(baseTask, undefined, "2026-12-04", "2026-12-03"), true);
+    assert.equal(isTaskOverdue(baseTask, undefined, "2026-12-04", "2026-12-03"), true);
+
+    // matchTask 看板／篩選視圖透過 TaskFilterCtx.lastSlotDayOf 對齊同一把尺
+    const lateFilter = { ...DEFAULT_TASK_FILTER, late: true };
+    const gapCtx: TaskFilterCtx = {
+      today: "2026-12-02",
+      occurrences: {},
+      depot: new Set(),
+      tagsOf: () => [],
+      lastSlotDayOf: (id) => (id === "t-1" ? "2026-12-03" : null),
+    };
+    assert.equal(matchTask(baseTask, lateFilter, gapCtx), false);
+    assert.equal(matchTask(baseTask, lateFilter, { ...gapCtx, today: "2026-12-04" }), true);
+  });
+
+  test("planItemOf & planTimeWrite：保留無時刻額外場次 slotPlanId，且多日乘車券（is_multi_day === 1）排時刻絕不抹除 scheduled_end", () => {
+    // 1. 無時刻純日期額外場次保留 slotPlanId，且不設 rangeOrigin
+    const untimedSlotItem = planItemOf(
+      {
+        date: "2026-12-05",
+        node_id: "n-slot",
+        kind: "single",
+        occurrence_status: null,
+        is_late: false,
+        is_done: false,
+        is_assumed: false,
+        time: null,
+        slot_plan_id: "slot-3",
+      },
+      {
+        estimate_min: 90,
+        time_overrides: null,
+        repeat_rule: null,
+        scheduled_on: "2026-12-01",
+        scheduled_end: "2026-12-06",
+        is_multi_day: null,
+      },
+    );
+    assert.equal(untimedSlotItem.slotPlanId, "slot-3");
+    assert.equal(untimedSlotItem.rangeOrigin, undefined);
+
+    // 2. 多日乘車券（is_multi_day === 1）：不當作期間自由券，排時刻時不帶 scheduledEnd: null
+    const multiDayItem = planItemOf(
+      {
+        date: "2026-12-02",
+        node_id: "n-multi",
+        kind: "single",
+        occurrence_status: null,
+        is_late: false,
+        is_done: false,
+        is_assumed: false,
+        time: null,
+      },
+      {
+        estimate_min: 60,
+        time_overrides: null,
+        repeat_rule: null,
+        scheduled_on: "2026-12-01",
+        scheduled_end: "2026-12-05",
+        is_multi_day: 1,
+      },
+    );
+    assert.equal(multiDayItem.rangeOrigin, undefined);
+    assert.deepEqual(planTimeWrite(multiDayItem, "10:00"), {
+      op: "setTime",
+      id: "n-multi",
+      time: "10:00",
+    });
+
+    // lateItemsOf 對誤點的多日乘車券同樣不設 rangeOrigin
+    const lateMulti = lateItemsOf(
+      [
+        {
+          id: "n-multi",
+          bucket: "late",
+          status: "todo",
+          repeat_rule: null,
+          occurrence: null,
+          scheduled_on: "2026-12-01",
+          scheduled_end: "2026-12-05",
+          is_multi_day: 1,
+          scheduled_time: null,
+          estimate_min: 60,
+          carried_from: null,
+        },
+      ],
+      "2026-12-06",
+    );
+    assert.equal(lateMulti.items[0]?.rangeOrigin, undefined);
+
+    // 3. 期間自由券（is_multi_day === null）：維持收斂為單日（scheduledEnd: null）
+    const flexItem = planItemOf(
+      {
+        date: "2026-12-02",
+        node_id: "n-flex",
+        kind: "single",
+        occurrence_status: null,
+        is_late: false,
+        is_done: false,
+        is_assumed: false,
+        time: null,
+      },
+      {
+        estimate_min: 45,
+        time_overrides: null,
+        repeat_rule: null,
+        scheduled_on: "2026-12-01",
+        scheduled_end: "2026-12-05",
+        is_multi_day: null,
+      },
+    );
+    assert.deepEqual(flexItem.rangeOrigin, { start: "2026-12-01", end: "2026-12-05" });
+    assert.deepEqual(planTimeWrite(flexItem, "10:00"), {
+      op: "setTime",
+      id: "n-flex",
+      time: "10:00",
+      scheduledOn: "2026-12-02",
+      scheduledEnd: null,
+    });
   });
 });

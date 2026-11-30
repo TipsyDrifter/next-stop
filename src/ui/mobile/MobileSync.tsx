@@ -64,6 +64,7 @@ import { CloudSnapshots } from "../common/CloudSnapshots";
 import { NEEDS_PASSPHRASE_TEXT } from "../common/SyncBanner";
 import { RECOVERY_CODE_LEN, formatRecoveryInput } from "../common/RecoveryCodeDialog";
 import { MergeNotices } from "../common/MergeNotices";
+import { PendingOutboxList, PendingOutboxToggle } from "../common/PendingOutboxList";
 import { useDataExport } from "../settings/DataExportBlock";
 import { useBackLayer } from "./backStack";
 
@@ -109,6 +110,7 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
   const keyringUnreadable = !configured && !!status?.joined && !!status?.last_error;
   /** 產品評審 B1：已加入狀態下重填四欄（換 token／撤銷 token 之後唯一的路） */
   const [updatingCreds, setUpdatingCreds] = useState(false);
+  const [outboxOpen, setOutboxOpen] = useState(false);
   const credsRejected = phase === "stopped" && !!status?.last_error?.includes("拒絕了這組憑證");
   /** 產品評審 B1：鍵違い且原因是「另一台換過鑰匙」——出路只有一條，畫面就只給那一條 */
   const rotatedLocked = phase === "locked" && status?.locked_reason === "rotated";
@@ -151,7 +153,16 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
           {configured && status?.needs_passphrase && <p className="m2-note m2-recovery-need">{NEEDS_PASSPHRASE_TEXT.status}</p>}
           {!!status?.skipped_missing_total && <p className="m2-note">{describeSkipped(status.skipped_missing_total)}</p>}
           {bridgeError && <p className="m2-note is-fail">這版手機 App 還不支援同步（{bridgeError}）。</p>}
-          {!!status?.pending_ops && <p className="m2-note">待上傳 {status.pending_ops} 筆</p>}
+          {(configured || !!status?.pending_ops) && (
+            <div>
+              <PendingOutboxToggle
+                shell="mobile"
+                pendingOps={status?.pending_ops ?? 0}
+                open={outboxOpen}
+                onToggle={() => setOutboxOpen((v) => !v)}
+              />
+            </div>
+          )}
           {status?.last_orphans && (
             <p className="m2-note m2-sy-orphans">
               上次改用另一份資料時，已另存 {status.last_orphans.count} 筆未送出的修改
@@ -175,6 +186,15 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
             </p>
           )}
         </div>
+
+        {outboxOpen && (
+          <PendingOutboxList
+            shell="mobile"
+            pendingOps={status?.pending_ops ?? 0}
+            lastSyncAt={status?.last_sync_at ?? null}
+            onClose={() => setOutboxOpen(false)}
+          />
+        )}
 
         {/* 主線③（契約 §4.1）：「最近兩台撞到的」——清單空時整區不出現；與桌機同一個元件 */}
         <MergeNotices shell="mobile" />

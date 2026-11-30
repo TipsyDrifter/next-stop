@@ -25,8 +25,9 @@ import {
   type FilterListSort,
 } from "../../../store/boardStore";
 import { useNodeStore } from "../../../store/nodeStore";
+import { useTimetablePlanStore } from "../../../store/timetablePlanStore";
 import { useUiStore } from "../../../store/uiStore";
-import { BoardCard } from "../../board/BoardCard";
+import { BoardCard, lastSlotDayForNode } from "../../board/BoardCard";
 import { moveCardsToStatus } from "../../board/boardActions";
 import { useSavedCounts } from "../../board/useSavedCounts";
 import { useStampLinger } from "../../board/useStampLinger";
@@ -36,7 +37,7 @@ import { IconChevron, IconClose, IconDots } from "../../common/icons";
 import { MSheet, MSheetItem } from "../../common/MSheet";
 import { PriorityMark } from "../../common/PriorityMark";
 import { DoneToggleChip } from "../../common/quickadd";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { dismissSelectionOnBlankClick } from "../../common/selection/desktopSelection";
 import { useSelectable } from "../../common/selection/useSelectable";
 import { Tabs } from "../../common/Tabs";
@@ -214,6 +215,7 @@ export function MobileFilterView() {
   const taskCount = useBoardStore((s) => s.tasks.length);
   const routes = useNodeStore((s) => s.routes);
   const occurrences = useNodeStore((s) => s.currentOccurrences);
+  const slotDaysByNode = useTimetablePlanStore((s) => s.slotDaysByNode);
   const counts = useSavedCounts();
   const hideDone = useUiStore((s) => s.hideDone);
   const toggleHideDone = useUiStore((s) => s.toggleHideDone);
@@ -364,13 +366,7 @@ export function MobileFilterView() {
         {outlineSections.map((sec) => (
           <section key={sec.routeKey} className="m-bf-rsec" aria-label={sec.route?.name ?? "臨時車票"}>
             <header className="m-bf-rsec-hd">
-              <span
-                aria-hidden
-                className={"roundel m-bf-rbadge" + (sec.route ? "" : " is-temp")}
-                style={sec.route ? roundelStyle(sec.route.color) : undefined}
-              >
-                {sec.route ? (sec.route.code ?? sec.route.name.slice(0, 1)) : "臨"}
-              </span>
+              <RouteRoundel route={sec.route} size={20} fallback="initial" emptyMode="temp" className="m-bf-rbadge" />
               <span className="m-bf-rname">
                 {sec.route ? (sec.route.arrived_on ? `${sec.route.name}・車庫` : sec.route.name) : "臨時車票"}
               </span>
@@ -387,7 +383,7 @@ export function MobileFilterView() {
                   const isContext = it.role === "ancestor" || !node;
                   const occ = node ? occurrences[node.id] : undefined;
                   const status = node ? cardStatus(node, occ) : null;
-                  const late = node ? isTaskLate(node, occ, today) : false;
+                  const late = node ? isTaskLate(node, occ, today, lastSlotDayForNode(node, slotDaysByNode)) : false;
                   return (
                     <div
                       key={it.id}
@@ -455,9 +451,10 @@ export function MobileFilterView() {
                 }
                 const n = r.node;
                 const occ = occurrences[n.id];
+                const lastSlotDay = lastSlotDayForNode(n, slotDaysByNode);
                 const card = {
                   ...cardFromTreeNode(n, occ, null),
-                  late: isTaskLate(n, occ, today) ? ("inday" as const) : null,
+                  late: isTaskLate(n, occ, today, lastSlotDay) ? ("inday" as const) : null,
                   stampHint: null,
                 };
                 const status = cardStatus(n, occ);
@@ -500,7 +497,8 @@ export function MobileFilterView() {
         {shown.map((r) => {
           const n = r.node;
           const occ = occurrences[n.id];
-          const card = { ...cardFromTreeNode(n, occ, null), late: isTaskLate(n, occ, today) ? ("inday" as const) : null, stampHint: null };
+          const lastSlotDay = lastSlotDayForNode(n, slotDaysByNode);
+          const card = { ...cardFromTreeNode(n, occ, null), late: isTaskLate(n, occ, today, lastSlotDay) ? ("inday" as const) : null, stampHint: null };
           const status = cardStatus(n, occ);
           const extra: ReactNode[] = [
             ...(r.crumb.length ? [<span className="m-bf-crumb">{r.crumb.join(" › ")}</span>] : []),

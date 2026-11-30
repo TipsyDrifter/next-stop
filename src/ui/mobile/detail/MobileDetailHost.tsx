@@ -24,7 +24,8 @@ import { useUiStore } from "../../../store/uiStore";
 import { CommitInput } from "../../common/fields";
 import { MFullPage } from "../../common/MFullPage";
 import { MSheet, MSheetItem } from "../../common/MSheet";
-import { MobileAttachPicker, RouteRoundel } from "../../common/MobileAttachPicker";
+import { MobileAttachPicker } from "../../common/MobileAttachPicker";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import type { AttachKind } from "../../notes/useAttachOptions";
 import { MobileDatePicker, type DateQuick } from "../../common/MobileDatePicker";
 import { dateChipRangeText } from "../../common/DateChip";
@@ -59,7 +60,7 @@ import { fmtLogStamp, splitLogs, timeCardOf } from "./detailModel";
 import { MobileRepeatSection } from "./MobileRepeatSection";
 import { MobileRouteBody } from "./MobileRouteBody";
 import { useMobileDetailStore } from "./mobileDetailStore";
-import { AmountRows, DoneAt, Row, StatusRows, TeikiRunMobileRows } from "./MobileStateRows";
+import { AmountRows, DoneAt, Row, StatusRows, TeikiRunMobileRows, TeikiUpcomingMobileRows } from "./MobileStateRows";
 import { MobileStationRow } from "./MobileStationRow";
 import "./detail.css";
 
@@ -463,7 +464,7 @@ function LocationPickRow({ info, onOpen }: { info: NodeLocationInfo; onOpen: () 
       <button type="button" className="m-dt-pick" aria-label={`掛在：${pathText}`} onClick={onOpen}>
         {info.route ? (
           <>
-            <RouteRoundel route={info.route} />
+            <RouteRoundel route={info.route} size={18} />
             <span className="m-dt-loc-path">{pathText}</span>
           </>
         ) : (
@@ -494,7 +495,6 @@ function Stub({
   const todaySerial = useNodeStore((s) => s.today.byId[node.id]?.serial);
   const serials = useNodeStore((s) => s.serials);
   const serial = todaySerial ?? serialOf(serials, node.id);
-  const color = route?.color ?? "var(--route-none)";
 
   const displayFare =
     fareMode !== undefined
@@ -512,9 +512,7 @@ function Stub({
 
   return (
     <div className="m-dt-stub">
-      <span className={"m-dt-route" + (route ? "" : " is-none")} style={{ ["--c" as string]: color }} aria-hidden="true">
-        {route ? (route.code ?? route.name.slice(0, 1)) : "臨"}
-      </span>
+      <RouteRoundel route={route ?? null} size={22} />
       <span className="m-dt-route-name">{route ? route.name : "無路線"}</span>
       {serial && <span className="m-dt-serial">No.{serial}</span>}
       <span
@@ -555,6 +553,7 @@ function TaskFields({
   const runOverrides = useNodeStore((s) => s.runOverrides);
   const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
   const weekStart = useUiStore((s) => s.weekStart);
+  const targetRunDate = useMobileDetailStore((s) => s.runDate);
   const repeatable = REPEATABLE_KINDS.includes(node.kind);
   const { draft, push } = repeat;
 
@@ -650,6 +649,7 @@ function TaskFields({
                   node={node}
                   railDate={usv.railDate}
                   locked={usv.stamped || usv.runSuspended || usv.paused}
+                  isTarget={targetRunDate === usv.railDate}
                   onRunTime={() => {
                     if (usv.railDate) setSub({ kind: "run", railDate: usv.railDate });
                   }}
@@ -669,6 +669,13 @@ function TaskFields({
                   onRunSeat={(railDate, slotName) => setSub({ kind: "seat", slotId: node.id, slotName, dueOn: railDate })}
                 />
               )}
+              <TeikiUpcomingMobileRows
+                node={node}
+                railDate={usv.railDate}
+                targetRunDate={targetRunDate}
+                onRunTime={(railDate) => setSub({ kind: "run", railDate })}
+                onRunSeat={(railDate, slotName) => setSub({ kind: "seat", slotId: node.id, slotName, dueOn: railDate })}
+              />
               {node.due_on && (
                 <Row label="締切日">
                   <div className="m-dt-due-row">
@@ -732,7 +739,7 @@ function TaskFields({
               {/* 第一組：乘車日時（日期膠囊 ＋ 時刻膠囊） */}
               <Row
                 label="乘車日時"
-                tall={timeOpen || (!isFlexRange && canHaveExtraSlots && Boolean(node.scheduled_time) && !hasExtraSlots && !slotsOpen)}
+                tall={timeOpen || (!isFlexRange && canHaveExtraSlots && !hasExtraSlots && !slotsOpen)}
               >
                 <div className="m-dt-dt-wrap">
                   <div className="m-dt-dt-bar">
@@ -828,10 +835,10 @@ function TaskFields({
                     </div>
                   )}
 
-                  {!isFlexRange && canHaveExtraSlots && Boolean(node.scheduled_time) && !hasExtraSlots && !slotsOpen && (
+                  {!isFlexRange && canHaveExtraSlots && !hasExtraSlots && !slotsOpen && (
                     <div className="m-dt-add-slot-row">
                       <button type="button" className="m-dt-add-slot" onClick={() => setSlotsOpen(true)}>
-                        ＋ 加時段
+                        ＋ 新增場次
                       </button>
                     </div>
                   )}

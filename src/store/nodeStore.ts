@@ -267,6 +267,8 @@ interface NodeStore {
   loading: boolean;
   error: string | null;
   lastDeleted: string[] | null;
+  /** 每次 refresh() 成功完成後遞增，供 useUpcomingRuns / useDoneRuns 等訂閱未來班次變更即時重刷 */
+  refreshSeq: number;
 
   loadSidebar: () => Promise<void>;
   /** 只重載路線列尾的未完成數（loadSidebar 結尾會叫） */
@@ -429,6 +431,7 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   loading: false,
   error: null,
   lastDeleted: null,
+  refreshSeq: 0,
 
   async loadSidebar() {
     try {
@@ -618,6 +621,7 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
       get().loadToday(get().today.dateKey ?? undefined),
       cal.from && cal.to ? get().loadCalendar(cal.from, cal.to) : Promise.resolve(),
     ]);
+    set((s) => ({ refreshSeq: s.refreshSeq + 1 }));
   },
 
   async setArrival(writes) {

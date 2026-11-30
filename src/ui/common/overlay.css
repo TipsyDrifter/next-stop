@@ -129,6 +129,7 @@
 .ns-kind-badge.is-done { color: var(--color-ink-faint); }
 /* 夜間燈箱：亮盤深字（m3-ext-routemap 銀河版 .roundel 逐字；值在 theme.css --on-roundel） */
 [data-theme="dark"] .ns-qj .roundel { color: var(--on-roundel); }
+.ns-roundel.is-done { opacity: .62; }
 .roundel .dot { display: block; width: 9px; height: 9px; border-radius: 50%; }
 
 /* 選項（設定的主題三選）：原型 .status 式小字標籤；選中＝作用中 --sel-fg（粉彩靛、銀河金；§2.10） */

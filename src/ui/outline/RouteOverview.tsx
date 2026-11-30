@@ -34,7 +34,7 @@ import { PageHeader } from "../common/PageHeader";
 import { PopMenu, hotkeyCaps, type PopMenuItem } from "../common/PopMenu";
 import { IconChevron, IconDots, IconPlus } from "../common/icons";
 import { rowContextMenu } from "../common/contextMenu";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { dismissOnBlankClick } from "../common/selection/desktopSelection";
 import { requestDeleteRoute } from "../panel/routeFlows";
 import { requestArrive } from "../panel/arrivalFlows";
@@ -247,9 +247,7 @@ function RouteCard({
       onContextMenu={rowContextMenu(() => ({ overline: ROUTE_OV, label, items: routeMenu(route, lines) }))}
     >
       <header className="ns-ov-cardhead">
-        <span aria-hidden className="ns-ov-roundel" style={roundelStyle(route.color)}>
-          {route.code ?? ""}
-        </span>
+        <RouteRoundel route={route} size={28} fallback="dot" className="ns-ov-roundel" />
         <h3>{route.name}</h3>
         <More label={label} overline={ROUTE_OV} items={() => routeMenu(route, lines)} />
       </header>

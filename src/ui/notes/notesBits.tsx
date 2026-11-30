@@ -13,7 +13,7 @@ import type { AttachTarget } from "../../domain/notes";
 import { dayKeyOf, todayKey } from "../../lib/date";
 import { useUiStore } from "../../store/uiStore";
 import { formatChord, hotkeyById } from "../shell/hotkeys";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { svgProps } from "../sidebar/gnavIcons";
 
 /* ───────── 圖示（16×16 線稿，筆觸 1.3px；原型 app.js 的 I.pen／search／plus／x） ───────── */
@@ -93,14 +93,16 @@ export function IconCaret({ size = 10 }: { size?: number }) {
 
 /* ───────── 路線圓牌／色點 ───────── */
 
-/** 路線圓牌（亮盤深字；換算見 ui/common/roundel.ts）。route=null ⇒ 虛線空圓（無路線） */
+/** 路線圓牌（正圓襯線番號章；委派共用 RouteRoundel）。route=null ⇒ 虛線空圓（無路線） */
 export function Roundel({ route, xs = false }: { route: NodeRow | null | undefined; xs?: boolean }) {
-  const cls = `roundel ns-notes-rd${xs ? " xs" : ""}`;
-  if (!route) return <span aria-hidden className={`${cls} empty`} />;
   return (
-    <span aria-hidden className={cls} style={roundelStyle(route.color)}>
-      {route.code ?? ""}
-    </span>
+    <RouteRoundel
+      route={route ?? null}
+      size={xs ? 15 : 17}
+      fallback="dot"
+      emptyMode="blank"
+      className={`ns-notes-rd${xs ? " xs" : ""}`}
+    />
   );
 }
 

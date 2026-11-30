@@ -88,11 +88,11 @@
 }
 .cover .foil-rule { margin: 18px 6px 0; opacity: .6; }
 
-/* 路線圓牌（書封路線清單／側板路線色／快速跳轉）：亮盤深字 */
+/* 路線圓牌（書封路線清單／側板路線色／快速跳轉）：亮盤深字・經典襯線體 */
 .roundel {
   width: 23px; height: 23px; flex: none; border-radius: 50%;
   display: grid; place-items: center;
-  font-family: var(--font-latin); font-weight: 600; font-size: 10.5px; /* 票券專用（圓牌字），原型定值（§2.9） */
+  font-family: var(--font-latin); font-optical-sizing: auto; font-weight: 700; font-size: 10.5px; /* 票券專用（圓牌字），原型定值（§2.9） */
   color: var(--on-roundel); letter-spacing: 0;
 }
 [data-theme="dark"] .roundel { color: var(--on-roundel); }

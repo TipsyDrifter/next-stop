@@ -1,0 +1,981 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * calendarDayPanel.css — 桌機右側常駐「一日行路日頁（側板模式）」＋ 子母返回條 ＋ 手機單日對等摘要（v1.41 回饋 16 · D-1.41-2）
+ *
+ * 鐵則：
+ *   1. 全面採用語意層 CSS Tokens（零裸色碼；`--color-seal` 僅限 `済` 印記）。
+ *   2. 圓角分工（D-1.31-7）：控件 `var(--radius-ctl)`、紙卡 `var(--radius-card)`、路線章 `50%`、迷你膠囊 `var(--radius-pill)`。
+ *   3. 同時供 `DetailPanel.tsx`、`CalendarDayPanel.tsx` 與 `MobileSchedule.tsx` 匯入，不碰 `panel.css` 與 `schedule-mobile.css`。
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ───── DetailPanel 子母返回條（從一日行路點進單張車票詳情時頂部常駐） ───── */
+.panel .ns-cdp-backbar {
+  position: sticky;
+  top: -38px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: -38px -26px 14px;
+  padding: 13px 46px 9px 22px;
+  background-color: var(--color-paper);
+  border-bottom: 1px dashed var(--color-dash);
+}
+
+.panel .ns-cdp-backbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.panel .ns-cdp-backbtn:hover {
+  color: var(--accent);
+  background: var(--hover-bg);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.panel .ns-cdp-backbtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.panel .ns-cdp-back-arr {
+  font-family: var(--font-latin);
+  font-size: 14px;
+  line-height: 1;
+  transform: translateY(-0.5px);
+}
+
+/* ───── 一日行路日頁側板內距微調（340px 寬度內給清單充足呼吸空間） ───── */
+.panel.is-day-panel .panel-scroll {
+  padding: 16px 18px 28px;
+}
+
+.ns-cdp {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  outline: none;
+}
+
+/* ───── 抬頭負荷儀表 ───── */
+.ns-cdp-head {
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--color-dash);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ns-cdp-overline {
+  margin: 0;
+  padding-right: 32px;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.24em;
+  color: var(--color-ink-faint);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ns-cdp-overline .latin {
+  font-family: var(--font-latin);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.ns-cdp-titlebar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-right: 30px;
+}
+
+.ns-cdp-date {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--color-ink);
+}
+
+.ns-cdp-date.is-today::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  vertical-align: 3px;
+  background: var(--color-late);
+  transform: rotate(45deg);
+}
+
+.ns-cdp-dow {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.08em;
+  color: var(--color-ink-soft);
+}
+
+.ns-cdp-today-pill {
+  padding: 1px 6px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-late) 12%, transparent);
+  color: var(--color-late);
+  font-family: var(--font-display);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.3;
+}
+
+.ns-cdp-stepnav {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ns-cdp-stepbtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-latin);
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-cdp-stepbtn:hover {
+  color: var(--color-ink);
+  background: var(--hover-bg);
+  border-color: var(--color-line);
+}
+
+.ns-cdp-stepbtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* 負荷統計橫條 */
+.ns-cdp-meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-soft);
+  letter-spacing: 0.06em;
+}
+
+.ns-cdp-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ns-cdp-stat b {
+  font-family: var(--font-latin);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+
+.ns-cdp-stat.is-late {
+  color: var(--color-late);
+}
+
+.ns-cdp-stat.is-late b {
+  color: var(--color-late);
+}
+
+.ns-cdp-dotsep {
+  color: var(--color-ink-faint);
+  font-size: var(--fs-micro);
+}
+
+/* 預定到站車站銘牌列 */
+.ns-cdp-stations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ns-cdp-station-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-high) 70%, transparent);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-cdp-station-chip:hover {
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.ns-cdp-station-chip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp-station-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.ns-cdp-station-route {
+  color: var(--color-ink-faint);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+
+/* 快捷操作列：［全選未完］ ＋ ［排時段 ›］ */
+.ns-cdp-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.ns-cdp-actions .ns-btn {
+  height: var(--ctl-h-sm);
+  padding: 0 9px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+}
+
+.ns-cdp-actions .ns-btn.is-active {
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.ns-cdp-actions .ns-cdp-ttbtn {
+  margin-left: auto;
+}
+
+.ns-cdp-draghint {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-ctl);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+/* ───── 中段當日行路清單（班次段 ＋ 草稿列 ＋ 締切段） ───── */
+.ns-cdp-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+}
+
+.ns-cdp-sec {
+  padding: 4px 0 8px;
+}
+
+.ns-cdp-sec h4 {
+  margin: 0 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  color: var(--color-ink-soft);
+}
+
+.ns-cdp-sec h4 .rule {
+  flex: 1;
+  border-top: 1px dashed var(--color-dash);
+}
+
+.ns-cdp-sec.is-due h4 {
+  color: var(--color-late);
+}
+
+.ns-cdp-sec.is-due h4 .rule {
+  border-top-color: var(--color-late);
+  opacity: 0.4;
+}
+
+.ns-cdp-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.ns-cdp-empty {
+  margin: 0;
+  padding: 10px 2px 6px;
+  font-size: var(--fs-sm);
+  color: var(--color-ink-faint);
+  letter-spacing: 0.08em;
+}
+
+.ns-cdp-add {
+  padding: 2px 0 8px;
+}
+
+.ns-cdp-add .ns-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.ns-cdp-draft-qa {
+  margin: 4px 0 10px;
+}
+
+/* ═══ DayRow 在 .ns-cdp 內的完整排印與検印欄規則（對齊 daypop.css / schedule.css） ═══ */
+.ns-cdp .prow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 4px;
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-cdp .prow:hover {
+  background: var(--hover-bg);
+}
+
+.ns-cdp .prow.is-picked:hover {
+  background: var(--sel-bg);
+}
+
+.ns-cdp .prow:focus {
+  outline: none;
+}
+
+.ns-cdp .prow:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.ns-cdp .roundel-s {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+.ns-cdp .prow-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ns-cdp .prow .t {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: line-through transparent 1px;
+  transition:
+    color 0.25s,
+    text-decoration-color 0.25s;
+}
+
+.ns-cdp .prow.done .t {
+  color: var(--color-ink-faint);
+  text-decoration-color: color-mix(in srgb, var(--color-ink) 35%, transparent);
+}
+
+.ns-cdp .prow.is-paused .t {
+  color: var(--color-ink-faint);
+}
+
+.ns-cdp .prow.skipped .t {
+  color: var(--color-ink-soft);
+}
+
+.ns-cdp .prow.late .t {
+  color: var(--color-late);
+}
+
+.ns-cdp .prow .tm {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+.ns-cdp .prow .tm .hm {
+  font-family: var(--font-latin);
+  font-weight: 500;
+  font-size: var(--fs-ui);
+  letter-spacing: 0.03em;
+}
+
+.ns-cdp .prow .tm .hz {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+  color: var(--color-ink-soft);
+}
+
+.ns-cdp .prow .tm .nx {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--color-ink-faint);
+  margin-left: 2px;
+}
+
+.ns-cdp .prow .tm .once {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+  border-bottom: 1px dotted currentColor;
+  margin-left: 3px;
+}
+
+.ns-cdp .prow .tm .oob {
+  letter-spacing: 0.1em;
+  color: var(--color-ink-faint);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  padding: 0 3px;
+  margin-left: 3px;
+  font-size: 9.5px;
+}
+
+.ns-cdp .prow .tm.past,
+.ns-cdp .prow .tm.past .hz {
+  color: var(--color-late);
+}
+
+.ns-cdp .prow.done .tm,
+.ns-cdp .prow.done .tm .hz {
+  color: var(--color-ink-faint);
+}
+
+.ns-cdp .prow .rep {
+  flex: none;
+  color: var(--color-ink-faint);
+  display: grid;
+  place-items: center;
+}
+
+.ns-cdp .prow .rep-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.ns-cdp .prow .rep-btn:hover {
+  color: var(--accent);
+}
+
+.ns-cdp .prow .rep-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp .prow .detail {
+  display: none;
+  flex: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 2px 2px 4px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+  color: var(--color-ink-faint);
+  transition: color 0.15s;
+}
+
+.ns-cdp .prow:hover .detail,
+.ns-cdp .prow:focus .detail,
+.ns-cdp .prow:focus-within .detail {
+  display: block;
+}
+
+.ns-cdp .prow .detail:hover {
+  color: var(--accent);
+}
+
+.ns-cdp .prow .detail:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp .defer {
+  flex: none;
+  border: 1px solid var(--color-dash);
+  background: transparent;
+  border-radius: var(--radius-ctl);
+  color: var(--color-ink-soft);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  padding: 3px 7px 3px 9px;
+  cursor: pointer;
+  font-family: inherit;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.ns-cdp .defer:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ns-cdp .defer:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp .prow.done .defer {
+  display: none;
+}
+
+.ns-cdp .prow .row-more {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  cursor: pointer;
+  color: var(--color-ink-soft);
+  opacity: var(--dim);
+  transition:
+    opacity var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-cdp .prow:hover .row-more,
+.ns-cdp .prow:focus-within .row-more,
+.ns-cdp .prow .row-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.ns-cdp .prow .row-more:hover,
+.ns-cdp .prow .row-more[aria-expanded="true"] {
+  background: var(--hover-bg);
+  color: var(--color-ink);
+}
+
+.ns-cdp .prow .row-more:focus-visible {
+  opacity: 1;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp .stamp-s {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px dashed var(--color-dash);
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--color-ink-faint);
+  position: relative;
+  padding: 0;
+  transition:
+    border-color 0.18s,
+    transform 0.18s;
+}
+
+.ns-cdp .stamp-s:hover {
+  border-color: var(--accent);
+  transform: rotate(-5deg);
+}
+
+.ns-cdp .stamp-s:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp .stamp-s.locked {
+  cursor: default;
+}
+
+.ns-cdp .stamp-s.locked:hover {
+  border-color: var(--color-dash);
+  transform: none;
+}
+
+.ns-cdp .seal-s {
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 2px solid var(--color-seal);
+  color: var(--color-seal);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  background: radial-gradient(
+    circle at 36% 30%,
+    color-mix(in srgb, var(--color-seal) 12%, transparent),
+    transparent 62%
+  );
+  transform: rotate(-8deg);
+  opacity: 0;
+  pointer-events: none;
+  filter: url(#inkbleed);
+}
+
+[data-theme="dark"] .ns-cdp .seal-s {
+  background: radial-gradient(
+    circle at 36% 30%,
+    color-mix(in srgb, var(--color-seal) 14%, transparent),
+    transparent 62%
+  );
+}
+
+.ns-cdp .prow.done .seal-s {
+  opacity: 0.94;
+}
+
+.ns-cdp .prow.done .stamp-s {
+  border-color: transparent;
+}
+
+.ns-cdp .prow.fresh .seal-s {
+  animation: stampIn 0.4s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.ns-cdp .susp-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: unsafe center;
+}
+
+.ns-cdp .susp-slot .ns-imp {
+  --ns-zoom: 0.78;
+}
+
+.ns-cdp .stopover-slot .ns-imp {
+  --ns-zoom: 0.56;
+}
+
+.ns-cdp .prow.skipped .stamp-s,
+.ns-cdp .prow.is-paused .stamp-s {
+  border-color: transparent;
+}
+
+.ns-cdp .prow .sime-g {
+  flex: none;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-late);
+  transform: rotate(-6deg);
+  line-height: 1;
+}
+
+.ns-cdp .noexec {
+  flex: none;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  border: 1px solid var(--color-dash);
+  color: var(--color-ink-faint);
+  padding: 1px 4px 1px 6px;
+}
+
+.ns-cdp .due-tag {
+  flex: none;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  color: var(--color-late);
+}
+
+.ns-cdp .ns-ph-tag.is-multiday {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--sel-bg);
+  color: var(--accent);
+}
+
+/* ───── 底端三線足跡摘要（專注時數 · 旅客日記預覽／補寫 · 售票口收支） ───── */
+.ns-cdp-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px dashed var(--color-dash);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ns-cdp-foot-head {
+  margin: 0 0 2px;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  color: var(--color-ink-faint);
+}
+
+.ns-cdp-foot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ns-cdp-foot-row {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-high) 65%, transparent);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-cdp-foot-row:hover {
+  border-color: var(--accent);
+  background: var(--sel-bg);
+}
+
+.ns-cdp-foot-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cdp-foot-tag {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--color-ink-soft);
+  padding: 1px 5px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+}
+
+.ns-cdp-foot-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+.ns-cdp-foot-main.is-muted {
+  color: var(--color-ink-soft);
+}
+
+.ns-cdp-foot-main b {
+  font-family: var(--font-latin);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-cdp-foot-sub {
+  color: var(--color-ink-faint);
+  margin-left: 6px;
+  font-size: var(--fs-micro);
+}
+
+.ns-cdp-foot-arr {
+  flex: none;
+  font-family: var(--font-latin);
+  font-size: 13px;
+  color: var(--color-ink-faint);
+}
+
+.ns-cdp-foot-row:hover .ns-cdp-foot-arr {
+  color: var(--accent);
+}
+
+/* ───── 手機端 MobileSchedule DaySection 對等補強（預估總時數 · 全選未完 · 底端三線足跡膠囊） ───── */
+[data-shell="mobile"] .m-sch-est-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+  color: var(--color-ink-soft);
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+[data-shell="mobile"] .m-sch-pickopen-btn {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  margin-left: 4px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-high) 70%, transparent);
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+[data-shell="mobile"] .m-sch-pickopen-btn:active,
+[data-shell="mobile"] .m-sch-pickopen-btn.is-active {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+[data-shell="mobile"] .m-sch-footprints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px 2px;
+  margin-top: 2px;
+  border-top: 1px dashed color-mix(in srgb, var(--color-dash) 65%, transparent);
+}
+
+[data-shell="mobile"] .m-sch-fp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-high) 72%, transparent);
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+[data-shell="mobile"] .m-sch-fp-pill:active {
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+[data-shell="mobile"] .m-sch-fp-pill .fp-k {
+  flex: none;
+  color: var(--color-ink-faint);
+  font-weight: 500;
+}
+
+[data-shell="mobile"] .m-sch-fp-pill .fp-v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+[data-shell="mobile"] .m-sch-fp-pill .fp-v.is-num {
+  font-family: var(--font-latin);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-shell="mobile"] .m-sch-fp-pill .fp-arr {
+  flex: none;
+  font-family: var(--font-latin);
+  color: var(--color-ink-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel .ns-cdp-backbtn,
+  .ns-cdp-stepbtn,
+  .ns-cdp-station-chip,
+  .ns-cdp .prow,
+  .ns-cdp .prow .t,
+  .ns-cdp .prow .detail,
+  .ns-cdp .prow .row-more,
+  .ns-cdp .stamp-s,
+  .ns-cdp .prow.fresh .seal-s,
+  .ns-cdp-foot-row {
+    transition: none;
+    animation: none;
+  }
+}

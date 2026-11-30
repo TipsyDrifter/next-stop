@@ -15,10 +15,15 @@ import { useEffect, useRef, useState } from "react";
 import type { NodeRow } from "../../domain";
 import { nodeRepo } from "../../data";
 import { useNodeStore } from "../../store/nodeStore";
+import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore, type PageId } from "../../store/uiStore";
+import { isEditableTarget } from "../shell/hotkeys";
 import { NodePanel } from "./TaskFields";
 import { RoutePanel } from "./RoutePanel";
+import { CalendarDayPanel } from "../calendar/CalendarDayPanel";
+import { mmdd } from "../calendar/DayRow";
 import "./panel.css";
+import "../calendar/calendarDayPanel.css";
 import "../stamps";
 // 外框（焦點進出、Esc、關閉叉）丙-5 搬到 common/SidePanelFrame（售票口大票同殼；panel.css 仍由本檔載入）
 import { SidePanelFrame } from "../common/SidePanelFrame";
@@ -30,7 +35,6 @@ export function DetailPanel({ narrow = false }: { narrow?: boolean } = {}) {
 }
 
 function PanelShell({ narrow }: { narrow: boolean }) {
-  const setPanelOpen = useUiStore((s) => s.setPanelOpen);
   const selectedId = useUiStore((s) => s.selectedId);
   // 今日視圖的列多半不在當前路線樹裡：tree 找不到就找 today（M3 ③ WP1 接縫）
   const sliced = useNodeStore((s) => (selectedId ? (s.tree.byId[selectedId] ?? s.today.byId[selectedId]) : undefined));
@@ -68,32 +72,65 @@ function PanelShell({ narrow }: { narrow: boolean }) {
   if (!fetching) lastShown.current = node;
   const route = useNodeStore((s) => (s.routeId ? s.routes.find((r) => r.id === s.routeId) : undefined));
   const page = useUiStore((s) => s.page);
+  const calendarDayPanel = useUiStore((s) => s.calendarDayPanel);
 
   // 10-20 磨光② A12：panelOpen 是全域狀態；在沒有節點可選的頁（旅客筆記、時刻表、售票口——它們各有自己的側板）
   // 又沒有東西可攤開時，不畫那塊「選一個節點」空板。只收畫面、不改 panelOpen：回到今日／路線圖／行程表照舊開著。
   // 有節點（例如從筆記荷札跳過來）照畫；路線面板在這些頁也收（D-主-38 乙：路線跟這頁無關，選到節點才有東西可攤開）。
   // 用 display:none 收而不是 return null：外框保持掛載，回到今日頁時不會重掛、不會把焦點從頁面搶進側板。
   const hidden = !node && !NODE_PAGES.has(page);
+  const isCalendarDayMode = page === "calendar" && !node;
+  const showBackToDay = page === "calendar" && Boolean(node) && Boolean(calendarDayPanel);
+  const focusKey = node
+    ? `node:${node.id}`
+    : isCalendarDayMode
+      ? `day:${calendarDayPanel?.day ?? ""}`
+      : route
+        ? `route:${route.id}`
+        : "empty";
 
-  // 窄視窗抽屜模式：即使焦點不在側板內，按 Esc 也能收起覆蓋層抽屜（讓開更高層對話框、選單、日期／時間浮層與開啟中的左側書封抽屜）
+  const handleClose = () => {
+    const ui = useUiStore.getState();
+    if (ui.calendarDayPanel) ui.closeCalendarDay();
+    ui.setPanelOpen(false);
+  };
+
+  const handleEscape = () => {
+    const ui = useUiStore.getState();
+    if (ui.page === "calendar" && ui.selectedId && ui.calendarDayPanel) {
+      ui.select(null);
+      return;
+    }
+    handleClose();
+  };
+
+  // 側板開啟時（不論寬螢幕或窄視窗抽屜）：若焦點掉回 document.body 或不在編輯框／頂層彈窗／多選中，
+  // 按 Esc 一律支援「第一次退回一日行路日頁（若有子母返回）→ 第二次收起側板」。
   useEffect(() => {
-    if (!narrow || hidden) return;
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (isEditableTarget(e.target)) return;
       if (document.querySelector('.ns-app[data-sidebar-drawer="open"]')) return;
       if (
         document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], .ns-dialog, .ns-popmenu, .ns-datepick, .ns-timepick, .ns-select-pop',
+          '[role="dialog"], [role="alertdialog"], [role="menu"], .ns-dialog, .ns-dialog-backdrop, .ns-popmenu, .ns-datepick, .ns-datepicker-pop, .ns-timepick, .ns-select-pop, .ns-defer-pop, .ns-pjump-pop, .ns-qj-backdrop, .ns-qa-pop, .ns-notes-pop, .ns-bd-namepop, .complete-card',
         )
       ) {
         return;
       }
+      if (useSelectionStore.getState().ids.length > 0 || document.documentElement.hasAttribute("data-selbar")) {
+        return;
+      }
+      if (document.querySelector("main .ns-qa-row, main .ns-qa-compact, main .ns-qa-inline")) {
+        return;
+      }
       e.preventDefault();
-      setPanelOpen(false);
+      handleEscape();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [narrow, hidden, setPanelOpen]);
+  }, [hidden]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
@@ -101,12 +138,36 @@ function PanelShell({ narrow }: { narrow: boolean }) {
         <div
           className="ns-narrow-backdrop is-panel"
           aria-hidden="true"
-          onMouseDown={() => setPanelOpen(false)}
+          onMouseDown={handleClose}
         />
       )}
-      <SidePanelFrame hidden={hidden} onClose={() => setPanelOpen(false)}>
+      <SidePanelFrame
+        hidden={hidden}
+        focusKey={focusKey}
+        className={isCalendarDayMode ? "is-day-panel" : undefined}
+        ariaLabel={isCalendarDayMode ? "一日行路日頁" : "詳情側板"}
+        onClose={handleClose}
+        onEscape={handleEscape}
+      >
+        {showBackToDay && calendarDayPanel && (
+          <div className="ns-cdp-backbar">
+            <button
+              type="button"
+              className="ns-cdp-backbtn"
+              title="退回剛才開啟的一日行路日頁（Esc）"
+              onClick={() => useUiStore.getState().select(null)}
+            >
+              <span className="ns-cdp-back-arr" aria-hidden="true">
+                ‹
+              </span>
+              <span>回 {mmdd(calendarDayPanel.day)} 行路</span>
+            </button>
+          </div>
+        )}
         {node ? (
           <NodePanel key={node.id} node={node} />
+        ) : page === "calendar" ? (
+          <CalendarDayPanel />
         ) : route ? (
           <RoutePanel key={route.id} route={route} />
         ) : (

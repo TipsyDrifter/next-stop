@@ -90,9 +90,8 @@
 }
 .ns-notes-dot { width: 7px; height: 7px; border-radius: var(--radius-pill); flex: none; display: inline-block; }
 .ns-notes-dot.none { border: 1px dashed var(--color-ink-faint); }
-.ns-notes .roundel.ns-notes-rd { width: 17px; height: 17px; font-size: 7.5px; } /* 票券尺寸：照原型 */
-.ns-notes .roundel.ns-notes-rd.xs { width: 15px; height: 15px; font-size: 6.5px; } /* 票券尺寸：照原型 */
-.ns-notes .roundel.ns-notes-rd.empty { background: transparent; border: 1px dashed currentColor; opacity: .7; }
+.ns-notes-rd { flex: none; }
+.cover .ns-notes-aux .ns-roundel.ns-notes-aux-empty { border-color: var(--book-muted); opacity: .8; }
 /* 搜尋命中的螢光底：紙面上的作用中色（視覺規範 §0 法則 02：粉彩靛、銀河金）。粉彩靛比金重，取 24% 才跟原本的
    淡金同一個輕重；銀河 --accent＝燙金，維持原本的 38%（銀河零變） */
 .ns-notes-mark { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: var(--radius-ctl); }

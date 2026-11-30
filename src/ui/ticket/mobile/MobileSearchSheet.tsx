@@ -25,7 +25,7 @@ import { useNodeStore } from "../../../store/nodeStore";
 import { groupRoutesByLine } from "../../notes/useAttachOptions";
 import { useUiStore } from "../../../store/uiStore";
 import { todayKey } from "../../../lib/date";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
 import { MSheet } from "../../common/MSheet";
 import { useBackLayer } from "../../mobile/backStack";
@@ -386,9 +386,7 @@ export function MobileSearchSheet({ onClose }: MobileSearchSheetProps) {
                     r.id,
                     filter.routeId === r.id,
                     <>
-                      <span className="roundel" aria-hidden style={roundelStyle(r.color)}>
-                        {r.code ?? r.name.slice(0, 1)}
-                      </span>
+                      <RouteRoundel route={r} size={18} fallback="initial" />
                       {r.name}
                     </>,
                     () => void patchFilter({ routeId: filter.routeId === r.id ? null : r.id }),

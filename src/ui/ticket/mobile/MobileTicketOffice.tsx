@@ -49,7 +49,7 @@ import { TagPills, useMergedEntityTagKeys } from "../../common/TagPills";
 import { useNodeStore } from "../../../store/nodeStore";
 import { useUiStore } from "../../../store/uiStore";
 import { todayKey } from "../../../lib/date";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import {
   UNCAT_EXPENSE_ID,
   UNCAT_INCOME_ID,
@@ -886,11 +886,7 @@ function Row({ e, day }: { e: EntryRow; day?: string }) {
           {hasSubLine && (
             <span className="nt">
               {day !== undefined && <span className="dt">{day}</span>}
-              {route && (
-                <span className="roundel" aria-hidden style={roundelStyle(route.color)}>
-                  {route.code ?? route.name.slice(0, 1)}
-                </span>
-              )}
+              {route && <RouteRoundel route={route} size={16} fallback="initial" />}
               {subCat && <span className="cat">{subCat}</span>}
               {subCat && subNote && (
                 <span className="sep" aria-hidden>

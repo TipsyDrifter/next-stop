@@ -512,6 +512,104 @@
 .m-dt-kids-in:focus { border-bottom-color: var(--accent); }
 .m-dt-kids-in::placeholder { color: var(--color-ink-faint); }
 
+/* ═══ v1.41 D-1.41-1：定期券「後續班次預排座位表」（手機詳情頁，44px 觸控熱區） ═══ */
+.m-teiki-cur-box { display: contents; }
+.m-teiki-cur-box.is-target-run {
+  display: block; padding: 2px 8px; margin: 0 -8px;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--sel-bg) 55%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.m-teiki-upcoming-after {
+  margin: 6px 0 4px; padding: 10px 12px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+  font-size: var(--fs-sm); line-height: 1.55; letter-spacing: .04em; color: var(--color-ink-faint);
+}
+.m-teiki-upcoming {
+  margin-top: 6px; padding: 10px 0 4px;
+  border-top: 1px dashed var(--color-dash);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.m-teiki-upcoming-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.m-teiki-upcoming-title {
+  font-size: var(--fs-xs); font-weight: 500; letter-spacing: .16em; color: var(--color-ink-soft);
+}
+.m-teiki-upcoming-sub {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink-faint);
+}
+.m-teiki-upcoming-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.m-teiki-up-item {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+}
+.m-teiki-up-item.is-skipped {
+  border-style: dashed; opacity: .8;
+}
+.m-teiki-up-item.is-target-run {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--sel-bg) 65%, var(--color-paper-used));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.m-teiki-up-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.m-teiki-up-date-wrap {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap;
+}
+.m-teiki-up-date {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums;
+  font-size: 15px; font-weight: 600; color: var(--color-ink);
+}
+.m-teiki-up-item.is-skipped .m-teiki-up-date {
+  color: var(--color-ink-faint); text-decoration: line-through;
+}
+.m-teiki-up-origin { font-size: var(--fs-xs); color: var(--accent); }
+.m-teiki-up-tag {
+  padding: 1px 5px; border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  font-size: 11px; line-height: 1.25; color: var(--color-ink-soft);
+}
+.m-teiki-up-tag.is-cur {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--color-dash));
+  color: var(--accent);
+}
+.m-teiki-up-tag.is-skip { border-style: dashed; color: var(--stamp-ink); }
+.m-teiki-up-acts { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.m-teiki-up-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 36px; padding: 4px 10px;
+  border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer;
+  font-family: var(--font-body); font-size: var(--fs-sm); color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+.m-teiki-up-btn:active { background: var(--hover-bg); }
+.m-teiki-up-btn.is-on {
+  background: var(--sel-bg); color: var(--sel-fg); border-color: var(--accent);
+}
+.m-teiki-up-body { display: flex; flex-direction: column; gap: 6px; }
+.m-teiki-up-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.m-teiki-up-seat-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.m-teiki-up-seatbtn { min-height: 38px; }
+.m-teiki-up-seatbtn:disabled { opacity: var(--disabled); cursor: not-allowed; }
+.m-teiki-upcoming-more {
+  align-self: stretch; min-height: 44px; padding: 6px 12px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer;
+  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .08em; color: var(--color-ink-soft);
+  -webkit-tap-highlight-color: transparent;
+}
+.m-teiki-upcoming-more:active { background: var(--hover-bg); color: var(--accent); }
+
 @media (prefers-reduced-motion: reduce) {
   .m-dt-sec-body, .m-dt-kid-stamp.is-fresh span { animation: none; }
   .m-dt-mood span, .m-dt-caret, .m-dt-hmbtn, .m-dt-unin-stamp, .m-dt-stamp-slot, .m-dt-unin-act, .m-dt-fare-picker, .m-dt-datechip, .m-dt-timechip, .m-dt-kid-stamp span { transition: none; }

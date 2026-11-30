@@ -26,7 +26,7 @@ import { useNodeStore } from "../../../../store/nodeStore";
 import { groupRoutesByLine } from "../../../notes/useAttachOptions";
 import { useUiStore } from "../../../../store/uiStore";
 import { addDays, todayKey } from "../../../../lib/date";
-import { roundelStyle } from "../../../common/roundel";
+import { RouteRoundel } from "../../../common/RouteRoundel";
 import { MobileDatePicker } from "../../../common/MobileDatePicker";
 import { MFullPage } from "../../../common/MFullPage";
 import { MSheet } from "../../../common/MSheet";
@@ -522,9 +522,7 @@ function RepeatForm({ d, editId, onDone }: { d: RepeatDraft; editId: string | nu
                           aria-pressed={d.routeId === r.id}
                           onClick={() => setDraft({ routeId: r.id })}
                         >
-                          <span className="roundel" aria-hidden style={roundelStyle(r.color)}>
-                            {r.code ?? r.name.slice(0, 1)}
-                          </span>
+                          <RouteRoundel route={r} size={18} fallback="initial" />
                           {r.name}
                         </button>
                       ))}

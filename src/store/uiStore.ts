@@ -353,6 +353,10 @@ interface UiStore {
    */
   mobileTab: MobileTabKey;
   selectedId: string | null;
+  /** v1.41 2A：從行程表點開未來定期班次時指定的目標班次日（YYYY-MM-DD），供詳情面板定位高亮 */
+  selectedRunDate: string | null;
+  /** v1.41 2C：行程表桌機右側常駐「一日行路日頁」狀態（取代舊 332px 窄浮層，支援與單票詳情子母返回） */
+  calendarDayPanel: { day: string; draft?: boolean; seq: number } | null;
   zoomId: string | null;
   collapsed: Record<string, boolean>;
   panelOpen: boolean;
@@ -424,7 +428,9 @@ interface UiStore {
   openRouteMap: () => void;
   setRouteOverview: (on: boolean) => void;
   setMobileTab: (tab: MobileTabKey) => void;
-  select: (id: string | null) => void;
+  select: (id: string | null, runDate?: string | null) => void;
+  openCalendarDay: (day: string, opts?: { draft?: boolean }) => void;
+  closeCalendarDay: () => void;
   setZoom: (id: string | null) => void;
   toggleCollapsed: (id: string) => void;
   setCollapsed: (id: string, value: boolean) => void;
@@ -491,6 +497,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   // ＝tabs.ts 的 DEFAULT_MOBILE_TAB；優先恢復上次手機分頁
   mobileTab: INITIAL_LAST_NAV.mobileTab ?? "today",
   selectedId: null,
+  selectedRunDate: null,
+  calendarDayPanel: null,
   zoomId: null,
   collapsed: {},
   panelOpen: false,
@@ -524,12 +532,15 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setPage: (page) => {
     if (pageById(page).status !== "open") return;
     if (page !== get().page) get().hideToast();
-    set({ page });
+    set({
+      page,
+      ...(page !== "calendar" && get().calendarDayPanel !== null ? { calendarDayPanel: null } : {}),
+    });
     writeLastNav({ page });
   },
   openRouteMap: () => {
     get().setPage("routemap");
-    set({ routeOverview: true, zoomId: null, selectedId: null, panelOpen: false });
+    set({ routeOverview: true, zoomId: null, selectedId: null, selectedRunDate: null, calendarDayPanel: null, panelOpen: false });
     writeLastNav({ page: "routemap", routeOverview: true });
   },
   setRouteOverview: (on) => {
@@ -542,7 +553,18 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ mobileTab: tab, hotkeyGuideOpen: false, quickJumpOpen: false });
     writeLastNav({ mobileTab: tab });
   },
-  select: (id) => set({ selectedId: id }),
+  select: (id, runDate = null) => set({ selectedId: id, selectedRunDate: id ? (runDate ?? null) : null }),
+  openCalendarDay: (day, opts) => {
+    const nextSeq = (get().calendarDayPanel?.seq ?? 0) + 1;
+    if (useSelectionStore.getState().ids.length) useSelectionStore.getState().clear();
+    set({
+      calendarDayPanel: { day, draft: opts?.draft, seq: nextSeq },
+      selectedId: null,
+      selectedRunDate: null,
+      panelOpen: true,
+    });
+  },
+  closeCalendarDay: () => set({ calendarDayPanel: null }),
   setZoom: (id) => set({ zoomId: id }),
   toggleCollapsed: (id) =>
     set((s) => ({ collapsed: { ...s.collapsed, [id]: !s.collapsed[id] } })),

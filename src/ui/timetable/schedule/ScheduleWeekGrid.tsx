@@ -166,9 +166,10 @@ export function ScheduleWeekGrid({ page }: { page: SchedulePage }) {
           if (n && n.deleted_at === null) nodes[id] = n;
         }
         if (cancelled) return;
+        const gridEntries = data.entries.filter((e) => !(e.slot_plan_id && e.time !== null));
         const gDays = timeGridModel({
           days,
-          entries: data.entries,
+          entries: gridEntries,
           dues: data.dues,
           nodes,
           dayStartHour,
@@ -258,6 +259,38 @@ export function ScheduleWeekGrid({ page }: { page: SchedulePage }) {
       if (target.kind === "untimed") {
         setPickTarget(null);
         const it = target.item;
+        if (it.slotPlanId) {
+          const slotId = it.slotPlanId;
+          const prevDay = target.date;
+          const len = it.estimateMin && it.estimateMin > 0 ? it.estimateMin : 60;
+          const endHm = clockText(Math.min(min + len, dayStartHour * 60 + 1440)) as ClockText | null;
+          if (!endHm) return;
+          const out: { prev?: { s: ClockText; e: ClockText } } = {};
+          const ok = await planStore.editSlot(
+            slotId,
+            { ...(destDate !== prevDay ? { day: destDate } : {}), s: time, e: endHm },
+            out,
+          );
+          if (ok) {
+            const back = out.prev ?? { s: "", e: "" };
+            const msg =
+              destDate === prevDay
+                ? it.time === null
+                  ? TT_TEXT.schedPlaced(time)
+                  : TT_TEXT.schedMoved(time)
+                : `已排到 ${destDate.slice(5).replace("-", "/")} ${time}`;
+            useUiStore.getState().showToast({
+              message: msg,
+              actionLabel: TT_TEXT.undo,
+              onAction: () =>
+                void planStore.editSlot(slotId, {
+                  ...(destDate !== prevDay ? { day: prevDay } : {}),
+                  ...back,
+                }),
+            });
+          }
+          return;
+        }
         if (destDate === target.date) {
           const msg = it.time === null ? TT_TEXT.schedPlaced(time) : TT_TEXT.schedMoved(time);
           await runScheduleWrite(planTimeWrite(it, time), planUndo(it), msg);

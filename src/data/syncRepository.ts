@@ -223,6 +223,16 @@ export interface MergeCellNow {
 
 /** mock 用的哨兵 row_id：seedState 第 1 筆的 nodes 列；resolveMergeLabel 遇到它改拿今日頁第一張 ticket（§0-1 第 15 條） */
 export const MOCK_FIRST_TICKET = "mock:first-ticket";
+/** mock 用的哨兵筆記 row_id：notes.mount 的 syncRowLabel 遇到它改拿第一則筆記，方便 `?mock=1` 預覽點擊直達 */
+export const MOCK_FIRST_NOTE = "mock:first-note";
+
+/** 唯讀查一列荷札掛載（供 `notes.mount` 的 `syncRowLabel` 將 `taggings` 轉譯為人話，含已軟刪列） */
+export interface SyncTaggingRef {
+  entity_type: string;
+  entity_id: string;
+  tag_id: string;
+  deleted_at: string | null;
+}
 
 /** v1.1.5：`sync_recovery_generate` 的回傳——**碼只在這裡出現一次**（不存本機、不進 log、不進 zustand devtools） */
 export interface RecoveryReport {
@@ -459,6 +469,13 @@ export interface SyncRepository {
    * 不認得的表、settings、欄名不合格、丟錯 ⇒ 不放進 Map（當作不知道＝照舊句）。**永不 throw**。
    */
   currentCells(objs: readonly { tbl: string; row_id: string; col: string | null }[]): Promise<Map<string, MergeCellNow>>;
+  /**
+   * 第九本 2B（B4）：唯讀列出本機尚未送出的修改佇列（`sync_outbox`，依 `seq DESC` 新到舊排序，預設上限 300）。
+   * 缺表或讀取失敗回空陣列，**永不 throw**。
+   */
+  listOutbox(limit?: number): Promise<OutboxRow[]>;
+  /** 第九本 2B（B4）：唯讀查一筆荷札掛載（含已軟刪列），查不到或讀取失敗回 null，**永不 throw**。 */
+  getTaggingRow(id: string): Promise<SyncTaggingRef | null>;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -611,6 +628,32 @@ export class TauriSyncRepository implements SyncRepository {
       }
     }
     return out;
+  }
+  /* ── 第九本 2B：待送出修改檢視器 ── */
+  async listOutbox(limit = 300): Promise<OutboxRow[]> {
+    const cap = Math.max(1, Math.min(2000, Math.floor(limit) || 300));
+    try {
+      const db = await getDb();
+      if (!(await ensureSyncTables(db))) return [];
+      return await db.select<OutboxRow[]>(
+        `SELECT seq, hlc, tbl, row_id, op, payload, created_at FROM sync_outbox ORDER BY seq DESC LIMIT $1`,
+        [cap],
+      );
+    } catch {
+      return [];
+    }
+  }
+  async getTaggingRow(id: string): Promise<SyncTaggingRef | null> {
+    try {
+      const db = await getDb();
+      const rows = await db.select<SyncTaggingRef[]>(
+        `SELECT entity_type, entity_id, tag_id, deleted_at FROM taggings WHERE id = $1`,
+        [id],
+      );
+      return rows[0] ?? null;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -1170,6 +1213,80 @@ export class MemorySyncRepository implements SyncRepository {
   /* ── 磨光② ── */
   async currentCells(): Promise<Map<string, MergeCellNow>> {
     return new Map(); // 同 goneObjects：記憶體版沒有「整理」會再改；示範通知照舊句
+  }
+  /* ── 第九本 2B：待送出修改檢視器（?mock=1 擬真範例） ── */
+  async listOutbox(limit = 300): Promise<OutboxRow[]> {
+    const total = Math.max(0, Math.min(this.state.pending_ops, Math.floor(limit) || 300));
+    if (total === 0) return [];
+    const now = Date.now();
+    const mk = (
+      seq: number,
+      minsAgo: number,
+      tbl: string,
+      rowId: string,
+      op: "upsert" | "delete",
+      cols: Record<string, unknown>,
+    ): OutboxRow => {
+      const ms = now - minsAgo * 60_000;
+      const iso = new Date(ms).toISOString();
+      const hlc = `${String(ms).padStart(13, "0")}${seq.toString(16).padStart(4, "0")}-${MOCK_DEVICE_ID.slice(0, 8)}`;
+      return { seq, hlc, tbl, row_id: rowId, op, payload: JSON.stringify(cols), created_at: iso };
+    };
+    const templates: ((seq: number) => OutboxRow)[] = [
+      // 連續兩筆對同一張車票的修改（展示 groupOutboxRows 自動合併欄位為「修改了乘車日、預定時刻」）
+      (seq) => mk(seq, 2, "nodes", MOCK_FIRST_TICKET, "upsert", { scheduled_time: "14:30", updated_at: new Date(now - 2 * 60_000).toISOString() }),
+      (seq) => mk(seq, 3, "nodes", MOCK_FIRST_TICKET, "upsert", { scheduled_on: new Date(now).toISOString().slice(0, 10), updated_at: new Date(now - 3 * 60_000).toISOString() }),
+      // 存活筆記修改（點擊可直達該則筆記）
+      (seq) => mk(seq, 6, "notes", MOCK_FIRST_NOTE, "upsert", { body: "整理實驗架構與系統流程 #靈感", updated_at: new Date(now - 6 * 60_000).toISOString() }),
+      // 新增帳目
+      (seq) =>
+        mk(seq, 11, "tk_entries", "mock-entry-lunch", "upsert", {
+          kind: "expense",
+          item: "午餐",
+          amount_minor: 12000,
+          currency: "TWD",
+          occurred_on: new Date(now).toISOString().slice(0, 10),
+          created_at: new Date(now - 11 * 60_000).toISOString(),
+          updated_at: new Date(now - 11 * 60_000).toISOString(),
+          deleted_at: null,
+        }),
+      // 已刪除車票（展示 payload 兜底擷取名稱「買舊版參考書 · 已刪除」）
+      (seq) => mk(seq, 15, "nodes", "mock-gone-book", "upsert", { deleted_at: new Date(now - 15 * 60_000).toISOString(), updated_at: new Date(now - 15 * 60_000).toISOString() }),
+      (seq) =>
+        mk(seq, 18, "nodes", "mock-gone-book", "upsert", {
+          kind: "ticket",
+          name: "買舊版參考書",
+          created_at: new Date(now - 18 * 60_000).toISOString(),
+          updated_at: new Date(now - 18 * 60_000).toISOString(),
+          deleted_at: null,
+        }),
+      // 荷札新增
+      (seq) =>
+        mk(seq, 24, "tags", "mock-tag-study", "upsert", {
+          name: "讀書/專題",
+          name_key: "讀書/專題",
+          created_at: new Date(now - 24 * 60_000).toISOString(),
+          updated_at: new Date(now - 24 * 60_000).toISOString(),
+          deleted_at: null,
+        }),
+      // 時刻表時間塊修改
+      (seq) =>
+        mk(seq, 32, "time_blocks", "mock-block-01", "upsert", {
+          note: "整理文獻筆記",
+          ended_at: new Date(now - 32 * 60_000).toISOString(),
+          updated_at: new Date(now - 32 * 60_000).toISOString(),
+        }),
+    ];
+    const out: OutboxRow[] = [];
+    for (let i = 0; i < total; i++) {
+      const seq = total - i;
+      const fn = templates[i] ?? ((s: number) => mk(s, 35 + i * 3, "notes", `mock-extra-${i}`, "upsert", { title: `離線隨手筆記 ${i - templates.length + 1}`, body: "待同步內容", updated_at: new Date(now - (35 + i * 3) * 60_000).toISOString() }));
+      out.push(fn(seq));
+    }
+    return out;
+  }
+  async getTaggingRow(): Promise<SyncTaggingRef | null> {
+    return null;
   }
 }
 

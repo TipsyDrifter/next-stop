@@ -95,10 +95,12 @@ import type {
   ScheduleBounds,
   ScheduleEntry,
   SidebarData,
+  TaskSlotSeed,
   TodayRow,
 } from "./nodeRepository";
 import {
   applyTodaySeating,
+  applyTodaySlotRowFields,
   attachTimeOverrides,
   backfillAtOf,
   buildCalendar,
@@ -107,7 +109,9 @@ import {
   buildScheduleBounds,
   buildSerialMap,
   compareTodayRows,
+  groupTaskSlotsByNode,
   pickTodayOccurrence,
+  qualifiesForNonRepeatToday,
   reorderIds,
   resolveSkipDate,
   retiredScheduledOn,
@@ -1394,9 +1398,30 @@ export class SqliteNodeRepository implements NodeRepository {
          )`,
       [dateKey, start, end],
     );
+    const taskSlots = await this.aliveTaskSlots(db);
+    const slotMap = groupTaskSlotsByNode(taskSlots);
+    if (slotMap.size > 0) {
+      const presentIds = new Set(raw.map((r) => r.id));
+      const extraSlotNodeIds = [...slotMap.keys()].filter((id) => !presentIds.has(id));
+      if (extraSlotNodeIds.length > 0) {
+        const extraRaw = await db.select<(NodeRow & { child_total: number; child_done: number })[]>(
+          `SELECT r.*,
+                  (SELECT COUNT(*) FROM nodes c WHERE c.parent_id = r.id AND c.${ALIVE}) AS child_total,
+                  (SELECT COUNT(*) FROM nodes c WHERE c.parent_id = r.id AND c.${ALIVE} AND c.status = 'done') AS child_done
+           FROM nodes r
+           WHERE r.id IN (${placeholders(extraSlotNodeIds.length, 1)})
+             AND r.${ALIVE}
+             AND r.kind IN ('train','car','ticket')
+             AND NOT ${inDepotSql("r")}`,
+          extraSlotNodeIds,
+        );
+        raw.push(...extraRaw);
+      }
+    }
     await this.withOverrides(db, raw, dateKey);
 
     const repeatIds = raw.filter((n) => parseRule(n.repeat_rule)).map((n) => n.id);
+    const repeatSet = new Set(repeatIds);
     const occByNode = await this.occurrencesByNode(db, repeatIds);
 
     const touchedToday = (id: string) =>
@@ -1404,25 +1429,32 @@ export class SqliteNodeRepository implements NodeRepository {
         const at = o.completed_at ?? o.updated_at;
         return at >= start && at < end;
       });
-    const hits = raw.filter(
-      (n) =>
+    const hits = raw.filter((n) => {
+      if (!repeatSet.has(n.id) && n.repeat_rule === null && slotMap.has(n.id)) {
+        return qualifiesForNonRepeatToday(n, dateKey, start, end, slotMap.get(n.id));
+      }
+      return (
         !(n.repeat_rule !== null && n.status === "done" && n.scheduled_on === null) ||
         (n.due_on !== null && n.due_on <= dateKey) ||
         touchedToday(n.id) ||
-        retiredWasDueToday(n, occByNode[n.id] ?? [], dateKey, dayStartHour),
-    );
+        retiredWasDueToday(n, occByNode[n.id] ?? [], dateKey, dayStartHour)
+      );
+    });
 
     const baseRows: TodayRow[] = hits.map((n) => {
-      const occ = repeatIds.includes(n.id)
+      const isRep = repeatSet.has(n.id);
+      const occ = isRep
         ? pickTodayOccurrence(occByNode[n.id] ?? [], n.scheduled_on, dateKey, dayStartHour)
         : null;
-      return {
+      const nodeSlots = !isRep ? slotMap.get(n.id) : undefined;
+      const row: TodayRow = {
         ...n,
         serial: serials[n.id] ?? "",
-        bucket: todayBucketOf(n, dateKey, occ ? occ.due_on : undefined),
+        bucket: todayBucketOf(n, dateKey, isRep && occ ? occ.due_on : undefined, nodeSlots),
         occurrence: occ ? toCurrentOccurrence(occ) : null,
         run_ended: n.status === "done" && runEnded(parseRule(n.repeat_rule), occByNode[n.id] ?? [], dateKey, dayStartHour),
       };
+      return applyTodaySlotRowFields(row, dateKey, nodeSlots);
     });
 
     const overrides = await this.aliveRunOverrides(db);
@@ -1883,26 +1915,67 @@ export class SqliteNodeRepository implements NodeRepository {
     )[0];
     if (hit) {
       const newId = await overrideId(id, to);
-      const existed = (await db.select<{ id: string }[]>(`SELECT id FROM node_time_overrides WHERE id = $1`, [newId])).length > 0;
-      b.stmts.push({ sql: `UPDATE node_time_overrides SET deleted_at = $1, updated_at = $1 WHERE id = $2`, args: [now, oldId] });
-      addOp(b, NTO, oldId, "delete", { deleted_at: now, updated_at: now });
+      const targetRows = await db.select<{
+        id: string;
+        deleted_at: string | null;
+        hhmm: string | null;
+        custom_title: string | null;
+        seated_node_id: string | null;
+      }[]>(
+        `SELECT id, deleted_at, hhmm, custom_title, seated_node_id FROM node_time_overrides WHERE id = $1`,
+        [newId],
+      );
+      const existed = targetRows.length > 0;
+      const targetRow = targetRows[0];
+      const targetAlive = existed && targetRow!.deleted_at === null;
+      // 舊列軟刪時同步清空 seated_node_id，確保若目標日已有另一張入座票，原班次客票乾淨釋出不殘留於已消失的 from
       b.stmts.push({
-        sql: `INSERT INTO node_time_overrides (id, node_id, due_on, hhmm, custom_title, seated_node_id, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
-         ON CONFLICT(id) DO UPDATE SET hhmm = excluded.hhmm, custom_title = excluded.custom_title, seated_node_id = excluded.seated_node_id, deleted_at = NULL, updated_at = excluded.updated_at`,
-        args: [newId, id, to, hit.hhmm, hit.custom_title, hit.seated_node_id, now],
+        sql: `UPDATE node_time_overrides SET seated_node_id = NULL, deleted_at = $1, updated_at = $1 WHERE id = $2`,
+        args: [now, oldId],
       });
-      addOp(b, NTO, newId, "upsert", {
-        node_id: id,
-        due_on: to,
-        hhmm: hit.hhmm,
-        custom_title: hit.custom_title,
-        seated_node_id: hit.seated_node_id,
-        deleted_at: null,
-        ...(existed ? {} : { created_at: now }),
-        updated_at: now,
-      });
-      if (hit.seated_node_id) {
+      addOp(b, NTO, oldId, "delete", { seated_node_id: null, deleted_at: now, updated_at: now });
+      if (!targetAlive) {
+        b.stmts.push({
+          sql: `INSERT INTO node_time_overrides (id, node_id, due_on, hhmm, custom_title, seated_node_id, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
+           ON CONFLICT(id) DO UPDATE SET hhmm = excluded.hhmm, custom_title = excluded.custom_title, seated_node_id = excluded.seated_node_id, deleted_at = NULL, updated_at = excluded.updated_at`,
+          args: [newId, id, to, hit.hhmm, hit.custom_title, hit.seated_node_id, now],
+        });
+        addOp(b, NTO, newId, "upsert", {
+          node_id: id,
+          due_on: to,
+          hhmm: hit.hhmm,
+          custom_title: hit.custom_title,
+          seated_node_id: hit.seated_node_id,
+          deleted_at: null,
+          ...(existed ? {} : { created_at: now }),
+          updated_at: now,
+        });
+        if (hit.seated_node_id) {
+          const seated = await this.getNode(hit.seated_node_id);
+          if (seated && seated.deleted_at === null && seated.scheduled_on === from) {
+            b.stmts.push({
+              sql: `UPDATE nodes SET scheduled_on = $1, scheduled_end = NULL, is_multi_day = NULL, updated_at = $2 WHERE id = $3`,
+              args: [to, now, seated.id],
+            });
+            addOp(b, "nodes", seated.id, "upsert", { scheduled_on: to, scheduled_end: null, is_multi_day: null, updated_at: now });
+          }
+        }
+      } else if (!targetRow!.seated_node_id && hit.seated_node_id) {
+        // 目標日已有存活覆寫但尚未綁定客票：將 from 的入座客票搬過去並同步客票乘車日
+        b.stmts.push({
+          sql: `UPDATE node_time_overrides SET seated_node_id = $1, updated_at = $2 WHERE id = $3`,
+          args: [hit.seated_node_id, now, newId],
+        });
+        addOp(b, NTO, newId, "upsert", {
+          node_id: id,
+          due_on: to,
+          hhmm: targetRow!.hhmm,
+          custom_title: targetRow!.custom_title,
+          seated_node_id: hit.seated_node_id,
+          deleted_at: null,
+          updated_at: now,
+        });
         const seated = await this.getNode(hit.seated_node_id);
         if (seated && seated.deleted_at === null && seated.scheduled_on === from) {
           b.stmts.push({
@@ -2039,7 +2112,21 @@ export class SqliteNodeRepository implements NodeRepository {
     if (skip) {
       // 守門＋班次日口徑都在 resolveSkipDate（兩種實作同一份語義；含 ⑤ 的指定班次驗證）
       const due = resolveSkipDate(rule, occs, node.scheduled_on, dateKey, dayStartHour, dueOn);
-      if (due) await this.stampOccurrence(db, b, id, due, "skipped", null);
+      if (due) {
+        await this.stampOccurrence(db, b, id, due, "skipped", null);
+        await this.ensureOverrideBackfill(db);
+        const oid = await overrideId(id, due);
+        const ovHit = (
+          await db.select<RunOverrideRecord[]>(
+            `SELECT id, node_id, due_on, hhmm, custom_title, seated_node_id, deleted_at
+             FROM node_time_overrides WHERE id = $1 AND ${ALIVE}`,
+            [oid],
+          )
+        )[0];
+        if (ovHit?.seated_node_id) {
+          this.stageReleaseOneOverride(b, ovHit, nowUtcIso());
+        }
+      }
     } else {
       // 取消運休：指定班次＝撤那一班的運休；沒指定＝撤「這一列在講的那一班」
       const target =
@@ -2111,13 +2198,15 @@ export class SqliteNodeRepository implements NodeRepository {
       today,
     );
     const repeatIds = nodes.filter((n) => parseRule(n.repeat_rule)).map((n) => n.id);
-    const [occByNode, overrides] = await Promise.all([
+    const [occByNode, overrides, taskSlots] = await Promise.all([
       this.occurrencesByNode(db, repeatIds),
       this.aliveRunOverrides(db),
+      this.aliveTaskSlots(db),
     ]);
     return buildSchedule(nodes, occByNode, from, to, today, dayStartHour, {
       projectAfter: opts?.projectAfter,
       overrides,
+      taskSlots,
     });
   }
 
@@ -2140,11 +2229,12 @@ export class SqliteNodeRepository implements NodeRepository {
       today,
     );
     const repeatIds = nodes.filter((n) => parseRule(n.repeat_rule)).map((n) => n.id);
-    const [occByNode, overrides] = await Promise.all([
+    const [occByNode, overrides, taskSlots] = await Promise.all([
       this.occurrencesByNode(db, repeatIds),
       this.aliveRunOverrides(db),
+      this.aliveTaskSlots(db),
     ]);
-    return buildCalendar(nodes, occByNode, from, to, today, dayStartHour, overrides);
+    return buildCalendar(nodes, occByNode, from, to, today, dayStartHour, overrides, taskSlots);
   }
 
   async scheduleBounds(): Promise<ScheduleBounds> {
@@ -2154,8 +2244,18 @@ export class SqliteNodeRepository implements NodeRepository {
       `SELECT * FROM nodes n WHERE n.${ALIVE} AND n.kind IN ('train','car','ticket') AND NOT ${inDepotSql("n")}`,
     );
     const repeatIds = nodes.filter((n) => parseRule(n.repeat_rule)).map((n) => n.id);
-    const occByNode = await this.occurrencesByNode(db, repeatIds);
-    return buildScheduleBounds(nodes, occByNode);
+    const [occByNode, taskSlots] = await Promise.all([
+      this.occurrencesByNode(db, repeatIds),
+      this.aliveTaskSlots(db),
+    ]);
+    return buildScheduleBounds(nodes, occByNode, undefined, taskSlots);
+  }
+
+  private async aliveTaskSlots(db: Database): Promise<TaskSlotSeed[]> {
+    return db.select<TaskSlotSeed[]>(
+      `SELECT id, node_id, day, start_hm, end_hm FROM time_plans
+       WHERE deleted_at IS NULL AND node_id IS NOT NULL AND kind IS NULL`,
+    );
   }
 
   async routeProgress(routeId: string): Promise<RouteProgress> {

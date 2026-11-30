@@ -147,9 +147,10 @@ export function assertRoutineDayRange(startDay: string | null, endDay: string | 
   }
 }
 
-/** 寫入前驗一列預定的日子與起訖（repository 用；不驗日界線範圍）。不對 ⇒ RangeError（人話） */
+/** 寫入前驗一列預定的日子與起訖（repository 用；不驗日界線範圍；start_hm === "" && end_hm === "" 視為純日期無時刻場次）。不對 ⇒ RangeError（人話） */
 export function checkPlanTimes(day: string, s: string, e: string): void {
   if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new RangeError("日期不對");
+  if (s === "" && e === "") return;
   const a = clockMinutes(s);
   const b = clockMinutes(e);
   if (a === null || b === null) throw new RangeError("時刻要像 14:00 這樣");
@@ -932,14 +933,14 @@ export function assignSpansToSegments(
   return out;
 }
 
-/** 一張票的第二段起（活著的），依日子、開始時刻；第 N 段＝index + 2（第一段是主線的時刻） */
+/** 一張票的第二段起（活著的），依日子、開始時刻（無時刻純日期場次排在當日有時刻場次之後）；第 N 段＝index + 2（第一段是主線的時刻） */
 export function slotsOfNode(rows: readonly TimePlanRow[], nodeId: string): TimePlanRow[] {
   return rows
     .filter((r) => isSlotRow(r) && r.node_id === nodeId && r.deleted_at === null)
     .sort(
       (a, b) =>
         (a.day < b.day ? -1 : a.day > b.day ? 1 : 0) ||
-        (clockMinutes(a.start_hm) ?? 0) - (clockMinutes(b.start_hm) ?? 0) ||
+        (clockMinutes(a.start_hm) ?? Number.MAX_SAFE_INTEGER) - (clockMinutes(b.start_hm) ?? Number.MAX_SAFE_INTEGER) ||
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
 }

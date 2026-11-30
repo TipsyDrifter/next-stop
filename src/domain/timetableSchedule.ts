@@ -82,6 +82,8 @@ export interface PlanItem {
   seatedInto?: SeatingSlotRef | null;
   /** 4B：若來源節點為期間自由券 `[start, end]`，紀錄原始區間（排上時刻後收斂為單日，撤回可還原） */
   rangeOrigin?: { start: string; end: string } | null;
+  /** v1.41 回饋 4：若為無時刻純日期額外場次（time_plans）進入「還沒排」清單，保留其 plan_id（排上時刻時寫回該場次而非覆寫母車票 scheduled_time） */
+  slotPlanId?: string | null;
 }
 
 /** ScheduleEntry（listCalendar 的一列）＋節點 → 預定項。節點找不到 ⇒ 沒有預計、沒有覆寫 */
@@ -89,19 +91,20 @@ export function planItemOf(
   e: ScheduleEntry,
   node:
     | (Pick<NodeRow, "estimate_min" | "time_overrides" | "repeat_rule"> &
-        Partial<Pick<NodeRow, "scheduled_on" | "scheduled_end">>)
+        Partial<Pick<NodeRow, "scheduled_on" | "scheduled_end" | "is_multi_day">>)
     | null
     | undefined,
 ): PlanItem {
   const ownEst = node?.estimate_min ?? null;
   const slotEst = e.seated_into?.slotEstimateMin ?? null;
   const est = typeof ownEst === "number" && ownEst > 0 ? ownEst : typeof slotEst === "number" && slotEst > 0 ? slotEst : null;
+  const isFlexibleRange =
+    !node?.repeat_rule &&
+    !node?.is_multi_day &&
+    Boolean(node?.scheduled_on && node.scheduled_end && node.scheduled_end > node.scheduled_on);
   const rangeOrigin =
-    e.kind === "single" &&
-    node?.scheduled_on &&
-    node.scheduled_end &&
-    node.scheduled_end > node.scheduled_on
-      ? { start: node.scheduled_on, end: node.scheduled_end }
+    e.kind === "single" && !e.slot_plan_id && isFlexibleRange
+      ? { start: node!.scheduled_on!, end: node!.scheduled_end! }
       : null;
   return {
     key: `${e.date}-${e.node_id}`,
@@ -118,6 +121,7 @@ export function planItemOf(
     customTitle: e.custom_title ?? null,
     seatedInto: e.seated_into ?? null,
     ...(rangeOrigin ? { rangeOrigin } : {}),
+    ...(e.slot_plan_id ? { slotPlanId: e.slot_plan_id } : {}),
   };
 }
 
@@ -132,7 +136,7 @@ export function lateItemsOf(
     TodayRow,
     "id" | "bucket" | "status" | "repeat_rule" | "occurrence" | "scheduled_on" | "scheduled_time" | "estimate_min" | "carried_from"
   > &
-    Partial<Pick<TodayRow, "scheduled_end">>)[],
+    Partial<Pick<TodayRow, "scheduled_end" | "is_multi_day">>)[],
   today: string,
 ): { items: PlanItem[]; repeatCount: number } {
   const items: PlanItem[] = [];
@@ -146,7 +150,9 @@ export function lateItemsOf(
     if (!r.scheduled_on || r.scheduled_on >= today) continue;
     const est = r.estimate_min;
     const rangeOrigin =
-      r.scheduled_end && r.scheduled_end > r.scheduled_on ? { start: r.scheduled_on, end: r.scheduled_end } : null;
+      !r.is_multi_day && r.scheduled_end && r.scheduled_end > r.scheduled_on
+        ? { start: r.scheduled_on, end: r.scheduled_end }
+        : null;
     items.push({
       key: `${today}-${r.id}`,
       nodeId: r.id,

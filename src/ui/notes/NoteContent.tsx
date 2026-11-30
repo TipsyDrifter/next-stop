@@ -26,11 +26,15 @@ import { useUiStore } from "../../store/uiStore";
 import { todayKey } from "../../lib/date";
 import { fmtMonthDay, noteTitle } from "../../domain/notes";
 import { useTagStore } from "../../store/tagStore";
+import { runAtomicNav } from "../../store/navHistoryStore";
 import { AttachPicker } from "../common/AttachPicker";
 import { DatePicker } from "../common/DatePicker";
+import { EntityTagPills } from "../common/TagPills";
 import { Roundel, capsOf, dayOf, isoWithDay } from "./notesBits";
 import { MdBody } from "./md/MdBody";
 import { resolveLeaveNote } from "./leaveSync";
+import { NoteExternalUpdateBar } from "./NoteExternalUpdateBar";
+import { useNoteExternalUpdate } from "./useNoteExternalUpdate";
 import { useInlineTagSuggest } from "./tags/useInlineTagSuggest";
 import { noteBackRef } from "./tags/backRefs";
 
@@ -100,46 +104,89 @@ export function NoteContent({
   const chain = useRef<Promise<void>>(Promise.resolve());
   /** 這一則有字沒存成功（saveNote 回 false）：離開編輯時以本地為準，別讓 store 的舊值把本地的字換掉。換一則才清 */
   const saveFailed = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const latestLocalRef = useRef({ title, body });
+  latestLocalRef.current = { title, body };
+
+  const ext = useNoteExternalUpdate({
+    id: note?.id ?? null,
+    remote: note ? { title: note.title, body: note.body, updatedAt: note.updated_at } : null,
+    local: { title, body },
+    editing,
+    isTitleFocused: () =>
+      (titleRef.current !== null && document.activeElement === titleRef.current) ||
+      (document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-titlein")),
+    hasPendingLocalSave: () => Object.keys(pending.current).length > 0 || saveFailed.current,
+    cancelPendingSave: () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      pending.current = {};
+    },
+    applyLocal: (next) => {
+      latestLocalRef.current = next;
+      setTitle(next.title);
+      setBody(next.body);
+    },
+    persistSnapshot: async (targetId, next) => {
+      const st = useNotesStore.getState();
+      if (st.selectedNoteId !== targetId) st.selectNote(targetId);
+      const ok = await useNotesStore.getState().saveNote({ title: next.title, body: next.body });
+      saveFailed.current = !ok;
+      return ok;
+    },
+  });
+
   const flush = useCallback((): Promise<void> => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
+    if (ext.hasConflictRef.current) return chain.current;
     const patch = pending.current;
     if (!Object.keys(patch).length) return chain.current;
     pending.current = {};
+    ext.recordLocalCommit({
+      title: patch.title !== undefined ? (patch.title ?? "") : latestLocalRef.current.title,
+      body: patch.body !== undefined ? patch.body : latestLocalRef.current.body,
+    });
     chain.current = chain.current
       .then(async () => {
         if (!(await useNotesStore.getState().saveNote(patch))) saveFailed.current = true;
       })
       .catch((e: unknown) => console.warn("NoteContent：存檔失敗", e));
     return chain.current;
-  }, []);
+  }, [ext.hasConflictRef, ext.recordLocalCommit]);
+
   const queue = (patch: NotePatch) => {
+    if (ext.hasConflictRef.current) return;
     Object.assign(pending.current, patch);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 500);
   };
+
+  const resolveOnLeaveRef = useRef(ext.resolveOnLeaveIfNeeded);
+  resolveOnLeaveRef.current = ext.resolveOnLeaveIfNeeded;
+  const flushOnSwitch = useCallback(async (): Promise<void> => {
+    if (ext.hasConflictRef.current) {
+      await resolveOnLeaveRef.current();
+      return;
+    }
+    await flush();
+  }, [ext.hasConflictRef, flush]);
+
   useEffect(() => {
-    flushRef.current = flush;
+    flushRef.current = flushOnSwitch;
     return () => {
-      void flush(); // 離開本頁（換頁）：選取沒變，直接送出
+      void flushOnSwitch(); // 離開本頁（換頁）：選取沒變，直接送出（若有未決外部衝突則零掉字合併）
       flushRef.current = null;
     };
-  }, [flush, flushRef]);
+  }, [flushOnSwitch, flushRef]);
 
   useEffect(() => {
     saveFailed.current = false;
   }, [key]);
-
-  // 別台同步／別處改了這一則（沒有在打字、也沒有沒送出的字）⇒ 跟上 store
-  const noteStamp = note?.updated_at;
-  useEffect(() => {
-    if (!note || initFor !== note.id || editing || Object.keys(pending.current).length) return;
-    if (document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-titlein")) return;
-    setTitle(note.title ?? "");
-    setBody(note.body);
-  }, [noteStamp]); // 只看 updated_at：其餘依賴（editing、initFor）變了不該觸發「跟上」
 
   /* ── 編輯態 ── */
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -183,14 +230,22 @@ export function NoteContent({
       const nid = known ?? useNotesStore.getState().selectedNoteId;
       if (!nid) return;
       // 編輯期間別台後寫贏了（store 的字和本地不同、本地又沒有沒送出的字）⇒ 本地換成 store 的、荷札依 store 的內文（leaveSync）
-      const r = resolveLeaveNote(nid, local, Object.keys(pending.current).length > 0 || saveFailed.current);
+      const r = resolveLeaveNote(
+        nid,
+        local,
+        Object.keys(pending.current).length > 0 || saveFailed.current,
+        ext.hasConflictRef.current,
+      );
       if (r.remote && useNotesStore.getState().selectedNoteId === nid) {
+        ext.recordLocalCommit({ title: r.title, body: r.body });
         setBody(r.body);
         if (!(document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("ns-notes-titlein"))) {
           setTitle(r.title);
         }
       }
-      void useTagStore.getState().syncNoteTags(nid, r.body);
+      if (!ext.hasConflictRef.current) {
+        void useTagStore.getState().syncNoteTags(nid, r.body);
+      }
     });
     focusReadNext.current = focusRead;
     useNotesStore.getState().setEditing(false);
@@ -275,6 +330,20 @@ export function NoteContent({
               >
                 {fmtMonthDay(day)}
               </button>
+              {id && (
+                <EntityTagPills
+                  entityType="note"
+                  entityId={id}
+                  max={4}
+                  compact
+                  className="ns-note-ext-metatags"
+                  onPick={(tagKey) =>
+                    void runAtomicNav(() =>
+                      useTagStore.getState().openTagPage(tagKey, noteBackRef(id, note ? noteTitle({ title, body }) : "筆記")),
+                    )
+                  }
+                />
+              )}
               {myPop === "where" && note && (
                 <AttachPicker
                   float
@@ -312,7 +381,17 @@ export function NoteContent({
               )}
             </div>
 
+            <NoteExternalUpdateBar
+              update={ext.externalUpdate}
+              localTitle={title}
+              localBody={body}
+              onMergeBoth={ext.mergeBoth}
+              onApplyRemote={ext.applyRemote}
+              onKeepLocal={ext.keepLocal}
+            />
+
             <input
+              ref={titleRef}
               className="ns-notes-titlein"
               value={title}
               placeholder="標題（可不寫）"

@@ -52,9 +52,10 @@ import { DeferPopover } from "./DeferPopover";
 import { isHideableDoneRow, isSettledRow, useTodayController } from "./useTodayController";
 import { useTodayKeyboard } from "./useTodayKeyboard";
 import { indexOfAnchor, useDragReorder, type DropPlace } from "../common/dragReorder";
-import { useSelectionStore } from "../../store/selectionStore";
+import { selectedIn, useSelectionStore } from "../../store/selectionStore";
 import { SelectionBar } from "../common/selection/SelectionBar";
 import { dismissOnBlankClick, dragBatch } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import { lineTodayHotkey, lineTodayStats } from "../../lines/runtime";
 import { hotkeyCaps } from "../common/PopMenu";
 import { EmblemMini, PageHeader } from "../common/PageHeader";
@@ -171,6 +172,14 @@ export function TodayView() {
   const shownToday = todayHideDone ? c.todayRows.filter((r) => !isHideableDoneRow(r)) : c.todayRows;
   const manual = manualOrderIds(c.todayRows);
   const picked = useSelectionStore((s) => (s.scope === "today" ? s.ids : null));
+
+  useMarqueeSelection({
+    containerRef,
+    itemSelector: ".ticket-list > li.ticket-li[data-node-id]",
+    getSelectedIds: () => selectedIn("today"),
+    onSelectIds: (ids) => useSelectionStore.getState().set("today", ids),
+    disabled: c.rows.length === 0 && rangeTickets.length === 0,
+  });
 
   const seatedSet = useMemo(() => {
     const set = new Set<string>();

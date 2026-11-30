@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type Ref }
 import type { NodeRow } from "../../../domain";
 import { formatClockSpanSummary } from "../../../domain/clockSpan";
 import { IconCalendar, IconFlag, TAB_ICONS } from "../icons";
+import { RouteRoundel } from "../RouteRoundel";
 import { Segmented } from "../Segmented";
 import { nodeNameOf } from "../../notes/notesBits";
 import type { QuickAddApi } from "./useQuickAdd";
@@ -60,13 +61,9 @@ export const QIcon = {
 
 /* ───────── 小圓牌（路線代碼） ───────── */
 
-export function QRoundel({ route }: { route: Pick<NodeRow, "code" | "color"> | null | undefined }) {
+export function QRoundel({ route }: { route: (Pick<NodeRow, "code" | "color"> & { name?: string | null }) | null | undefined }) {
   if (!route) return <QIcon.route />;
-  return (
-    <span aria-hidden className="ns-qa-rd" style={{ background: route.color ?? "var(--route-none)" }}>
-      {route.code ?? ""}
-    </span>
-  );
+  return <RouteRoundel route={route} size={14} fallback="dot" className="ns-qa-rd" />;
 }
 
 /* ───────── chip 上的字 ───────── */

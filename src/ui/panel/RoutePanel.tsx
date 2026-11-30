@@ -22,6 +22,7 @@ import { useRef, useState } from "react";
 import type { NodeRow } from "../../domain";
 import { useNodeStore } from "../../store/nodeStore";
 import { ColorPicker, routePresetColor } from "../common/ColorPicker";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { Select } from "../common/Select";
 import { ActionButton, ActionsRow, CommitInput, CommitTextarea, FieldRow, SectionRule } from "./fields";
 import { moveRouteToLine } from "./moveRouteToLine";
@@ -68,9 +69,7 @@ export function RoutePanel({ route }: { route: NodeRow }) {
       <header className="panel-head">
         <div className="panel-kind" style={{ color }}>
           {route.code ? (
-            <span aria-hidden className="badge">
-              {route.code}
-            </span>
+            <RouteRoundel route={route} size={27} variant="outline" />
           ) : (
             <button
               type="button"

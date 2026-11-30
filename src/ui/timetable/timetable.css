@@ -936,20 +936,11 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 /* 頁外宿主（OffPageSheetHost）：只是包一層給焦點管理找 [role="dialog"]，不佔版面 */
 .ns-tt-offpage { display: contents; }
 
-/* 路線圓牌（＝核心 .roundel 的亮盤深字；底色由 roundelStyle 給 inline）；沒路線＝虛線「臨」 */
-.ns-tt-roundel {
+/* 路線圓牌交由共用 RouteRoundel 渲染正圓襯線章；此處僅保留挑選器「＋」新增圓鈕的基底 */
+.ns-tt-roundel.is-add {
   width: 22px; height: 22px; flex: none; border-radius: 50%;
-  display: inline-grid; place-items: center;
-  font-family: var(--font-latin); font-weight: 600; font-size: var(--fs-micro); letter-spacing: 0; line-height: 1;
-  color: var(--color-ink);
+  display: inline-grid; place-items: center; line-height: 1;
 }
-[data-theme="dark"] .ns-tt-roundel { color: var(--color-book); }
-.ns-tt-roundel.is-temp,
-[data-theme="dark"] .ns-tt-roundel.is-temp {
-  border: 1px dashed var(--color-ink-faint); color: var(--color-ink-faint);
-  font-family: var(--font-body); font-weight: 400; font-size: 9.5px; /* 字面值：票券／圓牌專用微字 9.5px */
-}
-.ns-tt-roundel-dot { width: 8px; height: 8px; border-radius: 50%; }
 .ns-tt-q {
   width: 15px; height: 15px; flex: none; border-radius: 50%; border: 1px dashed var(--color-ink-faint);
   display: inline-grid; place-items: center; line-height: 1;

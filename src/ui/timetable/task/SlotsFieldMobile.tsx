@@ -1,9 +1,8 @@
 /**
- * SlotsFieldMobile——手機車票詳情（`MobileDetailHost` 的 `LineFieldRows`）與路線圖詳情的「其他時段」一列
- * （時刻表⑦ 契約 §4 入口①；`nodeFields` 插槽的 `Mobile`：自己畫 `dt`／`dd`，外觀對齊同區的 `TimeFieldMobile`——52px 標籤欄）。
- * 內容＝桌機同一個 `SlotsBody`（一段一行＋×、過去淡字、「＋加一段」展開成一行、定期券一行灰字）；觸控尺寸在 `slots.css` 的手機段。
+ * SlotsFieldMobile——手機任務詳情（`MobileDetailHost` 的 `LineFieldRows`）與路線圖詳情的「其他場次」一列
+ * （時刻表⑦ 契約 §4 入口①；v1.41 回饋 4 擴展至車票／列車／車廂並支援無時刻純日期場次）。
  *
- *   dl.ns-tt-tplans-m > dt「其他時段」＋dd > SlotsBody
+ *   dl.ns-tt-tplans-m > dt「其他場次」＋dd > SlotsBody
  */
 import type { NodeRow } from "../../../domain/node";
 import { SLOTS_TEXT, SlotsBody } from "./SlotsField";

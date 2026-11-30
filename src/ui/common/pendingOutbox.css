@@ -1,0 +1,247 @@
+/* ═══════════════════════════════════════════════════════
+ * 同步頁「待送出修改（離線佇列 sync_outbox）」檢視器（第九本第二梯 v1.41 · 2B）
+ *
+ * 兩殼共用（SyncTab 桌機 ＋ MobileSync 手機）：
+ *   - 狀態列的可點擊展開鈕 `PendingOutboxToggle`（`待上傳 N 項 ▾`）
+ *   - 展開後的白話明細區 `PendingOutboxList`（虛線分隔的一塊，形狀對齊 MergeNotices）
+ * 100% 語意層 CSS Tokens，零裸色碼；不使用朱色（済章專用）。
+ * ═══════════════════════════════════════════════════════ */
+
+/* ── 狀態列可點擊展開鈕（桌機＝狀態列右側可按 chip；手機＝狀態卡內 ≥44px 列鈕） ── */
+.ns-ob-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-soft);
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.ns-ob-toggle.has-pending {
+  color: var(--color-ink);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--color-line));
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.ns-ob-toggle.is-open {
+  color: var(--color-ink);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.ns-ob-toggle:hover {
+  color: var(--color-ink);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.ns-ob-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-ob-toggle-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.ns-ob-toggle-caret {
+  font-size: 0.9em;
+  color: var(--color-ink-faint);
+  line-height: 1;
+}
+
+/* ── 展開後的明細區塊（對齊 MergeNotices 的手帳虛線分區） ── */
+.ns-ob {
+  padding-top: 14px;
+  border-top: 1px dashed var(--color-dash);
+}
+
+.ns-ob-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ns-ob-title {
+  margin: 0;
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  letter-spacing: 0.28em;
+  color: var(--color-ink-soft);
+}
+
+.ns-ob-close {
+  flex: none;
+}
+
+.ns-ob-intro {
+  margin: 6px 0 0;
+}
+
+.ns-ob-empty {
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-soft);
+  background: color-mix(in srgb, var(--color-line) 22%, transparent);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+}
+
+.ns-ob-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ns-ob-row + .ns-ob-row {
+  border-top: 1px dotted color-mix(in srgb, var(--color-dash) 55%, transparent);
+}
+
+.ns-ob-open,
+.ns-ob-static {
+  display: grid;
+  grid-template-columns: 6.6em minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 1px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 6px;
+  margin: 0 -6px;
+  box-sizing: content-box;
+  font-size: var(--fs-ui);
+  line-height: 1.58;
+  letter-spacing: 0.03em;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-ctl);
+}
+
+.ns-ob-open {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-ui);
+}
+.ns-ob-open:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.ns-ob-open:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ns-ob-when {
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+}
+
+.ns-ob-main {
+  min-width: 0;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.ns-ob-row.is-deleted .ns-ob-main {
+  color: var(--color-ink-soft);
+}
+
+.ns-ob-subject {
+  color: var(--color-ink);
+}
+.ns-ob-row.is-deleted .ns-ob-subject {
+  color: var(--color-ink-soft);
+}
+
+.ns-ob-sep {
+  margin: 0 5px;
+  color: var(--color-ink-faint);
+}
+
+.ns-ob-detail {
+  color: var(--color-ink-soft);
+}
+
+.ns-ob-jump-hint {
+  margin-left: 6px;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+.ns-ob-open:hover .ns-ob-jump-hint {
+  color: var(--accent);
+}
+
+.ns-ob-note {
+  grid-column: 2;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+  overflow-wrap: anywhere;
+}
+
+.ns-ob-cap {
+  margin: 8px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+/* ── 手機（更多 → 同步）觸控與排版覆寫（互動高度 ≥ 44px） ── */
+[data-shell="mobile"] .ns-ob-toggle {
+  display: inline-flex;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 12px;
+  font-size: var(--fs-sm);
+}
+
+[data-shell="mobile"] .ns-ob {
+  padding: 14px 2px 4px;
+  border-top: none;
+}
+
+[data-shell="mobile"] .ns-ob-close {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+}
+
+[data-shell="mobile"] .ns-ob-intro {
+  font-size: var(--fs-micro);
+  line-height: 1.7;
+  letter-spacing: 0.08em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-ob-empty {
+  padding: 10px 12px;
+  font-size: var(--fs-sm);
+}
+
+[data-shell="mobile"] .ns-ob-row > * {
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 2px;
+  padding: 8px 6px;
+  font-size: var(--fs-sm);
+}
+
+[data-shell="mobile"] .ns-ob-open {
+  min-height: 44px;
+}
+
+[data-shell="mobile"] .ns-ob-note {
+  grid-column: 1 / -1;
+}

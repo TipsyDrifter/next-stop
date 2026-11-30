@@ -4,24 +4,10 @@
  *   點一條＝主欄翻到那條的乘車記錄簿（setPage 不動、留在車庫頁）。沒有到站的路線＝只留一句「還沒有到站的路線」。
  * 長相借書封的 `.lines`／`.trunk`／`.line-item`／`.roundel`（同旅客筆記與售票口的頁務件做法）；只多兩行小字的樣式在 depotBanner.css。
  */
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { useDepotStore } from "../../store/depotStore";
 import { useNodeStore } from "../../store/nodeStore";
-import type { NodeRow } from "../../domain";
 import "./depotBanner.css";
-
-function Roundel({ route }: { route: NodeRow }) {
-  const disc = roundelStyle(route.color);
-  return route.code ? (
-    <span aria-hidden className="roundel" style={disc}>
-      {route.code}
-    </span>
-  ) : (
-    <span aria-hidden className="roundel">
-      <i className="dot" style={{ background: disc.background }} />
-    </span>
-  );
-}
 
 export function DepotCoverAux() {
   const lines = useNodeStore((s) => s.lines);
@@ -65,7 +51,7 @@ export function DepotCoverAux() {
                   title={`${r.name}的乘車記錄簿`}
                   onClick={() => openBook(r.id)}
                 >
-                  <Roundel route={r} />
+                  <RouteRoundel route={r} size={19} fallback="dot" />
                   <span className="line-name">{r.name}</span>
                   <span className="ns-depot-aux-when">{Number(r.arrived_on!.slice(5, 7))}月</span>
                 </button>

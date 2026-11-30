@@ -27,8 +27,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { useHotkeyRevision } from "../shell/useHotkeyRevision";
 import { KIND_LABEL, describeRule, parseRule, type NodeKind, type NodeRow, type NodeStatus } from "../../domain";
 import { hasDateSpan, isMultiDayTicket } from "../../domain/dateRange";
+import { taskLastSessionDay } from "../../domain/taskFilter";
 import type { CurrentOccurrence } from "../../data";
 import { useNodeStore } from "../../store/nodeStore";
+import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { SealStopover, SealSuspended } from "../stamps";
 import { EntityTagPills } from "../common/TagPills";
 import { Chevron } from "../common/Chevron";
@@ -432,10 +434,13 @@ export function OutlineRow({
     if (selected) ref.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  /** 這一班在講的那一天（跨日票以 scheduled_end 判過期；其餘看 occurrence?.due_on ?? scheduled_on） */
+  /** 這一班在講的那一天（跨日票與多場次任務以最後場次日判過期；其餘看 occurrence?.due_on ?? scheduled_on） */
   const hasSpan = !rule && hasDateSpan(node);
   const isMulti = !rule && isMultiDayTicket(node);
-  const railDate = occurrence?.due_on ?? (hasSpan ? node.scheduled_end : node.scheduled_on);
+  const isFlexSpan = hasSpan && !isMulti;
+  const slotDays = useTimetablePlanStore((s) => s.slotDaysByNode[node.id]);
+  const lastSlotDay = !rule && !isFlexSpan && slotDays?.length ? slotDays[slotDays.length - 1] : null;
+  const railDate = occurrence?.due_on ?? taskLastSessionDay(node, lastSlotDay);
   const pastRun = !!railDate && railDate < today;
   /** 過期且還沒有結局（暖光底＋赭「原定」＋誤點註記） */
   const schedLate = !settled && pastRun;
@@ -448,9 +453,10 @@ export function OutlineRow({
   const lateSeal = pastRun && (!settled || settledToday);
   const dueLate = !settled && !!node.due_on && node.due_on < today;
   /**
-   * 執行日 chip 印的日子：跨日票一律印起日（搭配 endDate 畫出區間）；過期單日／定期券講 railDate，其餘講 scheduled_on。
+   * 執行日 chip 印的日子：跨日票一律印起日（搭配 endDate 畫出區間）；過期單日／定期券講 railDate，其餘講 scheduled_on（無主執行日但有場次時顯示首場日）。
    */
-  const chipDate = hasSpan ? node.scheduled_on : schedLate ? railDate : node.scheduled_on;
+  const firstSlotDay = !rule && !isFlexSpan && slotDays?.length ? slotDays[0] : null;
+  const chipDate = hasSpan ? node.scheduled_on : schedLate ? railDate : (node.scheduled_on ?? firstSlotDay ?? null);
   const pickScheduledRange = (s: string | null, e: string | null, multi?: boolean) => {
     const syncDue = Boolean(node.scheduled_on && node.due_on === (node.scheduled_end ?? node.scheduled_on));
     const nextMulti = e && multi ? 1 : null;

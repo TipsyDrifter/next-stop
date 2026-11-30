@@ -54,12 +54,21 @@ import {
 } from "../../domain/dateRange";
 import { effectiveEstimateMin } from "../../domain/scheduledTime";
 import { dayCount, dayCountParts } from "../../domain/dayCount";
+import { formatReportMoney } from "../../domain/report";
+import { blockThresholdOf, fmtDur } from "../../domain/timetable";
+import { toStatsSpan } from "../../domain/timetableStats";
 import { REPEAT_RESCHEDULE_MSG, type DueEntry, type ScheduleEntry } from "../../data";
+import { reportQueries } from "../../data/reportQueries";
+import { ticketRepo } from "../../data/ticketRepository";
+import { timetableRepo } from "../../data/timetableRepository";
 import { useNodeStore } from "../../store/nodeStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
+import { LONG_RUN_MAX_DEFAULT } from "../../store/timetableStore";
 import { useUiStore } from "../../store/uiStore";
 import { useWeekAimStore } from "../../store/weekAimStore";
-import { addDays } from "../../lib/date";
-import { dayRowModel, mmdd } from "../calendar/DayRow";
+import { addDays, dayWindow } from "../../lib/date";
+import { dayEstimateMinutesWithMultiDay } from "../calendar/CalendarDayPanel";
+import { dayRowModel, dropScheduleDragItems, mmdd, scheduleEntryKey } from "../calendar/DayRow";
 import { formatEstHours } from "../calendar/multiDayRibbon";
 import { addMonths, dateOf, monthEnd, monthStart, weekStart } from "../calendar/useCalendarController";
 import { useStream } from "../schedule/useStream";
@@ -82,7 +91,6 @@ import { useSubSwipe } from "./MobileSegmentedBar";
 import { useBackLayer } from "./backStack";
 import { logTicket, renameTicket } from "./useMobileToday";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
-import { batchSetDate } from "../../store/batchActions";
 import { useSelectionStore } from "../../store/selectionStore";
 import { useDragReorder, type DropPlace, type Verdict } from "../common/dragReorder";
 import { sheetDeferItems } from "../schedule/streamModel";
@@ -91,8 +99,11 @@ import { MobileSelectionBar } from "./MobileSelectionBar";
 import { dismissSelectionOnBlankClick } from "../common/selection/desktopSelection";
 import { isSelecting, pressSelect, tapSelect, usePressedSwipe, usePruneSelection, useScopeSelection, type SwipePair } from "./mobileSelect";
 import { IconBack, IconChevron, IconPlus } from "../common/icons";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { MobileQuickAdd, NO_DEST, type QuickDefaults, type QuickHere } from "../common/quickadd";
+import { goDiaryDay, goTicketDay, goTimetableDay, isLineOpen } from "../report/reportJumps";
 import "../schedule/schedule-mobile.css";
+import "../calendar/calendarDayPanel.css";
 import { MobileWeekAims } from "../weekAims/MobileWeekAims";
 import { AimStamp, StationMark } from "../weekAims/parts";
 import { useStationCard } from "../weekAims/StationCard";
@@ -159,6 +170,14 @@ interface YearMonth {
 }
 
 const AIM_LANDS_ON: readonly AimPeriod[] = ["week", "month"];
+
+interface MobileDayFootprint {
+  recordedMs: number;
+  diary: { id: string; text: string } | null;
+  spentMinor: number;
+}
+
+const EMPTY_FOOTPRINTS: Readonly<Record<string, MobileDayFootprint>> = {};
 
 function ymOf(day: string): YearMonth {
   return { y: Number(day.slice(0, 4)), m: Number(day.slice(5, 7)) - 1 };
@@ -260,6 +279,109 @@ export function MobileSchedule() {
   const allStations = useNodeStore((s) => s.stations);
   const stationMarks = useMemo(() => stationDayMarks([...allStations].sort(compareSiblings), routes), [allStations, routes]);
   const stationCard = useStationCard();
+
+  /* ───────── 手機單日三線足跡摘要批次載入（v1.41 回饋 16 對等拉齊：零逐日 N+1 查詢風暴） ───────── */
+  const marksTick = useUiStore((s) => s.calendarMarksTick);
+  const amountMasked = useTicketStore(isTicketAmountMasked);
+  const openTimetable = isLineOpen("timetable", "mobile");
+  const openNotes = isLineOpen("notes", "mobile");
+  const openTicket = isLineOpen("ticket", "mobile");
+  const [footprintsByDay, setFootprintsByDay] = useState<Readonly<Record<string, MobileDayFootprint>>>(EMPTY_FOOTPRINTS);
+  const [footprintDecimals, setFootprintDecimals] = useState(0);
+
+  useEffect(() => {
+    if (!calFrom || !calTo) return;
+    let alive = true;
+    if (openTicket && !useTicketStore.getState().ready) {
+      void useTicketStore.getState().warm().catch(() => undefined);
+    }
+
+    const loadWindowFootprints = async () => {
+      const startIso = dayWindow(calFrom, dayStartHour).start;
+      const endWinMs = Date.parse(dayWindow(calTo, dayStartHour).end);
+      const nowMs = Date.now();
+      const endIso = new Date(Math.max(nowMs, endWinMs)).toISOString();
+      const diaryTo = calTo <= today ? calTo : today;
+
+      const [ttRes, diaryMap, tkRes] = await Promise.all([
+        openTimetable
+          ? Promise.all([timetableRepo.listBlocksSlim(startIso, endIso), timetableRepo.listCategories()]).catch(() => null)
+          : Promise.resolve(null),
+        openNotes && calFrom <= diaryTo
+          ? reportQueries.diarySummariesIn(calFrom, diaryTo).catch(() => ({} as Record<string, { id: string; text: string }>))
+          : Promise.resolve({} as Record<string, { id: string; text: string }>),
+        openTicket
+          ? Promise.all([ticketRepo.listEntries(calFrom, addDays(calTo, 1), null), ticketRepo.listCurrencies()]).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (!alive) return;
+
+      const out: Record<string, MobileDayFootprint> = {};
+      const ensure = (d: string): MobileDayFootprint => {
+        let cur = out[d];
+        if (!cur) {
+          cur = { recordedMs: 0, diary: null, spentMinor: 0 };
+          out[d] = cur;
+        }
+        return cur;
+      };
+
+      if (ttRes) {
+        const [blocks, cats] = ttRes;
+        const catMap = new Map(cats.map((c) => [c.id, c] as const));
+        const prepared = blocks.map((b) => {
+          const span = toStatsSpan(b);
+          const end =
+            span.end !== null
+              ? span.end
+              : (() => {
+                  const th = blockThresholdOf(false, span.estimateMin, catMap.get(span.categoryId) ?? null, LONG_RUN_MAX_DEFAULT, null);
+                  return th ? Math.min(nowMs, span.start + th.min * 60_000) : nowMs;
+                })();
+          return { start: span.start, end };
+        });
+        if (prepared.length > 0) {
+          for (let curDay = calFrom; curDay <= calTo; curDay = addDays(curDay, 1)) {
+            const w = dayWindow(curDay, dayStartHour);
+            const wStart = Date.parse(w.start);
+            const wEnd = Date.parse(w.end);
+            let sum = 0;
+            for (const sp of prepared) {
+              if (sp.end <= wStart || sp.start >= wEnd) continue;
+              const lo = Math.max(sp.start, wStart);
+              const hi = Math.min(sp.end, wEnd);
+              if (hi > lo) sum += hi - lo;
+            }
+            if (sum > 0) ensure(curDay).recordedMs = sum;
+          }
+        }
+      }
+
+      for (const [d, summary] of Object.entries(diaryMap)) {
+        ensure(d).diary = summary;
+      }
+
+      let decimals = 0;
+      if (tkRes) {
+        const [ents, curs] = tkRes;
+        decimals = curs.find((c) => c.is_main === 1)?.decimals ?? 0;
+        for (const e of ents) {
+          if (e.deleted_at !== null || e.kind !== "expense") continue;
+          if (e.occurred_on < calFrom || e.occurred_on > calTo) continue;
+          ensure(e.occurred_on).spentMinor += e.main_minor + (e.fee_main_minor ?? 0);
+        }
+      }
+
+      setFootprintsByDay(out);
+      setFootprintDecimals(decimals);
+    };
+
+    void loadWindowFootprints();
+    return () => {
+      alive = false;
+    };
+  }, [calFrom, calTo, dayStartHour, today, openTimetable, openNotes, openTicket, marksTick]);
 
   /* ───────── 週條／月曆的點與〆（從串流視窗的切片算） ───────── */
   const marks = useMemo(() => {
@@ -481,12 +603,21 @@ export function MobileSchedule() {
   /* ───────── 回饋乙：多選、拖到日期、滑動手勢 ───────── */
   /** 畫面上每張卡的 key → 節點與日期（日期段的班次＋締切段沒乘車日的完整卡）；順序＝畫面順序 */
   const keyIndex = useMemo(() => {
-    const m = new Map<string, { nodeId: string; date: string; kind: "entry" | "due" }>();
+    const m = new Map<string, { nodeId: string; date: string; kind: "entry" | "due"; slotPlanId: string | null }>();
     for (const sec of sections) {
       if (sec.kind !== "day") continue;
-      for (const r of sec.rows) m.set(`${r.entry.date}-${r.entry.node_id}`, { nodeId: r.entry.node_id, date: sec.date, kind: "entry" });
+      for (const r of sec.rows) {
+        m.set(scheduleEntryKey(r.entry), {
+          nodeId: r.entry.node_id,
+          date: sec.date,
+          kind: "entry",
+          slotPlanId: r.entry.slot_plan_id ?? null,
+        });
+      }
       for (const d of sec.dues) {
-        if (calendar.nodes[d.node_id]?.scheduled_on === null) m.set(`due-${sec.date}-${d.node_id}`, { nodeId: d.node_id, date: sec.date, kind: "due" });
+        if (calendar.nodes[d.node_id]?.scheduled_on === null) {
+          m.set(`due-${sec.date}-${d.node_id}`, { nodeId: d.node_id, date: sec.date, kind: "due", slotPlanId: null });
+        }
       }
     }
     return m;
@@ -507,12 +638,13 @@ export function MobileSchedule() {
       const node = cal.nodes[at.nodeId];
       if (!node) return null;
       if (at.kind === "due") return { card: cardFromDue(node, at.date, ser[at.nodeId] ?? null, L.today), target: { kind: "due", node } };
-      const entry = cal.entries.find((e) => e.date === at.date && e.node_id === at.nodeId);
+      const entry = cal.entries.find(
+        (e) => e.date === at.date && e.node_id === at.nodeId && (e.slot_plan_id ?? null) === at.slotPlanId,
+      );
       if (!entry) return null;
       const row = dayRowModel(entry, node, L.routeOf(node), occ[at.nodeId]?.due_on ?? null, L.today);
       return { card: cardFromDayRow(row, ser[at.nodeId] ?? null, L.today), target: { kind: "entry", row } };
     };
-    const nodeIdsOf = (keys: readonly string[]) => [...new Set(keys.map((k) => live.current.keyIndex.get(k)?.nodeId).filter((x): x is string => !!x))];
     return {
       scrollRef: streamRef,
       canDrag: (key) => {
@@ -550,14 +682,17 @@ export function MobileSchedule() {
       },
       onDrop: (keys, place) => {
         if (place.kind !== "target" || place.type !== "date") return;
-        // 只拖一張定期券＝只改這一班；多選走批次（批次維持不動定期券，收據會說沒改到的原因）
         const at = keys.length === 1 ? live.current.keyIndex.get(keys[0]) : undefined;
-        if (at && viewOf(keys[0])?.card.isRepeat) {
+        if (at && !at.slotPlanId && viewOf(keys[0])?.card.isRepeat) {
           void moveRunFlow(at.nodeId, at.date, place.target);
           return;
         }
-        const ids = nodeIdsOf(keys);
-        if (ids.length) void batchSetDate(ids, place.target);
+        const normalized = keys.map((k) => {
+          const info = live.current.keyIndex.get(k);
+          if (info?.kind === "due") return info.nodeId;
+          return k;
+        });
+        void dropScheduleDragItems(normalized, place.target);
       },
       onPressRelease: (key) => {
         const at = live.current.keyIndex.get(key);
@@ -677,6 +812,12 @@ export function MobileSchedule() {
                 isProgramScrolling={api.isProgramScrolling}
                 stationsOfDay={stationMarks.get(sec.date)}
                 onOpenStation={stationCard.open}
+                footprint={footprintsByDay[sec.date]}
+                footprintDecimals={footprintDecimals}
+                amountMasked={amountMasked}
+                openTimetable={openTimetable}
+                openNotes={openNotes}
+                openTicket={openTicket}
               />
             );
           })}
@@ -880,6 +1021,12 @@ interface DaySectionProps {
   /** 那天預定到站的車站（D-主-380）：清單最上面列出來，點了開車站小卡 */
   stationsOfDay: readonly StationDayMark<NodeRow, NodeRow>[] | undefined;
   onOpenStation(stationId: string): void;
+  footprint: MobileDayFootprint | undefined;
+  footprintDecimals: number;
+  amountMasked: boolean;
+  openTimetable: boolean;
+  openNotes: boolean;
+  openTicket: boolean;
 }
 
 /** 日期標題（今日／明日帶 .rel；其餘只有 .dt） */
@@ -924,6 +1071,12 @@ const DaySection = memo(function DaySection({
   isProgramScrolling,
   stationsOfDay,
   onOpenStation,
+  footprint,
+  footprintDecimals,
+  amountMasked,
+  openTimetable,
+  openNotes,
+  openTicket,
 }: DaySectionProps) {
   const selecting = picked.length > 0;
   const { date, rows, dues, past, empty, inRun } = section;
@@ -968,17 +1121,66 @@ const DaySection = memo(function DaySection({
   );
   const { total, left } = count;
   const countParts = dayCountParts(count);
-  let note;
-  if (empty || (isToday && total === 0)) note = "— 無班次";
+  const estMin = useMemo(
+    () => dayEstimateMinutesWithMultiDay(rows.map((r) => r.entry), nodes),
+    [rows, nodes],
+  );
+  const estLabel = formatEstHours(estMin);
+
+  const unsettledNodeIds = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const { row } of models) {
+      const n = row.node;
+      if (!n || row.isHistory || row.done || row.skipped || n.status === "paused") continue;
+      if (!seen.has(n.id)) {
+        seen.add(n.id);
+        out.push(n.id);
+      }
+    }
+    return out;
+  }, [models]);
+
+  const allDayOpenPicked =
+    unsettledNodeIds.length >= 2 && unsettledNodeIds.every((id) => picked.includes(id));
+
+  const togglePickAllUnsettled = () => {
+    if (unsettledNodeIds.length < 2) return;
+    const sel = useSelectionStore.getState();
+    const cur = sel.scope === "schedule" ? sel.ids : [];
+    if (allDayOpenPicked) {
+      const drop = new Set(unsettledNodeIds);
+      const next = cur.filter((id) => !drop.has(id));
+      if (next.length === 0) sel.clear();
+      else sel.set("schedule", next);
+    } else {
+      sel.set("schedule", [...new Set([...cur, ...unsettledNodeIds])]);
+    }
+  };
+
+  let baseNote: ReactNode;
+  if (empty || (isToday && total === 0)) baseNote = "— 無班次";
   else if (isToday && countParts)
-    note = (
+    baseNote = (
       <>
         完成 <b>{countParts.done}</b>/<b>{countParts.total}</b>
         <span className="left">・{countParts.tail}</span>
       </>
     );
-  else if (past) note = left > 0 ? <span className="late-n">誤點 {left} 件</span> : "已交代";
-  else note = `${total} 張`;
+  else if (past) baseNote = left > 0 ? <span className="late-n">誤點 {left} 件</span> : "已交代";
+  else baseNote = `${total} 張`;
+
+  const note = (
+    <>
+      {baseNote}
+      {estLabel && <span className="m-sch-est-badge">{estLabel}</span>}
+    </>
+  );
+
+  const hasRecorded = openTimetable && ((footprint?.recordedMs ?? 0) > 0 || isToday);
+  const hasDiaryPill = openNotes && date <= today && (Boolean(footprint?.diary) || isToday || !empty);
+  const hasMoneyPill = openTicket && (footprint?.spentMinor ?? 0) > 0;
+  const showFootprints = (!inRun || Boolean(footprint)) && (hasRecorded || hasDiaryPill || hasMoneyPill);
 
   const clickable = !past;
   const openDraft = () => useScheduleUiStore.getState().setDraftDay(date);
@@ -1030,6 +1232,18 @@ const DaySection = memo(function DaySection({
           <h3>{dayLabel(section)}</h3>
           <span className="rule" />
           <span className="note">{note}</span>
+          {unsettledNodeIds.length >= 2 && (
+            <button
+              type="button"
+              className={"m-sch-pickopen-btn" + (allDayOpenPicked ? " is-active" : "")}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePickAllUnsettled();
+              }}
+            >
+              {allDayOpenPicked ? "取消全選" : "全選未完"}
+            </button>
+          )}
           {/* 回饋甲 D-主-128：看得見的「＋」（點整列照舊；這顆只是記號，讓人知道這裡點得下去） */}
           <span className="m-sch-add" aria-hidden>
             <IconPlus size={14} />
@@ -1040,6 +1254,18 @@ const DaySection = memo(function DaySection({
           <h3>{dayLabel(section)}</h3>
           <span className="rule" />
           <span className="note">{note}</span>
+          {unsettledNodeIds.length >= 2 && (
+            <button
+              type="button"
+              className={"m-sch-pickopen-btn" + (allDayOpenPicked ? " is-active" : "")}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePickAllUnsettled();
+              }}
+            >
+              {allDayOpenPicked ? "取消全選" : "全選未完"}
+            </button>
+          )}
         </div>
       )}
 
@@ -1114,11 +1340,7 @@ const DaySection = memo(function DaySection({
                 <i className="m-sch-shime" aria-hidden>
                   〆
                 </i>
-                <span className="m-sch-due-badge" style={{ color: x.route?.color ?? "var(--route-none)" }} aria-hidden>
-                  <span className={x.route ? "m-tk-badge" : "m-tk-badge is-dashed"}>
-                    {x.route?.code ?? (x.route ? x.route.name.slice(0, 1) : "臨")}
-                  </span>
-                </span>
+                <RouteRoundel route={x.route ?? null} size={19} emptyMode="temp" className="m-sch-due-badge" />
                 <span className="m-sch-due-main">
                   <NodeCrumb parentId={x.node.parent_id} compact />
                   <span className="m-sch-due-name">{x.node.name}</span>
@@ -1134,6 +1356,55 @@ const DaySection = memo(function DaySection({
       {draft && <DayQuickAdd day={date} onClose={onCloseDraft} isProgramScrolling={isProgramScrolling} />}
 
       {isToday && total > 0 && left === 0 && <div className="m-sch-cheer">今天的班次都到站了</div>}
+
+      {showFootprints && (
+        <div className="m-sch-footprints" aria-label={`${mdw(date)} 三線足跡摘要`}>
+          {hasRecorded && (
+            <button
+              type="button"
+              className="m-sch-fp-pill"
+              onClick={() => void goTimetableDay(date, "mobile")}
+            >
+              <span className="fp-k">專注</span>
+              <span className="fp-v is-num">
+                {footprint?.recordedMs && footprint.recordedMs > 0 ? fmtDur(footprint.recordedMs) : "0m"}
+              </span>
+              <span className="fp-arr" aria-hidden>›</span>
+            </button>
+          )}
+          {hasDiaryPill && (
+            <button
+              type="button"
+              className="m-sch-fp-pill"
+              onClick={() =>
+                void goDiaryDay(date, "mobile", {
+                  openDraft: !footprint?.diary,
+                  editEntryId: footprint?.diary?.id ?? null,
+                })
+              }
+            >
+              <span className="fp-k">日記</span>
+              <span className="fp-v">
+                {footprint?.diary ? footprint.diary.text || "（空白日記）" : "寫日記"}
+              </span>
+              <span className="fp-arr" aria-hidden>›</span>
+            </button>
+          )}
+          {hasMoneyPill && footprint && (
+            <button
+              type="button"
+              className="m-sch-fp-pill"
+              onClick={() => void goTicketDay(date, "mobile")}
+            >
+              <span className="fp-k">支出</span>
+              <span className="fp-v is-num">
+                {formatReportMoney(footprint.spentMinor, footprintDecimals, amountMasked)}
+              </span>
+              <span className="fp-arr" aria-hidden>›</span>
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 });
@@ -1270,17 +1541,22 @@ function MobileWeekSpread({
       total++;
       if (e.is_done) done++;
       const node = nodes[e.node_id];
-      if (node && (isMultiDayTicket(node) || isFlexibleRangeTicket(node))) continue;
-      const list = entriesByDay.get(e.date) ?? [];
-      list.push(e);
-      entriesByDay.set(e.date, list);
-      if (e.occurrence_status !== "skipped" && node && node.status !== "paused" && !hasDateSpan(node)) {
+      const countsEst =
+        e.occurrence_status !== "skipped" &&
+        node &&
+        node.status !== "paused" &&
+        (!hasDateSpan(node) || (isMultiDayTicket(node) && Boolean(node.scheduled_time)));
+      if (countsEst) {
         const est = effectiveEstimateMin({ estimate_min: node.estimate_min, seated_into: e.seated_into ?? null });
         if (est && est > 0) {
           estByDay.set(e.date, (estByDay.get(e.date) ?? 0) + est);
           totalEstMin += est;
         }
       }
+      if (node && (isMultiDayTicket(node) || isFlexibleRangeTicket(node))) continue;
+      const list = entriesByDay.get(e.date) ?? [];
+      list.push(e);
+      entriesByDay.set(e.date, list);
     }
 
     for (const d of dues) {
@@ -1350,6 +1626,10 @@ function MobileWeekSpread({
           {multiDayTickets.map((node) => {
             const route = node.route_id ? routeById.get(node.route_id) : undefined;
             const range = node.scheduled_on ? formatDateRangeBadge(node.scheduled_on, node.scheduled_end) : "";
+            const ribbonBadge =
+              node.scheduled_time && range
+                ? `${node.scheduled_time} · ${range}`
+                : (range || node.scheduled_time || "");
             const firstInWeek = node.scheduled_on && node.scheduled_on > ws ? node.scheduled_on : ws;
             const done = node.status === "done";
             const paused = node.status === "paused";
@@ -1365,7 +1645,7 @@ function MobileWeekSpread({
                 onClick={() => onOpenTicket({ kind: "entry", nodeId: node.id, date: firstInWeek })}
               >
                 <span className="m-wk-ribbon-name">{node.name}</span>
-                {range && <span className="m-wk-ribbon-range">{range}</span>}
+                {ribbonBadge && <span className="m-wk-ribbon-range">{ribbonBadge}</span>}
                 {done && <span className="m-wk-ribbon-seal">済</span>}
               </button>
             );

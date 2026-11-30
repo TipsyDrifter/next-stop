@@ -46,16 +46,8 @@
 }
 .ns-depot-sum { margin: 0; }
 
-/* ═══════════ 路線徽（票根同款外框圓；--rc＝路線色） ═══════════ */
-.ns-depot-badge {
-  width: 28px; height: 28px; flex: none; border-radius: 50%;
-  border: 1.6px solid var(--rc); color: var(--rc); background: transparent;
-  display: inline-grid; place-items: center;
-  font-family: var(--font-latin); font-weight: 600; font-size: 11.5px; /* 字面值：票券專用（路線徽字），原型定值 */
-  letter-spacing: 0; line-height: 1;
-}
-.ns-depot-badge.is-sm { width: 22px; height: 22px; border-width: 1.4px; font-size: 9.5px; } /* 字面值：票券專用（小路線徽字），原型定值 */
-.ns-depot-badge > i { width: 8px; height: 8px; border-radius: 50%; background: var(--rc); }
+/* ═══════════ 路線徽（交由共用 RouteRoundel 渲染正圓襯線番號章；此處僅留定位鉤子） ═══════════ */
+.ns-depot-badge { flex: none; }
 
 /* 運行中狀態燈（§2.9、§2.15：淡赭底＋赭框＋赭字＋--radius-pill 唯讀動態信號燈，D-1.31-7） */
 .ns-depot-pill {
@@ -107,43 +99,68 @@
   100% { transform: rotate(var(--rot)) scale(1); opacity: .9; }
 }
 
-/* ═══════════ 乘車記錄：車庫（書架＋還在跑） ═══════════ */
-.ns-depot-garage { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 36px; }
-.ns-depot-garage > .ns-empty-row { flex: 1 1 100%; }
+/* ═══════════ 乘車記錄：車庫（v1.41 2D · D-1.41-3：上層全幅藏書架 ＋ 下層多欄緊湊運行銘牌） ═══════════ */
+.ns-depot-garage { display: flex; flex-direction: column; align-items: stretch; gap: 22px; }
+.ns-depot-garage > .ns-empty-row { width: 100%; }
 
-/* 書架可橫捲（路線多了也不撐破頁）；上緣留空給書背抬起 */
+/* 上層全幅藏書架：100% 全幅成景，即使僅 1～2 冊亦穩重立於木質／黃銅飾線層板上 */
 .ns-depot-shelfwrap {
-  flex: 0 1 auto; min-width: 0; max-width: 100%;
-  overflow-x: auto; overflow-y: hidden; padding-top: 14px;
+  width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+  overflow-x: auto; overflow-y: hidden; padding-top: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-paper-used) 34%, transparent) 0%,
+    color-mix(in srgb, var(--color-paper-used) 62%, transparent) 100%
+  );
   scrollbar-width: thin; scrollbar-color: var(--color-dash) transparent;
 }
 .ns-depot-shelfin { display: inline-block; min-width: 100%; vertical-align: bottom; }
-.ns-depot-shelf { display: flex; align-items: flex-end; gap: 10px; padding: 0 16px; }
+.ns-depot-shelf { display: flex; align-items: flex-end; gap: 10px; padding: 0 20px; }
 .ns-depot-board {
-  height: 12px; margin-top: -1px; border-top: 1px solid var(--color-dash);
-  background: linear-gradient(180deg, var(--hover-bg), transparent);
-  border-radius: 0 0 var(--radius-ctl) var(--radius-ctl); /* 字面值：書架板只圓下緣 */
+  height: 14px; margin-top: 0;
+  border-top: 2px solid color-mix(in srgb, var(--color-ink-soft) 52%, var(--color-line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-paper-used) 88%, var(--color-ink-faint)) 0%,
+    color-mix(in srgb, var(--color-paper-used) 68%, transparent) 100%
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-gold) 30%, transparent);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 
-/* 書背：一律等厚（--w／--h 寫死；厚度跟著數字走就成了比大小） */
+/* 書背：一律等厚（--w／--h 寫死）；純平面精裝布面書脊質感、書底緊貼層板零懸空、零位移微回饋 */
 .ns-depot-spine {
-  --h: 212px; --w: 62px;
+  --h: 216px; --w: 64px;
   position: relative; width: var(--w); height: var(--h); flex: none;
   display: flex; flex-direction: column; align-items: center; padding: 0 0 10px; overflow: hidden;
   background-color: var(--color-paper-high);
-  -webkit-backdrop-filter: var(--float-blur); backdrop-filter: var(--float-blur);
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-card) var(--radius-card) 1px 1px;
-  box-shadow: var(--glass-hi), var(--shadow-card);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--rc) 9%, transparent) 0%,
+    color-mix(in srgb, var(--rc) 4%, transparent) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--rc) 32%, var(--color-line));
+  border-bottom: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow:
+    inset 4px 0 0 color-mix(in srgb, var(--rc) 8%, transparent),
+    inset 5px 0 0 color-mix(in srgb, var(--color-ink) 6%, transparent);
   color: var(--color-ink); text-align: center; cursor: pointer; font: inherit;
-  transition: transform var(--dur-slow) var(--ease-spring), box-shadow var(--dur) var(--ease);
+  transition:
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft),
+    box-shadow var(--dur-fast) var(--ease-soft);
 }
-.ns-depot-spine::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 12px; background: var(--rc); }
-.ns-depot-spine::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--rc); opacity: .85; }
-.ns-depot-spine .ns-depot-badge { margin-top: 24px; }
+.ns-depot-spine::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: var(--rc); }
+.ns-depot-spine::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--rc); opacity: .9; }
+.ns-depot-spine .ns-depot-badge { margin-top: 20px; }
+/* 標準和洋混排書脊：漢字端正直立、連續英數順時針 90° 自然橫躺連讀 */
 .ns-depot-sp-name {
-  flex: 1; min-height: 0; margin-top: 12px; writing-mode: vertical-rl; text-orientation: upright;
+  flex: 1; min-height: 0; margin-top: 11px; writing-mode: vertical-rl; text-orientation: mixed;
   font-family: var(--font-display); font-weight: 700; font-size: var(--fs-ticket);
-  letter-spacing: .2em; line-height: 1.25; overflow: hidden; text-align: start;
+  letter-spacing: .08em; line-height: 1.25; overflow: hidden; text-align: start;
 }
 .ns-depot-sp-n {
   display: flex; align-items: center; gap: 3px; margin-top: 6px;
@@ -153,8 +170,18 @@
   margin-top: 2px; font-family: var(--font-latin); letter-spacing: .04em; color: var(--color-ink-faint);
   font-size: 10.5px; /* 字面值：票券專用（書背日期＝圓牌字級），原型定值 */
 }
-.ns-depot-spine:hover { transform: translateY(-5px); box-shadow: var(--glass-hi), var(--shadow-card-hover); }
-.ns-depot-spine:focus-visible { outline: var(--focus-ring); outline-offset: 3px; }
+/* 17c：零位移平面微回饋（嚴禁 translateY / scale 上浮變形） */
+.ns-depot-spine:hover {
+  background-color: var(--color-paper);
+  border-color: color-mix(in srgb, var(--rc) 62%, var(--color-ink-soft));
+  box-shadow:
+    inset 4px 0 0 color-mix(in srgb, var(--rc) 14%, transparent),
+    inset 5px 0 0 color-mix(in srgb, var(--color-ink) 9%, transparent);
+}
+.ns-depot-spine:focus-visible {
+  outline: var(--focus-ring); outline-offset: -2px;
+  border-color: color-mix(in srgb, var(--rc) 62%, var(--color-ink-soft));
+}
 
 /* 書擋夾成一組（同一條已到站的幹線）＋上方名牌 */
 .ns-depot-tgroup { display: flex; flex-direction: column; align-items: stretch; flex: none; }
@@ -199,27 +226,48 @@
 }
 .ns-depot-bookend.is-r::after { left: auto; right: 0; }
 
-/* 還在跑（D-1.36-3：霧面紙卡守護） */
-.ns-depot-running { flex: 1 1 300px; min-width: 0; padding: 14px 16px 10px; }
+/* 下層還在跑（D-1.36-3 霧面紙卡守護 ＋ v1.41 2D 桌機 2～3 欄緊湊列車運行銘牌網格） */
+.ns-depot-running { width: 100%; min-width: 0; box-sizing: border-box; padding: 14px 16px 14px; }
+.ns-depot-run-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px;
+}
 .ns-depot-run-h {
-  display: flex; align-items: center; gap: 10px; margin: 0 0 6px;
+  display: flex; align-items: center; gap: 10px; margin: 0;
   font-family: var(--font-display); font-weight: 700; font-size: var(--fs-tab); letter-spacing: .2em;
 }
-.ns-depot-run-row {
-  width: 100%; display: flex; align-items: center; gap: 10px; min-height: var(--row-list); padding: 4px 6px;
-  text-align: left; color: var(--color-ink); background: transparent; border: 0; cursor: pointer; font: inherit;
-  border-bottom: 1px dashed var(--color-dash); border-radius: var(--radius-ctl);
-  transition: background-color var(--dur-fast) var(--ease-soft);
+.ns-depot-run-cnt {
+  font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .12em; white-space: nowrap;
 }
-.ns-depot-run-row:last-child { border-bottom: 0; }
-.ns-depot-run-row:hover { background: var(--hover-bg); }
+.ns-depot-run-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px 10px;
+}
+.ns-depot-run-row {
+  width: 100%; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 6px 10px 6px 9px;
+  box-sizing: border-box; text-align: left; color: var(--color-ink);
+  background: color-mix(in srgb, var(--color-paper) 55%, transparent);
+  border: 1px solid var(--color-line);
+  border-left: 3px solid var(--rc, var(--route-preset-4));
+  border-radius: var(--radius-ctl);
+  cursor: pointer; font: inherit;
+  transition: background-color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft);
+}
+.ns-depot-run-row:hover {
+  background: var(--hover-bg);
+  border-color: var(--color-dash);
+  border-left-color: var(--rc, var(--route-preset-4));
+}
 .ns-depot-run-row:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 .ns-depot-run-row .nm {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-size: var(--fs-body); font-weight: 500; letter-spacing: .06em; white-space: nowrap;
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--fs-sm); font-weight: 500; letter-spacing: .05em; white-space: nowrap;
 }
-.ns-depot-run-row .d { margin-left: auto; flex: none; font-size: var(--fs-sm); color: var(--color-ink-soft); white-space: nowrap; }
-.ns-depot-run-row .chev { flex: none; width: 12px; text-align: right; color: var(--color-ink-faint); font-size: var(--fs-ticket); }
+.ns-depot-run-row .d {
+  margin-left: auto; flex: none; font-family: var(--font-latin);
+  font-size: var(--fs-xs); color: var(--color-ink-soft); white-space: nowrap;
+}
+.ns-depot-run-row .chev { flex: none; width: 10px; text-align: right; color: var(--color-ink-faint); font-size: var(--fs-body); }
 
 /* ═══════════ 印譜帳 ═══════════ */
 .ns-depot-pager { display: flex; gap: 2px; align-self: center; margin: -8px -6px -8px 0; }
@@ -405,15 +453,18 @@
 /* ═══════════ 手機殼 ═══════════ */
 [data-shell="mobile"] .ns-depot-m { padding-bottom: 30px; }
 [data-shell="mobile"] .ns-depot .sec { margin: 26px 0 12px; }
-[data-shell="mobile"] .ns-depot-garage { flex-direction: column; align-items: stretch; gap: 22px; }
-[data-shell="mobile"] .ns-depot-shelfwrap { flex: none; scrollbar-width: none; }
+[data-shell="mobile"] .ns-depot-garage { gap: 18px; }
+[data-shell="mobile"] .ns-depot-shelfwrap { padding-top: 12px; scrollbar-width: none; }
 [data-shell="mobile"] .ns-depot-shelfwrap::-webkit-scrollbar { display: none; }
-[data-shell="mobile"] .ns-depot-shelf { gap: 6px; padding: 0 4px; justify-content: center; }
+[data-shell="mobile"] .ns-depot-shelf { gap: 8px; padding: 0 12px; justify-content: flex-start; }
 [data-shell="mobile"] .ns-depot-spine { --w: 58px; --h: 206px; }
 [data-shell="mobile"] .ns-depot-tbooks { gap: 4px; }
-[data-shell="mobile"] .ns-depot-sp-name { font-size: var(--fs-body); letter-spacing: .12em; }
-[data-shell="mobile"] .ns-depot-spine .ns-depot-badge { margin-top: 20px; }
-[data-shell="mobile"] .ns-depot-running { flex: none; padding: 12px 14px 8px; }
+[data-shell="mobile"] .ns-depot-sp-name { font-size: var(--fs-body); letter-spacing: .06em; }
+[data-shell="mobile"] .ns-depot-spine .ns-depot-badge { margin-top: 18px; }
+[data-shell="mobile"] .ns-depot-running { padding: 12px 14px 12px; }
+[data-shell="mobile"] .ns-depot-run-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+[data-shell="mobile"] .ns-depot-run-row { min-height: 44px; padding: 6px 10px; }
+[data-shell="mobile"] .ns-depot-run-row .nm { font-size: var(--fs-body); }
 [data-shell="mobile"] .ns-depot-pager { margin: -14px -10px -14px -6px; }
 [data-shell="mobile"] .ns-depot-apage { flex: 0 0 100%; min-width: 0; }
 [data-shell="mobile"] .ns-depot-album { scrollbar-width: none; }

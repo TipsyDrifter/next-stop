@@ -504,6 +504,141 @@
 .panel .panel-kids-in { flex: 1; min-width: 0; font-size: var(--fs-sm); }
 .panel .panel-footprint-fields { margin-top: 2px; }
 
+/* ═══ v1.41 D-1.41-1：定期券「後續班次預排座位表」（桌機側板） ═══ */
+.panel .teiki-cur-box {
+  display: flex; flex-direction: column; gap: inherit;
+  border-radius: var(--radius-card);
+  transition: background-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft);
+}
+.panel .teiki-cur-box.is-target-run {
+  padding: 6px; margin: -4px -6px 2px;
+  background: color-mix(in srgb, var(--sel-bg) 55%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.panel .teiki-upcoming-after {
+  margin-top: 6px; padding: 6px 8px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+  font-size: var(--fs-xs); line-height: 1.55; letter-spacing: .04em; color: var(--color-ink-faint);
+}
+.panel .teiki-upcoming {
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px dashed var(--color-dash);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.panel .teiki-upcoming-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.panel .teiki-upcoming-title {
+  font-size: var(--fs-xs); font-weight: 500; letter-spacing: .16em; color: var(--color-ink-soft);
+}
+.panel .teiki-upcoming-sub {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink-faint);
+}
+.panel .teiki-upcoming-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.panel .teiki-up-item {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-card);
+  background: var(--color-paper-used);
+  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+.panel .teiki-up-item.is-skipped {
+  border-style: dashed; opacity: .78;
+}
+.panel .teiki-up-item.is-target-run {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--sel-bg) 65%, var(--color-paper-used));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.panel .teiki-up-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+}
+.panel .teiki-up-date-wrap {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: wrap;
+}
+.panel .teiki-up-date {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--color-ink);
+}
+.panel .teiki-up-item.is-skipped .teiki-up-date {
+  color: var(--color-ink-faint);
+  text-decoration: line-through;
+}
+.panel .teiki-up-origin {
+  font-size: 11px; color: var(--accent);
+}
+.panel .teiki-up-tag {
+  padding: 1px 4px; border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  font-size: 10px; line-height: 1.2; letter-spacing: .06em; color: var(--color-ink-soft);
+}
+.panel .teiki-up-tag.is-cur {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--color-dash));
+  color: var(--accent);
+}
+.panel .teiki-up-tag.is-skip {
+  border-style: dashed; color: var(--stamp-ink);
+}
+.panel .teiki-up-acts {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+}
+.panel .teiki-up-btn {
+  display: inline-flex; align-items: center; gap: 3px;
+  min-height: 22px; padding: 1px 6px;
+  border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer;
+  font-family: var(--font-body); font-size: 11.5px; color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.panel .teiki-up-btn:hover:not(:disabled) {
+  background: var(--hover-bg); color: var(--color-ink); border-color: var(--color-ink-soft);
+}
+.panel .teiki-up-btn.is-on {
+  background: var(--sel-bg); color: var(--sel-fg); border-color: var(--accent);
+}
+.panel .teiki-up-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.panel .teiki-up-time-edit {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 4px 0 2px; border-top: 1px dashed var(--color-line);
+}
+.panel .teiki-up-body {
+  display: flex; flex-direction: column; gap: 5px;
+}
+.panel .teiki-up-title-row {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.panel .teiki-up-title-row .techo-input {
+  font-size: var(--fs-xs); min-height: 24px;
+}
+.panel .teiki-up-seat-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+}
+.panel .teiki-up-seated {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+}
+.panel .teiki-up-seated .ns-seat-badge {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px;
+}
+.panel .teiki-up-seatbtn:disabled {
+  opacity: var(--disabled); cursor: not-allowed;
+}
+.panel .teiki-upcoming-more {
+  align-self: flex-start; margin-top: 2px; padding: 3px 8px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-ctl);
+  background: transparent; cursor: pointer;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .08em; color: var(--color-ink-soft);
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.panel .teiki-upcoming-more:hover {
+  background: var(--hover-bg); color: var(--accent); border-color: var(--accent);
+}
+.panel .teiki-upcoming-more:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
 @media (prefers-reduced-motion: reduce) {
   .panel .tf-show,
   .panel .len-custom,

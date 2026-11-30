@@ -18,32 +18,42 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { NodeRow } from "../../../domain/node";
 import { MIN, fmtClock } from "../../../domain/timetable";
-import { todayKey, type ClockText } from "../../../lib/date";
+import { addDays, todayKey, type ClockText } from "../../../lib/date";
 import { useTimetablePlanStore, type TimePlanRow } from "../../../store/timetablePlanStore";
 import { useUiStore } from "../../../store/uiStore";
 import { ClockInput, clockDraftsOkIn, type ClockInputHandle } from "../../common/ClockInput";
 import { DateChip, dateChipText } from "../../common/DateChip";
 import { DurationField } from "../../common/DurationPicker";
+import { Segmented } from "../../common/Segmented";
 import { IconClose } from "../../common/icons";
 import { applySpanDurationMin, spanDurationMin } from "../../common/timespan/TimeSpanDurationFields";
 import { clockBounds, clockSeed, clockToMs, msToClock } from "../../panel/clockValue";
 import "./slots.css";
 
 export const SLOTS_TEXT = {
-  label: "其他時段",
-  add: "＋加一段",
+  label: "其他場次",
+  add: "＋ 新增場次",
   addOk: "加上",
   editOk: "存",
   cancel: "取消",
   start: "開始",
   end: "結束",
   day: "日期",
+  untimed: "未定時刻",
+  modeDateOnly: "只選日期",
+  modeTimed: "指定時刻",
   teiki: "定期券每班一個時刻；要分次做就連時間塊",
-  deleted: "已刪除這段",
+  deleted: "已刪除這場次",
   undo: "復原",
-  rowLabel: (text: string) => `改這一段：${text}`,
-  delLabel: (text: string) => `刪掉這一段：${text}`,
+  rowLabel: (text: string) => `改這一場次：${text}`,
+  delLabel: (text: string) => `刪掉這一場次：${text}`,
 } as const;
+
+/** 外部（詳情面板「＋ 新增場次」入口）要求展開後直接打開新增草稿的信號 */
+let pendingOpenSlotNodeId: string | null = null;
+export function requestOpenNewSlot(nodeId: string): void {
+  pendingOpenSlotNodeId = nodeId;
+}
 
 /** 沒填預計時，新的一段多長（契約 §4 入口②同一個數） */
 const DEFAULT_LEN_MIN = 60;
@@ -52,25 +62,41 @@ interface Draft {
   /** null＝新加的一段 */
   id: string | null;
   day: string;
+  timed: boolean;
   s: ClockText;
   e: ClockText;
 }
 
-/** 一段的顯示字「11/3（一）」「14:00–16:00」（牆鐘；跨過午夜照牆鐘印） */
+/** 一段的顯示字「11/3（一）」「14:00–16:00」或「未定時刻」（牆鐘；跨過午夜照牆鐘印） */
 export function slotText(r: Pick<TimePlanRow, "day" | "start_hm" | "end_hm">): { d: string; t: string } {
+  if (!r.start_hm) {
+    return { d: dateChipText(r.day), t: SLOTS_TEXT.untimed };
+  }
   const a = clockToMs(r.start_hm, r.day);
   const b = clockToMs(r.end_hm, r.day);
   const t = a !== null && b !== null ? `${fmtClock(a)}–${fmtClock(b)}` : `${r.start_hm}–${r.end_hm}`;
   return { d: dateChipText(r.day), t };
 }
 
-/** 新加一段的起點：日子＝執行日（早於今天就用今天）；今天＝現在往後取整到 15 分、別天 09:00；長度＝預計（沒填 60 分） */
+/** 新加一場次的初值：主場次無時刻時預設「只選日期」並往後推一天；有時刻時預設「指定時刻」 */
 function seedDraft(node: NodeRow, today: string, dayStartHour: number): Draft {
-  const day = node.scheduled_on && node.scheduled_on > today ? node.scheduled_on : today;
-  const { hi } = clockBounds(day, dayStartHour);
-  const a = clockSeed(day, today, dayStartHour);
+  const timed = Boolean(node.scheduled_time);
+  const baseDay =
+    !timed && node.scheduled_on && node.scheduled_on >= today
+      ? addDays(node.scheduled_on, 1)
+      : node.scheduled_on && node.scheduled_on > today
+        ? node.scheduled_on
+        : today;
+  const { hi } = clockBounds(baseDay, dayStartHour);
+  const a = clockSeed(baseDay, today, dayStartHour);
   const b = Math.min(a + (node.estimate_min && node.estimate_min > 0 ? node.estimate_min : DEFAULT_LEN_MIN) * MIN, hi + MIN);
-  return { id: null, day, s: msToClock(a, day) ?? "09:00", e: msToClock(b, day) ?? "10:00" };
+  return {
+    id: null,
+    day: baseDay,
+    timed,
+    s: msToClock(a, baseDay) ?? "09:00",
+    e: msToClock(b, baseDay) ?? "10:00",
+  };
 }
 
 /** 兩殼共用的本體（桌機包 div、手機包 dl） */
@@ -84,13 +110,37 @@ export function SlotsBody({ node }: { node: NodeRow }) {
   const addRef = useRef<HTMLButtonElement>(null);
   const refocusAdd = useRef(false);
 
+  const autoSeededForRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setDraft(null);
+    autoSeededForRef.current = null;
+    if (pendingOpenSlotNodeId === node.id && !teiki) {
+      pendingOpenSlotNodeId = null;
+      autoSeededForRef.current = node.id;
+      const h = useUiStore.getState().dayStartHour;
+      setDraft(seedDraft(node, todayKey(h), h));
+    } else if (rows !== undefined && rows.length === 0 && !teiki) {
+      autoSeededForRef.current = node.id;
+      const h = useUiStore.getState().dayStartHour;
+      setDraft(seedDraft(node, todayKey(h), h));
+    } else {
+      setDraft(null);
+    }
     useTimetablePlanStore
       .getState()
       .loadNode(node.id)
-      .catch((e: unknown) => console.warn("時刻表：其他時段沒讀到", e));
-  }, [node.id]);
+      .catch((e: unknown) => console.warn("時刻表：其他場次沒讀到", e));
+  }, [node.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (autoSeededForRef.current === node.id) return;
+    if (rows !== undefined) {
+      autoSeededForRef.current = node.id;
+      if (rows.length === 0 && !teiki && draft === null) {
+        setDraft(seedDraft(node, today, dayStartHour));
+      }
+    }
+  }, [rows, node, teiki, draft, today, dayStartHour]);
 
   // 收起那一行之後（鍵盤收、加上了），焦點交還「＋加一段」
   useEffect(() => {
@@ -142,7 +192,22 @@ export function SlotsBody({ node }: { node: NodeRow }) {
                   type="button"
                   className="ns-tt-tplans-hit"
                   aria-label={SLOTS_TEXT.rowLabel(text)}
-                  onClick={() => setDraft({ id: r.id, day: r.day, s: r.start_hm, e: r.end_hm })}
+                  onClick={() => {
+                    const isTimed = Boolean(r.start_hm && r.end_hm);
+                    const { hi } = clockBounds(r.day, dayStartHour);
+                    const a = clockSeed(r.day, today, dayStartHour);
+                    const b = Math.min(
+                      a + (node.estimate_min && node.estimate_min > 0 ? node.estimate_min : DEFAULT_LEN_MIN) * MIN,
+                      hi + MIN,
+                    );
+                    setDraft({
+                      id: r.id,
+                      day: r.day,
+                      timed: isTimed,
+                      s: isTimed ? r.start_hm : (msToClock(a, r.day) ?? "09:00"),
+                      e: isTimed ? r.end_hm : (msToClock(b, r.day) ?? "10:00"),
+                    });
+                  }}
                 >
                   <span className="d">{d}</span>
                   <span className="t">{t}</span>
@@ -231,15 +296,30 @@ function SlotEditor({
   };
 
   const submit = async () => {
-    if (busy || !clockDraftsOkIn(rowRef.current)) return;
+    if (busy) return;
+    const d = live.current;
+    const st = useTimetablePlanStore.getState();
+    if (!d.timed) {
+      if (d.id === null) {
+        if (await st.addSlot(node.id, d.day, "", "")) onClose(true);
+        return;
+      }
+      const cur = st.slotsByNode[node.id]?.find((r) => r.id === d.id);
+      const patch = {
+        ...(cur?.day !== d.day ? { day: d.day } : {}),
+        ...(cur?.start_hm !== "" ? { s: "" as ClockText } : {}),
+        ...(cur?.end_hm !== "" ? { e: "" as ClockText } : {}),
+      };
+      if (!Object.keys(patch).length || (await st.editSlot(d.id, patch))) onClose(true);
+      return;
+    }
+    if (!clockDraftsOkIn(rowRef.current)) return;
     const a = startH.current?.flush() ?? sMs;
     const b = endH.current?.flush() ?? eMs;
     if (a === null || b === null) return;
-    const d = live.current;
     const s = msToClock(a, d.day);
     const e = msToClock(b, d.day);
     if (s === null || e === null) return;
-    const st = useTimetablePlanStore.getState();
     if (d.id === null) {
       if (await st.addSlot(node.id, d.day, s, e)) onClose(true);
       return;
@@ -271,63 +351,77 @@ function SlotEditor({
         today={today}
         label={SLOTS_TEXT.day}
       />
-      <span className="ns-tt-tplans-range">
-        <ClockInput
-          variant="compact"
-          value={sMs}
-          lo={lo}
-          hi={hi}
-          onChange={changeStart}
-          onEnter={() => endH.current?.focus()}
-          label={SLOTS_TEXT.start}
-          refDay={draft.day}
-          dateLabel={false}
-          enterKeyHint="next"
-          autoFocus
-          handleRef={startH}
-          left={false}
-          right={false}
-        />
-        <span className="ns-tt-tplans-dash" aria-hidden="true">
-          –
-        </span>
-        <ClockInput
-          variant="compact"
-          value={eMs}
-          lo={lo + MIN}
-          hi={hi + MIN}
-          onChange={changeEnd}
-          onEnter={() => void submit()}
-          label={SLOTS_TEXT.end}
-          refDay={draft.day}
-          dateLabel={false}
-          handleRef={endH}
-          left={false}
-          right={false}
-        />
-      </span>
-      <span className="ns-tt-tplans-dur">
-        <DurationField
-          value={spanDurationMin(sMs, eMs)}
-          onChange={(m) => {
-            if (m === null) return;
-            const d = live.current;
-            const a0 = clockToMs(d.s, d.day) ?? sMs;
-            const b0 = clockToMs(d.e, d.day) ?? eMs;
-            const next = applySpanDurationMin(
-              { startMs: a0, endMs: b0 },
-              m,
-              { lo, hiEnd: clockBounds(d.day, dayStartHour).hi + MIN },
-            );
-            const e = msToClock(next.endMs, d.day);
-            if (e !== null) setDraft({ ...d, e });
-          }}
-          allowNull={false}
-          compact
-          liveCommit
-          ariaLabel="分段時長"
-        />
-      </span>
+      <Segmented
+        compact
+        aria-label="場次時刻模式"
+        options={[
+          { value: "date", label: SLOTS_TEXT.modeDateOnly },
+          { value: "timed", label: SLOTS_TEXT.modeTimed },
+        ]}
+        value={draft.timed ? "timed" : "date"}
+        onChange={(v) => setDraft({ ...live.current, timed: v === "timed" })}
+      />
+      {draft.timed && (
+        <>
+          <span className="ns-tt-tplans-range">
+            <ClockInput
+              variant="compact"
+              value={sMs}
+              lo={lo}
+              hi={hi}
+              onChange={changeStart}
+              onEnter={() => endH.current?.focus()}
+              label={SLOTS_TEXT.start}
+              refDay={draft.day}
+              dateLabel={false}
+              enterKeyHint="next"
+              autoFocus
+              handleRef={startH}
+              left={false}
+              right={false}
+            />
+            <span className="ns-tt-tplans-dash" aria-hidden="true">
+              –
+            </span>
+            <ClockInput
+              variant="compact"
+              value={eMs}
+              lo={lo + MIN}
+              hi={hi + MIN}
+              onChange={changeEnd}
+              onEnter={() => void submit()}
+              label={SLOTS_TEXT.end}
+              refDay={draft.day}
+              dateLabel={false}
+              handleRef={endH}
+              left={false}
+              right={false}
+            />
+          </span>
+          <span className="ns-tt-tplans-dur">
+            <DurationField
+              value={spanDurationMin(sMs, eMs)}
+              onChange={(m) => {
+                if (m === null) return;
+                const d = live.current;
+                const a0 = clockToMs(d.s, d.day) ?? sMs;
+                const b0 = clockToMs(d.e, d.day) ?? eMs;
+                const next = applySpanDurationMin(
+                  { startMs: a0, endMs: b0 },
+                  m,
+                  { lo, hiEnd: clockBounds(d.day, dayStartHour).hi + MIN },
+                );
+                const e = msToClock(next.endMs, d.day);
+                if (e !== null) setDraft({ ...d, e });
+              }}
+              allowNull={false}
+              compact
+              liveCommit
+              ariaLabel="分段時長"
+            />
+          </span>
+        </>
+      )}
       <span className="ns-tt-tplans-acts">
         <button type="button" className="ns-btn btn-ghost ns-btn--sm" onClick={() => onClose(true)}>
           {SLOTS_TEXT.cancel}

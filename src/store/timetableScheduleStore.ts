@@ -40,7 +40,7 @@ import {
   type TimeWrite,
 } from "../domain/timetableSchedule";
 import { TIME_FORMAT_MSG } from "../domain/scheduledTime";
-import { clockInstant, clockMinutes, clockText, isClockInRange, todayKey, type ClockText } from "../lib/date";
+import { clockInstant, clockMinutes, clockRange, clockText, isClockInRange, todayKey, type ClockText } from "../lib/date";
 import { timeGridModel, type TimeGridDay } from "../ui/schedule/timeGridModel";
 import { adhocItemsOf, adhocKeyOf, schedBlocksOf, segmentSpansOf, slotItemsOf, type AdhocItem, type SchedBlock, type SlotItem } from "../ui/timetable/schedule/slotModel";
 import { useNodeStore } from "./nodeStore";
@@ -214,9 +214,10 @@ async function compute(): Promise<void> {
       dirty = true;
       return;
     }
-    const grid = timeGridModel({ days: [date], entries: data.entries, dues: data.dues, nodes: data.nodes, dayStartHour: h })[0] ?? null;
+    const gridEntries = data.entries.filter((e) => !(e.slot_plan_id && e.time !== null));
+    const grid = timeGridModel({ days: [date], entries: gridEntries, dues: data.dues, nodes: data.nodes, dayStartHour: h })[0] ?? null;
     const items: Record<string, PlanItem> = {};
-    for (const e of data.entries) {
+    for (const e of gridEntries) {
       if (e.date !== date) continue;
       const it = planItemOf(e, data.nodes[e.node_id]);
       items[it.key] = it;
@@ -479,6 +480,50 @@ export const useTimetableScheduleStore = create<ScheduleState>((set, get) => ({
     if (time !== null && !isClockInRange(time, h)) {
       toast(TIME_FORMAT_MSG);
       return Promise.resolve(false);
+    }
+    // 純日期無時刻額外場次（time_plans）：排上時間軸時寫回該筆 time_plans，絕不誤改母車票第 1 場 scheduled_time
+    if (item.slotPlanId) {
+      const slotId = item.slotPlanId;
+      if (time === null) {
+        if (item.time === null) {
+          if (get().picked === key) set({ picked: null });
+          return Promise.resolve(true);
+        }
+        return locked(async () => {
+          const out: { prev?: { s: ClockText; e: ClockText } } = {};
+          const ok = await useTimetablePlanStore.getState().editSlot(slotId, { s: "", e: "" }, out);
+          if (!ok) return false;
+          if (get().picked === key) set({ picked: null });
+          const back = out.prev;
+          if (back) {
+            toast(TT_TEXT.schedCleared, TT_TEXT.undo, () => void locked(() => useTimetablePlanStore.getState().editSlot(slotId, back), true));
+          } else {
+            toast(TT_TEXT.schedCleared);
+          }
+          return true;
+        });
+      }
+      const sMin = clockMinutes(time);
+      if (sMin === null) {
+        toast(TIME_FORMAT_MSG);
+        return Promise.resolve(false);
+      }
+      const dur = item.estimateMin && item.estimateMin > 0 ? item.estimateMin : 60;
+      const endHm = clockText(Math.min(sMin + dur, clockRange(h).max + 1)) as ClockText | null;
+      if (!endHm) {
+        toast(TIME_FORMAT_MSG);
+        return Promise.resolve(false);
+      }
+      const slotMsg = item.time === null ? TT_TEXT.schedPlaced(time) : TT_TEXT.schedMoved(time);
+      return locked(async () => {
+        const out: { prev?: { s: ClockText; e: ClockText } } = {};
+        const ok = await useTimetablePlanStore.getState().editSlot(slotId, { s: time, e: endHm }, out);
+        if (!ok) return false;
+        if (get().picked === key) set({ picked: null });
+        const back = out.prev ?? { s: "", e: "" };
+        toast(slotMsg, TT_TEXT.undo, () => void locked(() => useTimetablePlanStore.getState().editSlot(slotId, back), true));
+        return true;
+      });
     }
     // 誤點項：排＝改到今天＋排時刻，一定要有時刻（清掉沒有意義：它本來就不在這一天的預定欄）
     if (item.lateFrom && time === null) return Promise.resolve(false);

@@ -49,13 +49,15 @@ import { useOutlineController } from "./useOutlineController";
 import { leafKindFor } from "./rowGuards";
 import { useOutlineKeyboard } from "./useOutlineKeyboard";
 import { useOutlineDrag } from "./useOutlineDrag";
-import { useSelectionStore } from "../../store/selectionStore";
+import { dedupeSubtreeRoots } from "../../domain/moveTo";
+import { selectedIn, useSelectionStore } from "../../store/selectionStore";
 import { useBoardStore } from "../../store/boardStore";
 import { BoardGroupChip, RouteBoard } from "../board/RouteBoard";
 import { ROUTE_LAYOUT_PANEL, RouteLayoutTabs } from "../board/RouteViewTabs";
 import { NO_STATION_COL, useRouteBoard } from "../board/useRouteBoard";
 import { SelectionBar } from "../common/selection/SelectionBar";
 import { dismissOnBlankClick } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import { DepotBanner } from "../depot/DepotBanner";
 import { PARKED_ADD_WHY } from "../../domain/depot";
 import { StationTrackBar } from "./StationTrackBar";
@@ -250,6 +252,19 @@ export function Outline() {
   const picked = useSelectionStore((s) => (s.scope === "outline" ? s.ids : null));
   const top = c.zoom ? { id: c.zoom.id, kind: c.zoom.kind } : c.routeId ? { id: c.routeId, kind: "route" as const } : null;
   useOutlineDrag({ root: listEl, rows: c.rows, top, disabled: c.edit !== null, parked: c.parked });
+  useMarqueeSelection({
+    containerRef,
+    itemSelector: ".ns-rm-read ul.ticket-list > li.ticket-li[data-node-id]",
+    getSelectedIds: () => selectedIn("outline"),
+    onSelectIds: (ids) => {
+      const byId = useNodeStore.getState().tree.byId;
+      useSelectionStore.getState().set(
+        "outline",
+        dedupeSubtreeRoots(ids, (id) => byId[id]?.parent_id ?? null),
+      );
+    },
+    disabled: !c.routeId || showBoard || c.parked || c.edit !== null,
+  });
   // 下一站方針（方針擴充 辛 §3）：有方針才出現告示、聚焦到節點時不出（那是專心看一段）；紀念章點了開車站小卡
   const stationCard = useStationCard();
   // 完整搜尋點一句車站方針 ⇒ 開那一站的小卡（方針擴充 D-主-382）

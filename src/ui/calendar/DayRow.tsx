@@ -38,11 +38,15 @@ import {
   multiDayProgress,
 } from "../../domain/dateRange";
 import type { DueEntry, ScheduleEntry } from "../../data";
+import { nodeRepo } from "../../data";
+import { timetableRepo } from "../../data/timetableRepository";
 import { effectiveEstimateMin, isTimeOverridden } from "../../domain/scheduledTime";
 import { clockMinutes, isClockPast, nextDayNote, todayKey } from "../../lib/date";
+import { batchSetDate } from "../../store/batchActions";
 import { useNodeStore } from "../../store/nodeStore";
+import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { useUiStore } from "../../store/uiStore";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { PopMenu, hotkeyCaps, rowsOf, type PopMenuItem } from "../common/PopMenu";
 import {
   DesktopSeatPicker,
@@ -92,6 +96,184 @@ export interface DayRowModel {
   rin: boolean;
 }
 
+/** 班次列的穩定選取／拖曳鍵：額外場次列附加 `-slot:<planId>` 以區分母車票第 1 天與同日多場次 */
+export function scheduleEntryKey(e: { date: string; node_id: string; slot_plan_id?: string | null }): string {
+  return e.slot_plan_id ? `${e.date}-${e.node_id}-slot:${e.slot_plan_id}` : `${e.date}-${e.node_id}`;
+}
+
+export interface ParsedScheduleDragKey {
+  date: string;
+  nodeId: string;
+  slotPlanId: string | null;
+}
+
+/** 解析行程表拖曳／選取鍵（支援 `YYYY-MM-DD-<nodeId>` 與 `YYYY-MM-DD-<nodeId>-slot:<planId>`） */
+export function parseScheduleDragKey(key: string): ParsedScheduleDragKey | null {
+  if (!/^\d{4}-\d{2}-\d{2}-/.test(key)) return null;
+  const date = key.slice(0, 10);
+  const rest = key.slice(11);
+  const marker = "-slot:";
+  const idx = rest.indexOf(marker);
+  if (idx >= 0) {
+    const nodeId = rest.slice(0, idx);
+    const slotPlanId = rest.slice(idx + marker.length);
+    return nodeId ? { date, nodeId, slotPlanId: slotPlanId || null } : null;
+  }
+  return rest ? { date, nodeId: rest, slotPlanId: null } : null;
+}
+
+/**
+ * 行程表跨格／跨面板拖放落點統一改期處理（v1.41 回饋 4／15／16）：
+ *   - 若拖曳項帶 `-slot:<planId>`（額外場次列），僅更新該 `time_plans` 場次的 `day`（保留原 `start_hm`/`end_hm`，不誤改母車票第 1 天 `scheduled_on`），並提供復原 Toast。
+ *   - 一般單發車票走 `batchSetDate`（含多日區間復原）；若同時混選一般車票與額外場次亦一併寫入與復原。
+ */
+export async function dropScheduleDragItems(
+  rawKeys: readonly string[],
+  targetDay: string,
+  opts?: { extraSelectedIds?: readonly string[]; singleLabel?: string },
+): Promise<void> {
+  const slotIds: string[] = [];
+  const seenSlots = new Set<string>();
+  const slotOwnerNodeIds = new Set<string>();
+  const regularNodeIds: string[] = [];
+  const seenNodes = new Set<string>();
+
+  for (const raw of rawKeys) {
+    const parsed = parseScheduleDragKey(raw);
+    if (parsed?.slotPlanId) {
+      slotOwnerNodeIds.add(parsed.nodeId);
+      if (!seenSlots.has(parsed.slotPlanId)) {
+        seenSlots.add(parsed.slotPlanId);
+        slotIds.push(parsed.slotPlanId);
+      }
+    } else {
+      const nid = parsed ? parsed.nodeId : raw;
+      if (nid && !seenNodes.has(nid)) {
+        seenNodes.add(nid);
+        regularNodeIds.push(nid);
+      }
+    }
+  }
+
+  if (opts?.extraSelectedIds?.length) {
+    for (const nid of opts.extraSelectedIds) {
+      if (nid && !slotOwnerNodeIds.has(nid) && !seenNodes.has(nid)) {
+        seenNodes.add(nid);
+        regularNodeIds.push(nid);
+      }
+    }
+  }
+
+  if (slotIds.length === 0) {
+    if (regularNodeIds.length > 0) {
+      await batchSetDate(regularNodeIds, targetDay, opts?.singleLabel);
+    }
+    return;
+  }
+
+  // 先快照將搬移的額外場次與一般車票
+  const slotSnaps: Array<{ planId: string; nodeId: string | null; prevDay: string }> = [];
+  for (const pid of slotIds) {
+    const cur = await timetableRepo.getPlan(pid).catch(() => null);
+    if (cur && cur.deleted_at === null) {
+      slotSnaps.push({ planId: pid, nodeId: cur.node_id, prevDay: cur.day });
+    }
+  }
+
+  const dk = todayKey(useUiStore.getState().dayStartHour);
+  const updateOpts = { dateKey: dk, dayStartHour: useUiStore.getState().dayStartHour };
+  const beforeNodes = new Map<string, NodeRow>();
+  for (const nid of regularNodeIds) {
+    const n = await nodeRepo.getNode(nid).catch(() => null);
+    if (n) beforeNodes.set(nid, n);
+  }
+
+  const movedNodes: string[] = [];
+  const skippedReasons: string[] = [];
+  for (const nid of regularNodeIds) {
+    try {
+      const b = beforeNodes.get(nid);
+      await nodeRepo.reschedule(nid, targetDay, dk);
+      if (b?.scheduled_on && b.due_on === b.scheduled_on) {
+        await nodeRepo.update(nid, { due_on: targetDay }, updateOpts);
+      }
+      movedNodes.push(nid);
+    } catch (e) {
+      skippedReasons.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const movedSlots: typeof slotSnaps = [];
+  const ps = useTimetablePlanStore.getState();
+  for (const snap of slotSnaps) {
+    if (snap.prevDay === targetDay) continue;
+    const ok = await ps.editSlot(snap.planId, { day: targetDay });
+    if (ok) movedSlots.push(snap);
+  }
+
+  await useNodeStore.getState().refresh();
+
+  const totalMoved = movedNodes.length + movedSlots.length;
+  if (totalMoved === 0) {
+    if (skippedReasons[0]) {
+      useUiStore.getState().showToast({ message: skippedReasons[0] }, 3600);
+    }
+    return;
+  }
+
+  const msg =
+    totalMoved === 1
+      ? opts?.singleLabel ?? `已改到 ${mmdd(targetDay)}`
+      : movedNodes.length === 0
+        ? `已改期 ${movedSlots.length} 個場次`
+        : `已改期 ${totalMoved} 項`;
+
+  useUiStore.getState().showToast({
+    message: msg,
+    sub: skippedReasons.length ? `${skippedReasons.length} 項沒改：${skippedReasons[0]}` : undefined,
+    actionLabel: "復原",
+    onAction: () => {
+      void (async () => {
+        for (const nid of movedNodes) {
+          const b = beforeNodes.get(nid);
+          if (!b) continue;
+          await nodeRepo
+            .reschedule(nid, b.scheduled_on, dk, {
+              scheduledEnd: b.scheduled_end,
+              isMultiDay: b.is_multi_day === 1,
+            })
+            .catch(() => undefined);
+          await nodeRepo
+            .update(
+              nid,
+              {
+                carried_from: b.carried_from,
+                today_position: b.today_position,
+                ...(b.scheduled_on && b.due_on === b.scheduled_on ? { due_on: b.due_on } : {}),
+              },
+              updateOpts,
+            )
+            .catch(() => undefined);
+        }
+        const planStore = useTimetablePlanStore.getState();
+        for (const s of movedSlots) {
+          await timetableRepo.updatePlan(s.planId, { day: s.prevDay }).catch(() => undefined);
+          if (s.nodeId) await planStore.loadNode(s.nodeId).catch(() => undefined);
+        }
+        if (targetDay in planStore.rowsByDay) {
+          await planStore.loadDays(targetDay, targetDay).catch(() => undefined);
+        }
+        for (const s of movedSlots) {
+          if (s.prevDay in planStore.rowsByDay) {
+            await planStore.loadDays(s.prevDay, s.prevDay).catch(() => undefined);
+          }
+        }
+        await useNodeStore.getState().refresh();
+      })();
+    },
+  });
+}
+
 /**
  * 把一筆 ScheduleEntry 攤成一列的身分（唯一一處判斷，DayPopover 的鍵盤動作也吃這份）。
  *
@@ -122,7 +304,7 @@ export function dayRowModel(
   // 會被判成「歷史班次唯讀」而鎖住，明天的班次卻叫歷史、請假還撤不掉（真機 DB 複本抓到）。
   const isFuture = isRepeat && !isCurrent && entry.date > today;
   return {
-    key: `${entry.date}-${entry.node_id}`,
+    key: scheduleEntryKey(entry),
     entry,
     node,
     route,
@@ -265,8 +447,7 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
     isFlexRange && row.node?.scheduled_on
       ? formatDateRangeBadge(row.node.scheduled_on, row.node.scheduled_end)
       : null;
-  const disc = roundelStyle(row.route?.color);
-  const serif = !row.route;
+  const rowRunDate = row.isRepeat ? row.entry.date : null;
   // 時刻（主線②）：赭＝已過、沒入鋏、沒結局。入鋏是節點層的狀態，定期券只算目前那一班（同 TimeGrid 的口徑）
   const time = row.entry.time;
   const paused = row.node?.status === "paused" && !row.done && !row.skipped;
@@ -305,8 +486,19 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
 
   const effectiveMenu = menu
     ? (anchor: HTMLElement | null): PopMenuItem[] => {
-        const base = menu(anchor);
         const node = row.node;
+        const base = menu(anchor).map((it) =>
+          it.key === "panel" && node
+            ? {
+                ...it,
+                onSelect: () => {
+                  const ui = useUiStore.getState();
+                  ui.select(node.id, rowRunDate);
+                  ui.setPanelOpen(true);
+                },
+              }
+            : it,
+        );
         if (!node || node.kind === "branch" || row.isHistory || row.done || row.skipped) {
           return base;
         }
@@ -407,13 +599,14 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
       )}
       data-row-key={row.key}
       data-drag-id={dragId}
+      data-marquee-id={row.node?.id}
       tabIndex={selected ? 0 : -1}
       role="group"
       aria-label={displayTitle}
       onMouseDown={(e) => {
         if (inlineEdit || runFillOpen) return;
         onSelect(e);
-        armOpenDetail(e, row.node?.id);
+        armOpenDetail(e, row.node?.id, rowRunDate);
       }}
       onDoubleClick={(e) => {
         if (inlineEdit || runFillOpen || row.isHistory || !row.node) return;
@@ -426,14 +619,14 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
           : undefined
       }
     >
-      {/* v1.31 D-1.31-5：圓牌＝改掛入口（同今日列票根；歷史班次唯讀不給） */}
+      {/* v1.31 D-1.31-5 ＋ v1.41 RouteRoundel：圓牌＝改掛入口（同今日列票根；歷史班次唯讀不給） */}
       {reattach.can && !row.isHistory ? (
         <button
           type="button"
           tabIndex={-1}
           data-pop-toggle
-          className={cx("roundel-s", serif && "serif", "ns-reattach-btn")}
-          style={disc}
+          className="roundel-s ns-reattach-btn"
+          style={{ background: "transparent" }}
           aria-haspopup="dialog"
           aria-expanded={reattach.isOpen}
           aria-label={`改掛路線或列車（目前：${row.route?.name ?? "無路線"}）`}
@@ -443,12 +636,10 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
             reattach.open(e.currentTarget);
           }}
         >
-          {badgeOf(row.route)}
+          <RouteRoundel route={row.route ?? null} size={19} emptyMode="temp" />
         </button>
       ) : (
-        <span className={cx("roundel-s", serif && "serif")} aria-hidden style={disc}>
-          {badgeOf(row.route)}
-        </span>
+        <RouteRoundel route={row.route ?? null} size={19} emptyMode="temp" />
       )}
       {reattach.picker}
       {seatOpen && row.node && (
@@ -566,7 +757,7 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
           ) : null}
         </>
       )}
-      {!menu && <DetailButton nodeId={row.node?.id} />}
+      {!menu && <DetailButton nodeId={row.node?.id} runDate={rowRunDate} />}
 
       {row.isRepeat ? (
         // 定期券：原型的 rep 圖示（:1075）。目前**與未來**班次那一列點得動＝叫出小卡定期券版
@@ -687,7 +878,7 @@ function RowMore({ name, menu }: { name: string; menu: (anchor: HTMLElement | nu
  * 浮層自己會在「側板 關→開」那一刻收起（DayPopover 的 panelOpen 監看），這裡不必通知它。
  * 長相＝票種小字那一階的淡字（不加框，免得跟「推遲」兩顆框並排）；列 hover／鍵盤聚焦才現身（CSS），平時不添雜訊。
  */
-function DetailButton({ nodeId }: { nodeId: string | undefined }) {
+function DetailButton({ nodeId, runDate = null }: { nodeId: string | undefined; runDate?: string | null }) {
   if (!nodeId) return null;
   return (
     <button
@@ -699,7 +890,7 @@ function DetailButton({ nodeId }: { nodeId: string | undefined }) {
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         const ui = useUiStore.getState();
-        ui.select(nodeId);
+        ui.select(nodeId, runDate);
         ui.setPanelOpen(true);
       }}
     >
@@ -709,15 +900,15 @@ function DetailButton({ nodeId }: { nodeId: string | undefined }) {
 }
 
 /**
- * 單擊票面＝選中＋開詳情側板（回饋甲 D-主-132）：當日清單浮層與串流的列、締切列共用——跟「詳情」小字鈕同一條路
- * （select＋setPanelOpen；浮層在側板 關→開 那一刻自己收起）。Ctrl／⌘／Shift＋點是串流的多選，不開；
+ * 單擊票面＝選中＋開詳情側板（回饋甲 D-主-132）：當日清單與串流的列、締切列共用——跟「詳情」小字鈕同一條路
+ * （select＋setPanelOpen）。Ctrl／⌘／Shift＋點是多選，不開；
  * 點在推遲、rep、⋯、章、詳情這些鈕上不開；拖曳不開（openOnClick）。
  */
-function armOpenDetail(e: MouseEvent<HTMLDivElement>, nodeId: string | undefined): void {
+function armOpenDetail(e: MouseEvent<HTMLDivElement>, nodeId: string | undefined, runDate: string | null = null): void {
   if (!nodeId || e.ctrlKey || e.metaKey || e.shiftKey) return;
   armOpenOnClick(e, () => {
     const ui = useUiStore.getState();
-    ui.select(nodeId);
+    ui.select(nodeId, runDate);
     ui.setPanelOpen(true);
   });
 }
@@ -779,8 +970,8 @@ export function DueRow({ due, node, route, selected, onSelect }: DueRowProps) {
           type="button"
           tabIndex={-1}
           data-pop-toggle
-          className={cx("roundel-s", "ns-reattach-btn", !route && "serif")}
-          style={roundelStyle(route?.color)}
+          className="roundel-s ns-reattach-btn"
+          style={{ background: "transparent" }}
           aria-haspopup="dialog"
           aria-expanded={reattach.isOpen}
           aria-label={`改掛路線或列車（目前：${lineName}）`}
@@ -790,12 +981,10 @@ export function DueRow({ due, node, route, selected, onSelect }: DueRowProps) {
             reattach.open(e.currentTarget);
           }}
         >
-          {badgeOf(route)}
+          <RouteRoundel route={route ?? null} size={19} emptyMode="temp" />
         </button>
       ) : (
-        <span className={cx("roundel-s", !route && "serif")} aria-hidden style={roundelStyle(route?.color)}>
-          {badgeOf(route)}
-        </span>
+        <RouteRoundel route={route ?? null} size={19} emptyMode="temp" />
       )}
       {reattach.picker}
       <div className="prow-main">

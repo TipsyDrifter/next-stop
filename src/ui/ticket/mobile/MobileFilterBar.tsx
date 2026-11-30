@@ -32,7 +32,7 @@ import {
   type EntryFilter,
   type ViewCtx,
 } from "../../../domain/ticketView";
-import { roundelStyle } from "../../common/roundel";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import { MSheet } from "../../common/MSheet";
 import { IconChevron } from "../../common/icons";
 import { useBackLayer } from "../../mobile/backStack";
@@ -200,9 +200,7 @@ export function MobileFilterBar({ searching, summaryText, onOpenSearchSheet }: M
               <b>
                 {routeVal ? (
                   <>
-                    <span className="roundel" aria-hidden style={roundelStyle(routeVal.color)}>
-                      {routeVal.code ?? routeVal.name.slice(0, 1)}
-                    </span>
+                    <RouteRoundel route={routeVal} size={17} fallback="initial" />
                     {routeVal.name}
                   </>
                 ) : (
@@ -363,9 +361,7 @@ export function MobileFilterBar({ searching, summaryText, onOpenSearchSheet }: M
                     onClick={() => pickRoute(r.id)}
                   >
                     <span className="ns-tk-mf-ritem">
-                      <span className="roundel" aria-hidden style={roundelStyle(r.color)}>
-                        {r.code ?? r.name.slice(0, 1)}
-                      </span>
+                      <RouteRoundel route={r} size={17} fallback="initial" />
                       {r.name}
                     </span>
                   </button>

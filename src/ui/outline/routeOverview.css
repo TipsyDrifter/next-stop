@@ -46,10 +46,7 @@
   flex: 1; min-width: 0; margin: 0; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title);
   letter-spacing: .12em; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ns-ov-roundel {
-  flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
-  font-family: var(--font-latin); font-weight: 600; font-size: 11px; color: var(--on-roundel); letter-spacing: 0; /* 字面值：票券／圓牌專用微字（§2.9） */
-}
+.ns-ov-roundel { flex: none; }
 .ns-ov-next { display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0; font-size: var(--fs-sm); letter-spacing: .06em; color: var(--color-ink-soft); }
 .ns-ov-next svg { flex: none; opacity: .8; }
 .ns-ov-next b { font-weight: 500; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

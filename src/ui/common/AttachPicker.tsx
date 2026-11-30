@@ -32,7 +32,8 @@ import type { NodeRow } from "../../domain";
 import type { AttachTarget } from "../../domain/notes";
 import { excludeSubtrees, pruneToSelectable } from "../../domain/moveTo";
 import { groupRoutesByLine, useAttachOptions, type AttachKind, type AttachOption } from "../notes/useAttachOptions";
-import { Roundel, rememberNodeName, usePopDismiss } from "../notes/notesBits";
+import { rememberNodeName, usePopDismiss } from "../notes/notesBits";
+import { RouteRoundel } from "./RouteRoundel";
 
 export interface AttachPickerProps {
   depth: "route" | "node";
@@ -385,7 +386,7 @@ function PickerRow({
               {KIND_GLYPH[row.opt.kind]}
             </span>
           ) : (
-            <Roundel route={row.route} />
+            <RouteRoundel route={row.route} size={17} fallback="dot" />
           )}
           <span className="nm">{name}</span>
           <span className="path">{locked}</span>
@@ -406,7 +407,7 @@ function PickerRow({
       return (
         <li>
           <button type="button" className={cls} role="option" aria-selected={cur} onClick={() => onPick(row)}>
-            <Roundel route={row.route} />
+            <RouteRoundel route={row.route} size={17} fallback="dot" />
             <span className="nm">{row.route.name}</span>
             {!row.pick && <span className="path">›</span>}
           </button>
@@ -416,7 +417,7 @@ function PickerRow({
       return (
         <li>
           <button type="button" className={cls} role="option" aria-selected={cur} onClick={() => onPick(row)}>
-            <Roundel route={row.route} />
+            <RouteRoundel route={row.route} size={17} fallback="dot" />
             <span className="nm">{row.route.name}</span>
             <span className="path">{selfNote}</span>
           </button>

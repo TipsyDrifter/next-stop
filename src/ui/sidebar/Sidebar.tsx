@@ -48,7 +48,7 @@ import { compareSiblings } from "../../domain/nodeOrder";
 import { useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { skinById } from "../../lib/themeShop";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel as CommonRouteRoundel } from "../common/RouteRoundel";
 // 書封註記用的修飾鍵字面值與 title 裡的鍵位：M3 ⑦ 起一律由快捷鍵 registry 提供（原本是這裡的本地常數）
 import { MOD_KBD, formatChord, hotkeyById, hotkeyOverrides } from "../shell/hotkeys";
 import { useHotkeyRevision } from "../shell/useHotkeyRevision";
@@ -98,19 +98,7 @@ function kbdDigits(digits: readonly string[]): string {
  * 圓底走淺色階（原型的「亮盤深字」；換算與理由見 ui/common/roundel.ts）。
  */
 function RouteRoundel({ route }: { route: NodeRow }) {
-  const disc = roundelStyle(route.color);
-  if (route.code) {
-    return (
-      <span aria-hidden className="roundel" style={disc}>
-        {route.code}
-      </span>
-    );
-  }
-  return (
-    <span aria-hidden className="roundel">
-      <i className="dot" style={{ background: disc.background }} />
-    </span>
-  );
+  return <CommonRouteRoundel route={route} size={23} fallback="dot" />;
 }
 
 /* ── 搜尋／齒輪圖示（原型 1.3px 細線幾何，逐字；13px）。六枚頁面圖示在 gnavIcons.tsx ── */

@@ -284,8 +284,11 @@ export function routineSyncLabel(row: TimeRoutineRow, _look: SyncLabelLookup, te
  * 日期一律印（預定常排在別天，省掉反而看不出是哪天）。
  */
 export function planLabel(row: TimePlanRow, look: SyncLabelLookup, text: SyncLabelText, ordinal: number | null): string {
+  const untimed = row.start_hm === "";
   const span = `${row.start_hm}–${row.end_hm}`;
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(row.day) ? mdOfKey(row.day) + " " : "";
+  const dateMd = /^\d{4}-\d{2}-\d{2}$/.test(row.day) ? mdOfKey(row.day) : "";
+  const date = dateMd ? dateMd + " " : "";
+  const untimedHead = dateMd ? `${dateMd}（未定時刻）` : "（未定時刻）";
   if (row.kind === "adhoc") {
     const name =
       row.label ??
@@ -293,16 +296,16 @@ export function planLabel(row: TimePlanRow, look: SyncLabelLookup, text: SyncLab
       (row.route_id ? look.routeName(row.route_id) : null) ??
       (row.category_id !== null ? look.categoryName(row.category_id) : null) ??
       "臨時班次";
-    return `${date}${name} ${span}`;
+    return untimed ? `${untimedHead} ${name}` : `${date}${name} ${span}`;
   }
   if (row.node_id !== null) {
     const name = look.nodeName(row.node_id) ?? text.syncNodeGone;
     const nth = ordinal !== null && text.syncSlotOrdinal ? ` ${text.syncSlotOrdinal(ordinal)}` : "";
-    return `${date}${name}${nth} ${span}`;
+    return untimed ? `${untimedHead} ${name}${nth}` : `${date}${name}${nth} ${span}`;
   }
   // D-時-167：段有自己的名字就印名字（早餐／午餐），沒有才印分類名
   const cat = row.label ?? (row.category_id !== null ? (look.categoryName(row.category_id) ?? text.syncCatGone) : text.syncCatGone);
-  return `${date}${cat} ${span}`;
+  return untimed ? `${untimedHead} ${cat}` : `${date}${cat} ${span}`;
 }
 
 export function planSyncLabel(row: TimePlanRow, look: SyncLabelLookup, text: SyncLabelText, ordinal: number | null = null): SyncRowLabel {
@@ -313,6 +316,9 @@ export function planSyncLabel(row: TimePlanRow, look: SyncLabelLookup, text: Syn
       switch (col) {
         case "day":
           return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? mdOfKey(v) : null;
+        case "start_hm":
+        case "end_hm":
+          return v === "" ? "未定時刻" : null;
         case "category_id":
           if (v === null || v === undefined) return null;
           return typeof v === "string" ? (look.categoryName(v) ?? text.syncCatGone) : null;

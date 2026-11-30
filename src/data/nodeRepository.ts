@@ -181,6 +181,17 @@ export interface ScheduleEntry {
   custom_title?: string | null;
   /** Mode B（4C）：入座母空位參考 */
   seated_into?: SeatingSlotRef | null;
+  /** v1.41 回饋 4：若為跨日／跳日額外場次（time_plans）投影列，攜帶該場次 plan_id */
+  slot_plan_id?: string | null;
+}
+
+/** 存活的任務額外場次（time_plans WHERE deleted_at IS NULL AND node_id IS NOT NULL AND kind IS NULL） */
+export interface TaskSlotSeed {
+  id: string;
+  node_id: string;
+  day: string;
+  start_hm: string;
+  end_hm: string;
 }
 
 /**
@@ -379,6 +390,8 @@ export interface NodeRepository {
   seatTicketIntoSlot(slotNodeId: string, dueOn: string, ticketId: string): Promise<void>;
   /** Mode B（4C）：釋出預留空位 `(slotNodeId, dueOn)` 上的入座車票（保留 hhmm 與 custom_title） */
   releaseSeatedSlot(slotNodeId: string, dueOn: string): Promise<void>;
+  /** v1.41 回饋 4：記憶體版（?mock=1 與測試）注入存活任務額外場次（time_plans）提供者 */
+  setTaskSlotsProvider?(provider: (() => readonly TaskSlotSeed[] | Promise<readonly TaskSlotSeed[]>) | null): void;
   /** 4A：啟動時冪等將未刪除之 `time_plans (kind='adhoc')` 無損轉為 `nodes` 預留席車票並 soft-delete 原列 */
   migrateAdhocPlans(): Promise<number>;
   /** 依給定順序把 today_position 重寫成 0..n-1（今日手動序的唯一寫入點） */
@@ -578,17 +591,171 @@ export function backfillAtOf(
   return new Date(Math.min(hi, Math.max(lo, t ?? hi))).toISOString();
 }
 
+/** 依節點分組並排好任務額外場次（日期 ASC → 有時刻優先照時刻 → id ASC） */
+export function groupTaskSlotsByNode(slots?: readonly TaskSlotSeed[]): Map<string, TaskSlotSeed[]> {
+  const map = new Map<string, TaskSlotSeed[]>();
+  if (!slots?.length) return map;
+  for (const s of slots) {
+    if (!s.node_id || !s.day) continue;
+    let arr = map.get(s.node_id);
+    if (!arr) {
+      arr = [];
+      map.set(s.node_id, arr);
+    }
+    arr.push(s);
+  }
+  for (const arr of map.values()) {
+    arr.sort(
+      (a, b) =>
+        a.day.localeCompare(b.day) ||
+        compareClock(a.start_hm ? a.start_hm : null, b.start_hm ? b.start_hm : null) ||
+        a.id.localeCompare(b.id),
+    );
+  }
+  return map;
+}
+
+/** 最後場次日（Last Session Rule）：max(scheduled_end ?? scheduled_on, ...slots.day) */
+export function lastSessionDayOf(
+  row: Pick<NodeRow, "scheduled_on" | "scheduled_end">,
+  slotsOfNode?: readonly Pick<TaskSlotSeed, "day">[],
+): string | null {
+  let maxDay =
+    row.scheduled_on && row.scheduled_end && row.scheduled_end > row.scheduled_on
+      ? row.scheduled_end
+      : row.scheduled_on;
+  if (slotsOfNode) {
+    for (const s of slotsOfNode) {
+      if (s.day && (maxDay === null || s.day > maxDay)) maxDay = s.day;
+    }
+  }
+  return maxDay;
+}
+
+/** 最早場次日：min(scheduled_on, ...slots.day) */
+export function firstSessionDayOf(
+  row: Pick<NodeRow, "scheduled_on">,
+  slotsOfNode?: readonly Pick<TaskSlotSeed, "day">[],
+): string | null {
+  let minDay = row.scheduled_on;
+  if (slotsOfNode) {
+    for (const s of slotsOfNode) {
+      if (s.day && (minDay === null || s.day < minDay)) minDay = s.day;
+    }
+  }
+  return minDay;
+}
+
+/** 取出該節點在指定日期最早一筆額外場次的開始時刻（純日期無時刻回 null） */
+export function slotStartTimeOnDay(
+  slotsOfNode: readonly TaskSlotSeed[] | undefined,
+  dateKey: string,
+): string | null {
+  if (!slotsOfNode?.length) return null;
+  let best: string | null = null;
+  for (const s of slotsOfNode) {
+    if (s.day !== dateKey || !s.start_hm) continue;
+    if (best === null || compareClock(s.start_hm, best) < 0) best = s.start_hm;
+  }
+  return best;
+}
+
+/**
+ * 非定期券任務在今日主清單的入選判定（SQLite 與記憶體版共用，落實 Last Session Rule）：
+ * - 期間自由券涵蓋今日時歸入抽屜（不進主清單）；
+ * - 任一場次（主場次或額外場次）落在今天 → 入選；
+ * - 最後場次日 < 今天 且未結案 → 誤點入選（若後續仍有今天或未來的場次，中間空檔日絕不誤判誤點！）；
+ * - 締切已到且今天沒有場次、亦非誤點 → 締切入選；
+ * - 今日視窗內完成或途中下車（且最早場次或締切 <= 今天）→ 留原位淡化。
+ */
+export function qualifiesForNonRepeatToday(
+  n: Pick<NodeRow, "scheduled_on" | "scheduled_end" | "is_multi_day" | "due_on" | "status" | "completed_at" | "updated_at">,
+  dateKey: string,
+  windowStart: string,
+  windowEnd: string,
+  slotsOfNode?: readonly Pick<TaskSlotSeed, "day">[],
+): boolean {
+  const isFlexRange =
+    n.scheduled_on !== null &&
+    n.scheduled_end !== null &&
+    n.scheduled_end > n.scheduled_on &&
+    !n.is_multi_day;
+  if (isFlexRange && n.scheduled_on! <= dateKey && n.scheduled_end! >= dateKey) return false;
+
+  const isActiveMultiDay =
+    n.scheduled_on !== null &&
+    n.scheduled_end !== null &&
+    n.scheduled_end > n.scheduled_on &&
+    n.is_multi_day === 1 &&
+    n.scheduled_on <= dateKey &&
+    n.scheduled_end >= dateKey;
+
+  const slots = isFlexRange ? undefined : slotsOfNode;
+  const hasPrimarySingleToday = n.scheduled_on === dateKey && !(n.scheduled_end && n.scheduled_end > n.scheduled_on);
+  const hasSlotToday = slots?.some((s) => s.day === dateKey) ?? false;
+  const lastDay = lastSessionDayOf(n, slots);
+  const firstDay = firstSessionDayOf(n, slots);
+
+  if (hasPrimarySingleToday && n.status !== "paused") return true;
+  if (isActiveMultiDay && n.status !== "done" && n.status !== "paused") return true;
+  if (
+    hasSlotToday &&
+    n.status !== "paused" &&
+    (n.status !== "done" || (n.completed_at !== null && n.completed_at >= windowStart && n.completed_at < windowEnd))
+  ) {
+    return true;
+  }
+  if (lastDay !== null && lastDay < dateKey && n.status !== "done" && n.status !== "paused") return true;
+  if (
+    n.status !== "done" &&
+    n.status !== "paused" &&
+    n.due_on !== null &&
+    n.due_on <= dateKey &&
+    !hasPrimarySingleToday &&
+    !isActiveMultiDay &&
+    !hasSlotToday
+  ) {
+    return true;
+  }
+  const isFlexNotPast = isFlexRange && n.scheduled_end! >= dateKey;
+  if (
+    !isFlexNotPast &&
+    n.status === "done" &&
+    n.completed_at !== null &&
+    n.completed_at >= windowStart &&
+    n.completed_at < windowEnd &&
+    ((firstDay !== null && firstDay <= dateKey) || (firstDay === null && n.due_on !== null && n.due_on <= dateKey))
+  ) {
+    return true;
+  }
+  if (
+    !isFlexNotPast &&
+    n.status === "paused" &&
+    n.updated_at >= windowStart &&
+    n.updated_at < windowEnd &&
+    ((firstDay !== null && firstDay <= dateKey) || (firstDay === null && n.due_on !== null && n.due_on <= dateKey))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function todayBucketOf(
   row: Pick<NodeRow, "scheduled_on" | "scheduled_end" | "due_on">,
   dateKey: string,
   effectiveDate?: string | null,
+  slotsOfNode?: readonly Pick<TaskSlotSeed, "day">[],
 ): TodayBucket {
-  const on = effectiveDate === undefined ? row.scheduled_on : effectiveDate;
-  const end = effectiveDate === undefined && row.scheduled_end && row.scheduled_on && row.scheduled_end > row.scheduled_on
-    ? row.scheduled_end
-    : on;
+  if (effectiveDate !== undefined) {
+    if (effectiveDate !== null && effectiveDate < dateKey) return "late";
+    if (effectiveDate === null && row.due_on !== null && row.due_on <= dateKey) return "due";
+    return "today";
+  }
+  if (slotsOfNode?.some((s) => s.day === dateKey)) return "today";
+  const end = lastSessionDayOf(row, slotsOfNode);
   if (end !== null && end < dateKey) return "late";
-  if (on === null && row.due_on !== null && row.due_on <= dateKey) return "due";
+  const hasAnySession = row.scheduled_on !== null || (slotsOfNode !== undefined && slotsOfNode.length > 0);
+  if (!hasAnySession && row.due_on !== null && row.due_on <= dateKey) return "due";
   return "today";
 }
 
@@ -919,6 +1086,51 @@ export function applyTodaySeating(
  * 定期券＝投影 ∪ 區間內已有結局的班次（退役的只剩後者）。
  * 傳入 `overrides` 時自動套用 Mode A 當班標題與 Mode B 隱藏被頂替之預留空位並繼承時刻。
  */
+/**
+ * 今日主清單列套用額外場次（time_plans）時刻與最後場次日：
+ * - 若今天是額外場次日且主場次不在今天，時刻採用今天額外場次的 start_hm || null；
+ * - 若全部場次皆已過去而進入誤點區，原定日對齊最後場次日（含主場次未填日期、僅填額外場次之任務）。
+ */
+export function applyTodaySlotRowFields(
+  row: TodayRow,
+  dateKey: string,
+  slotsOfNode?: readonly TaskSlotSeed[],
+): TodayRow {
+  if (row.occurrence !== null || parseRule(row.repeat_rule)) return row;
+  if (!slotsOfNode?.length) return row;
+  const isFlex =
+    row.scheduled_on !== null &&
+    row.scheduled_end !== null &&
+    row.scheduled_end > row.scheduled_on &&
+    !row.is_multi_day;
+  if (isFlex) return row;
+
+  const isActiveMultiDay =
+    row.scheduled_on !== null &&
+    row.scheduled_end !== null &&
+    row.scheduled_end > row.scheduled_on &&
+    row.is_multi_day === 1 &&
+    row.scheduled_on <= dateKey &&
+    row.scheduled_end >= dateKey;
+  const primaryIsToday =
+    (row.scheduled_on === dateKey && !(row.scheduled_end && row.scheduled_end > row.scheduled_on)) ||
+    isActiveMultiDay;
+  const hasSlotToday = slotsOfNode.some((s) => s.day === dateKey);
+
+  let nextTime = row.scheduled_time;
+  if (!primaryIsToday && hasSlotToday) {
+    nextTime = slotStartTimeOnDay(slotsOfNode, dateKey);
+  }
+  let nextOn = row.scheduled_on;
+  if (row.bucket === "late") {
+    const lastDay = lastSessionDayOf(row, slotsOfNode);
+    if (lastDay) nextOn = lastDay;
+  }
+  return nextTime === row.scheduled_time && nextOn === row.scheduled_on
+    ? row
+    : { ...row, scheduled_time: nextTime, scheduled_on: nextOn };
+}
+
 export function buildSchedule(
   nodes: readonly NodeRow[],
   occByNode: Record<string, Occurrence[]>,
@@ -926,10 +1138,15 @@ export function buildSchedule(
   to: string,
   todayDateKey: string,
   dayStartHour = 3,
-  opts: { projectAfter?: boolean; overrides?: readonly RunOverrideRecord[] } = {},
+  opts: {
+    projectAfter?: boolean;
+    overrides?: readonly RunOverrideRecord[];
+    taskSlots?: readonly TaskSlotSeed[];
+  } = {},
 ): ScheduleEntry[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const seatings = opts.overrides?.length ? resolveRunSeatings(byId, opts.overrides) : null;
+  const slotMap = opts.taskSlots?.length ? groupTaskSlotsByNode(opts.taskSlots) : null;
   const out: ScheduleEntry[] = [];
   for (const node of nodes) {
     if (node.deleted_at !== null) continue;
@@ -937,15 +1154,20 @@ export function buildSchedule(
     const rule = parseRule(node.repeat_rule);
     if (!rule) {
       const d = node.scheduled_on;
+      const isFlex = d !== null && node.scheduled_end !== null && node.scheduled_end > d && !node.is_multi_day;
+      const nodeSlots = !isFlex ? slotMap?.get(node.id) : undefined;
+      const lastDay = lastSessionDayOf(node, nodeSlots);
+      const late = lastDay !== null && lastDay < todayDateKey && node.status !== "done" && node.status !== "paused";
+      const emitted = new Set<string>();
       if (d && hasDateSpan(node)) {
         const end = node.scheduled_end!;
         if (end >= from && d <= to) {
           const lo = d > from ? d : from;
           const hi = end < to ? end : to;
-          const late = end < todayDateKey && node.status !== "done" && node.status !== "paused";
           const done = node.status === "done";
           let guard = 0;
           for (let cur = lo; cur <= hi && guard < 400; cur = addDays(cur, 1), guard++) {
+            emitted.add(cur);
             out.push({
               date: cur,
               node_id: node.id,
@@ -959,22 +1181,41 @@ export function buildSchedule(
           }
         }
       } else if (d && d >= from && d <= to) {
-        if (seatings?.seatedTicketOfSlot.has(`${node.id}|${d}`)) continue;
-        const ref = seatings?.seatingOfTicket.get(node.id);
-        const seatedMatch = ref && ref.dueOn === d ? ref : null;
-        const custom = seatings?.customTitles.get(`${node.id}|${d}`) ?? null;
-        out.push({
-          date: d,
-          node_id: node.id,
-          kind: "single",
-          occurrence_status: null,
-          is_late: d < todayDateKey && node.status !== "done" && node.status !== "paused",
-          is_done: node.status === "done",
-          is_assumed: false,
-          time: effectiveTime(node, d) ?? seatedMatch?.slotTime ?? null,
-          ...(custom ? { custom_title: custom } : {}),
-          ...(seatedMatch ? { seated_into: seatedMatch } : {}),
-        });
+        emitted.add(d);
+        if (!seatings?.seatedTicketOfSlot.has(`${node.id}|${d}`)) {
+          const ref = seatings?.seatingOfTicket.get(node.id);
+          const seatedMatch = ref && ref.dueOn === d ? ref : null;
+          const custom = seatings?.customTitles.get(`${node.id}|${d}`) ?? null;
+          out.push({
+            date: d,
+            node_id: node.id,
+            kind: "single",
+            occurrence_status: null,
+            is_late: late,
+            is_done: node.status === "done",
+            is_assumed: false,
+            time: effectiveTime(node, d) ?? seatedMatch?.slotTime ?? null,
+            ...(custom ? { custom_title: custom } : {}),
+            ...(seatedMatch ? { seated_into: seatedMatch } : {}),
+          });
+        }
+      }
+      if (nodeSlots?.length) {
+        for (const s of nodeSlots) {
+          if (s.day < from || s.day > to || emitted.has(s.day)) continue;
+          emitted.add(s.day);
+          out.push({
+            date: s.day,
+            node_id: node.id,
+            kind: "single",
+            occurrence_status: null,
+            is_late: late,
+            is_done: node.status === "done",
+            is_assumed: false,
+            time: s.start_hm ? s.start_hm : null,
+            slot_plan_id: s.id,
+          });
+        }
       }
       continue;
     }
@@ -1116,8 +1357,13 @@ export function buildCalendar(
   todayDateKey: string,
   dayStartHour = 3,
   overrides?: readonly RunOverrideRecord[],
+  taskSlots?: readonly TaskSlotSeed[],
 ): CalendarData {
-  const entries = buildSchedule(nodes, occByNode, from, to, todayDateKey, dayStartHour, { projectAfter: false, overrides });
+  const entries = buildSchedule(nodes, occByNode, from, to, todayDateKey, dayStartHour, {
+    projectAfter: false,
+    overrides,
+    taskSlots,
+  });
   const byId: Record<string, NodeRow> = {};
   const dues: DueEntry[] = [];
   for (const node of nodes) {
@@ -1149,10 +1395,12 @@ export function buildScheduleBounds(
   nodes: readonly NodeRow[],
   occByNode: Record<string, Occurrence[]>,
   todayDateKey: string = todayKey(3),
+  taskSlots?: readonly TaskSlotSeed[],
 ): ScheduleBounds {
   let earliest: string | null = null;
   let latest: string | null = null;
   let openEndedRepeat = false;
+  const slotMap = taskSlots?.length ? groupTaskSlotsByNode(taskSlots) : null;
   const add = (d: string | null | undefined) => {
     if (!d) return;
     if (earliest === null || d < earliest) earliest = d;
@@ -1165,6 +1413,14 @@ export function buildScheduleBounds(
     if (!rule) {
       add(node.scheduled_on);
       add(node.scheduled_end);
+      const isFlex =
+        node.scheduled_on !== null &&
+        node.scheduled_end !== null &&
+        node.scheduled_end > node.scheduled_on &&
+        !node.is_multi_day;
+      if (!isFlex && slotMap) {
+        for (const s of slotMap.get(node.id) ?? []) add(s.day);
+      }
       if (node.status !== "done" && node.status !== "paused") add(node.due_on);
       continue;
     }

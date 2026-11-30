@@ -25,6 +25,7 @@ import { QuickAddLauncher, QuickAddRow, type QuickDefaults, type QuickDest } fro
 import { dragBatch, pickClick } from "../common/selection/desktopSelection";
 import { armOpenOnClick } from "../common/selection/openOnClick";
 import { SelectionBar } from "../common/selection/SelectionBar";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import { useSelectable } from "../common/selection/useSelectable";
 import {
   STATION_DROP_TYPE,
@@ -77,8 +78,22 @@ export function RouteBoard({ board, group, routeId, tree, zoom, parked, today, k
   const selectedId = useUiStore((s) => s.selectedId);
   const picked = useSelectionStore((s) => (s.scope === "board" ? s.ids : null));
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const boardWrapRef = useRef<HTMLDivElement | null>(null);
+  const marqueeContainerRef = useRef<HTMLElement | null>(null);
+  const setBoardWrap = useCallback((el: HTMLDivElement | null) => {
+    boardWrapRef.current = el;
+    marqueeContainerRef.current = el?.closest<HTMLElement>(".page") ?? el;
+  }, []);
   const [freshId, setFreshId] = useState<string | null>(null);
   const defer = useCardDefer();
+
+  useMarqueeSelection({
+    containerRef: marqueeContainerRef,
+    itemSelector: ".ns-bd .ns-bc-li[data-node-id]",
+    getSelectedIds: () => selectedIn("board"),
+    onSelectIds: (ids) => useSelectionStore.getState().set("board", ids),
+    disabled: parked || order.length === 0,
+  });
 
   // 建票列：一次開一欄；換路線、換聚焦、換分欄＝收起
   const [adding, setAdding] = useState<{ col: string; seq: number } | null>(null);
@@ -228,7 +243,7 @@ export function RouteBoard({ board, group, routeId, tree, zoom, parked, today, k
   const noStations = group === "station" && columns.length === 1;
 
   return (
-    <div id={ROUTE_LAYOUT_PANEL.board} role="tabpanel" className="ns-bd" aria-label={`看板・${BOARD_GROUP_LABEL[group]}`}>
+    <div ref={setBoardWrap} id={ROUTE_LAYOUT_PANEL.board} role="tabpanel" className="ns-bd" aria-label={`看板・${BOARD_GROUP_LABEL[group]}`}>
       {/* 樹還沒載到（剛換路線）不畫欄：不然會閃一下空欄 */}
       {tree !== EMPTY_TREE && (
       <BoardColumns

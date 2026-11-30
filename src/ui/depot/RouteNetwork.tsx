@@ -11,6 +11,7 @@ import { todayKey } from "../../lib/date";
 import { useDepotStore } from "../../store/depotStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { EmptyState } from "../common/EmptyState";
+import { svgRoundelFontProps } from "../common/roundel";
 import { routeColor, useDayStartHour } from "./depotParts";
 import "./routeNetwork.css";
 
@@ -81,6 +82,7 @@ function RouteLine({ lr, onOpen, showNames }: { lr: LaidRoute; onOpen: (id: stri
   const line = `M${badge.x} ${badge.y}H${end.x}`;
   const hidden = lr.hiddenStations ? `・另有 ${lr.hiddenStations} 站` : "";
   const onKey = pressToClick(() => onOpen(r.id));
+  const bdt = r.code ? svgRoundelFontProps(r.code, r.name, 11) : null;
   return (
     <g
       className="ns-rn-r"
@@ -122,15 +124,17 @@ function RouteLine({ lr, onOpen, showNames }: { lr: LaidRoute; onOpen: (id: stri
         </>
       )}
       <circle className="ns-rn-bd" style={{ stroke: color }} cx={badge.x} cy={badge.y} r={11} />
-      {r.code ? (
+      {bdt ? (
         <text
-          className={"ns-rn-bdt" + (r.code.length > 2 ? " long" : "")}
-          style={{ fill: color }}
+          className="ns-rn-bdt"
+          style={{ fill: color, fontSize: `${bdt.fontSize}px`, letterSpacing: bdt.letterSpacing }}
           x={badge.x}
-          y={badge.y + 3.6}
+          y={badge.y}
+          dominantBaseline="central"
+          dy="0.03em"
           textAnchor="middle"
         >
-          {r.code.length > 3 ? r.code.slice(0, 3) : r.code}
+          {bdt.text}
         </text>
       ) : (
         <circle style={{ fill: color }} cx={badge.x} cy={badge.y} r={3.5} />

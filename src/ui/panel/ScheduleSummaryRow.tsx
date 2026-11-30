@@ -1,12 +1,12 @@
 /**
- * ScheduleSummaryRow——v1.40 D-1.40-2「乘車日時」與定期券「每班時刻」時刻觸發膠囊＋多段排程（其他時段）靜默偵測。
+ * ScheduleSummaryRow——v1.40 D-1.40-2「乘車日時」與定期券「每班時刻」時刻觸發膠囊＋多場次排程（其他場次）靜默偵測。
  *
  * 拆回直覺兩組：
  *   1. 乘車日時：DateChip 旁緊鄰清晰的 `TimeTriggerPill`（未排時刻顯示 `<IconClock /> 排時刻`；已排顯示 `14:00–15:30`／`14:00 発`），
  *      點擊展開起訖時刻編輯器（`TimeSpanField`／手機 `SpanButtons`）。
  *   2. 預計時長：獨立欄位列，由 `LengthField`（單行可收合 `DurationField`）負責。
- * 另提供 `useExtraSlotsState(node, shell)` 靜默偵測時刻表「其他時段（timetable.slots）」，
- *   有第二段以上時段自動顯示，僅有第一段時刻時顯示低調「＋ 加時段」連結。
+ * 另提供 `useExtraSlotsState(node, shell)` 靜默偵測時刻表「其他場次（timetable.slots）」，
+ *   有額外場次時自動顯示，非定期券且非期間自由券常駐顯示輕巧「＋ 新增場次」入口（免先填主場次時刻，v1.41 回饋 4）。
  */
 import { useEffect } from "react";
 import type { NodeRow } from "../../domain";

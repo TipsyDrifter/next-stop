@@ -60,6 +60,7 @@ import type {
   ScheduleBounds,
   ScheduleEntry,
   SidebarData,
+  TaskSlotSeed,
   TodayRow,
 } from "./nodeRepository";
 import type { FullSearchHit } from "../domain/fullSearch";
@@ -79,6 +80,7 @@ import { keysForSlot, planSortKeyBackfill, slotFromAnchor, type KeyWrite } from 
 import { STARTER_LINES } from "../domain/starterLines";
 import {
   applyTodaySeating,
+  applyTodaySlotRowFields,
   attachTimeOverrides,
   backfillAtOf,
   buildCalendar,
@@ -88,7 +90,9 @@ import {
   buildScheduleBounds,
   buildSerialMap,
   compareTodayRows,
+  groupTaskSlotsByNode,
   pickTodayOccurrence,
+  qualifiesForNonRepeatToday,
   reorderIds,
   resolveSkipDate,
   retiredScheduledOn,
@@ -162,6 +166,16 @@ export class MemoryNodeRepository implements NodeRepository {
   private leafTicketBackfilled = false;
   /** 種子載入期間用的假時鐘（每筆 +1s，讓 created_at 有序、看起來像上週建的）；null＝用真實時間 */
   private seedClock: number | null = null;
+  private taskSlotsProvider: (() => readonly TaskSlotSeed[] | Promise<readonly TaskSlotSeed[]>) | null = null;
+
+  setTaskSlotsProvider(provider: (() => readonly TaskSlotSeed[] | Promise<readonly TaskSlotSeed[]>) | null): void {
+    this.taskSlotsProvider = provider;
+  }
+
+  private async readTaskSlots(): Promise<readonly TaskSlotSeed[]> {
+    if (!this.taskSlotsProvider) return [];
+    return await this.taskSlotsProvider();
+  }
 
   // ───────────── 讀取 ─────────────
 
@@ -573,54 +587,33 @@ export class MemoryNodeRepository implements NodeRepository {
   async listToday(dateKey: string, dayStartHour = 3): Promise<TodayRow[]> {
     this.ensureLeafTicketBackfill();
     const { start, end } = dayWindow(dateKey, dayStartHour);
-    // 車庫與回顧 D-主-206 #4：收進車庫的路線（與掛它標籤的臨時票）不進今日（同 SQLite 版的 inDepotSql）
-    // 雙軌分流（D-1.36-7）：期間自由券（!is_multi_day）涵蓋今日時歸入抽屜；多日乘車日（is_multi_day === 1）涵蓋今日時直接列於今日主清單。
-    const isActiveFlexRange = (n: NodeRow): boolean =>
-      n.scheduled_on !== null &&
-      n.scheduled_end !== null &&
-      n.scheduled_end > n.scheduled_on &&
-      !n.is_multi_day &&
-      n.scheduled_on <= dateKey &&
-      n.scheduled_end >= dateKey;
-    const isActiveMultiDay = (n: NodeRow): boolean =>
-      n.scheduled_on !== null &&
-      n.scheduled_end !== null &&
-      n.scheduled_end > n.scheduled_on &&
-      n.is_multi_day === 1 &&
-      n.scheduled_on <= dateKey &&
-      n.scheduled_end >= dateKey;
+    const taskSlots = await this.readTaskSlots();
+    const slotMap = groupTaskSlotsByNode(taskSlots);
 
     const hit = this.active().filter((n) => {
       if (n.kind !== "train" && n.kind !== "car" && n.kind !== "ticket") return false;
-      if (isActiveFlexRange(n)) return false;
-      // 磨光⑦ 沙盒 F1：退役的定期券不走第一條（scheduled_on 是各台推算、退役後凍住的值；與 SQLite 版同）
+      const isRep = parseRule(n.repeat_rule) !== null;
+      if (!isRep && n.repeat_rule === null) {
+        return qualifiesForNonRepeatToday(n, dateKey, start, end, slotMap.get(n.id));
+      }
       if (n.scheduled_on === dateKey && !(n.scheduled_end && n.scheduled_end > n.scheduled_on) && n.status !== "paused" && !(n.repeat_rule !== null && n.status === "done")) return true;
-      if (isActiveMultiDay(n) && n.status !== "done" && n.status !== "paused") return true;
       if (n.scheduled_on !== null && (n.scheduled_end && n.scheduled_end > n.scheduled_on ? n.scheduled_end : n.scheduled_on) < dateKey && n.status !== "done" && n.status !== "paused") return true;
       if (
         n.status !== "done" && n.status !== "paused" && n.due_on !== null && n.due_on <= dateKey &&
         (n.scheduled_on === null || n.scheduled_on > dateKey)
       ) return true;
-      // 第四條只認「本來就在今天清單裡的票」（1／2／3 條的資格），否則列車 cascade 蓋章時
-      // 那些從沒排進今天的子票會全部冒出來（蓋一章清單反而變長）
       if (
         n.status === "done" && n.completed_at !== null && n.completed_at >= start && n.completed_at < end &&
         ((n.scheduled_on !== null && n.scheduled_on <= dateKey) ||
           (n.scheduled_on === null && n.due_on !== null && n.due_on <= dateKey) ||
-          // D-主-122：退役定期券一班都沒済過 ⇒ 執行日推導成 NULL；沒締切的話前兩個分支接不住。
-          // 「退役前本來就在今天」改用規則補判（retiredWasDueToday；與 SQLite 版的 SQL＋補判同一個結果）
           (n.repeat_rule !== null && n.scheduled_on === null &&
             retiredWasDueToday(n, this.occurrencesOf(n.id), dateKey, dayStartHour)))
       ) return true;
-      // D-1.36-6：今日頁按下「途中下車」當天比照蓋済留原位淡化至隔天日界線自動退場
       if (
         n.status === "paused" && n.updated_at >= start && n.updated_at < end &&
         ((n.scheduled_on !== null && n.scheduled_on <= dateKey) ||
           (n.scheduled_on === null && n.due_on !== null && n.due_on <= dateKey))
       ) return true;
-      // 第五條＝定期券變體（r2 的定期券版）：蓋済／運休之後 scheduled_on 已被推到下一班，
-      // 「今天交代過的那一班」只能靠 occurrence 的時刻戳留在清單裡（與 SQLite 版的第五條 OR 同源）；
-      // 磨光⑦ #102：退役的定期券也算（今天先済、同一天又被上層一起完成）
       return (
         n.repeat_rule !== null &&
         this.occurrencesOf(n.id).some((o) => {
@@ -632,20 +625,22 @@ export class MemoryNodeRepository implements NodeRepository {
 
     const serials = buildSerialMap(this.alive());
     const baseRows: TodayRow[] = hit.map((n) => {
-      const occ =
-        parseRule(n.repeat_rule) // #102：退役的也配對
-          ? pickTodayOccurrence(this.occurrencesOf(n.id), n.scheduled_on, dateKey, dayStartHour)
-          : null;
-      return {
+      const isRep = parseRule(n.repeat_rule) !== null;
+      const occ = isRep
+        ? pickTodayOccurrence(this.occurrencesOf(n.id), n.scheduled_on, dateKey, dayStartHour)
+        : null;
+      const nodeSlots = !isRep ? slotMap.get(n.id) : undefined;
+      const row: TodayRow = {
         ...clone(n),
         child_total: this.childrenOf(n.id).length,
         child_done: this.childrenOf(n.id).filter((c) => c.status === "done").length,
         serial: serials[n.id] ?? "",
         // 分區用「班次日」：蓋済留原位（今天）／漏班進誤點帶原定 M/D（D-④-4）
-        bucket: todayBucketOf(n, dateKey, occ ? occ.due_on : undefined),
+        bucket: todayBucketOf(n, dateKey, isRep && occ ? occ.due_on : undefined, nodeSlots),
         occurrence: occ ? toCurrentOccurrence(occ) : null,
         run_ended: n.status === "done" && runEnded(parseRule(n.repeat_rule), this.occurrencesOf(n.id), dateKey, dayStartHour),
       };
+      return applyTodaySlotRowFields(row, dateKey, nodeSlots);
     });
 
     const overrides = await this.listRunOverrides();
@@ -817,15 +812,32 @@ export class MemoryNodeRepository implements NodeRepository {
     this.backfillOverrides();
     const hit = this.ovr.get(`${id}|${from}`);
     if (hit && !hit.deleted_at) {
-      this.ovr.set(`${id}|${from}`, { ...hit, deleted_at: now, updated_at: now });
-      this.ovr.set(`${id}|${to}`, {
-        ...hit,
-        id: `${id}|${to}`,
-        due_on: to,
-        deleted_at: null,
-        updated_at: now,
-      });
-      if (hit.seated_node_id) {
+      const targetKey = `${id}|${to}`;
+      const targetHit = this.ovr.get(targetKey);
+      const targetAlive = !!targetHit && !targetHit.deleted_at;
+      // 舊列軟刪並清空 seated_node_id，若目標日已綁另一張客票，原客票即乾淨釋出不殘留於已消失的 from
+      this.ovr.set(`${id}|${from}`, { ...hit, seated_node_id: null, deleted_at: now, updated_at: now });
+      if (!targetAlive) {
+        this.ovr.set(targetKey, {
+          ...hit,
+          id: targetKey,
+          due_on: to,
+          deleted_at: null,
+          created_at: targetHit?.created_at ?? hit.created_at,
+          updated_at: now,
+        });
+        if (hit.seated_node_id) {
+          const seated = this.nodes.get(hit.seated_node_id);
+          if (seated && isAlive(seated) && seated.scheduled_on === from) {
+            this.mutate(seated.id, (n) => ({ ...n, scheduled_on: to, scheduled_end: null, is_multi_day: null, updated_at: now }));
+          }
+        }
+      } else if (!targetHit!.seated_node_id && hit.seated_node_id) {
+        this.ovr.set(targetKey, {
+          ...targetHit!,
+          seated_node_id: hit.seated_node_id,
+          updated_at: now,
+        });
         const seated = this.nodes.get(hit.seated_node_id);
         if (seated && isAlive(seated) && seated.scheduled_on === from) {
           this.mutate(seated.id, (n) => ({ ...n, scheduled_on: to, scheduled_end: null, is_multi_day: null, updated_at: now }));
@@ -863,7 +875,15 @@ export class MemoryNodeRepository implements NodeRepository {
     if (skip) {
       // 守門＋班次日口徑都在 resolveSkipDate（與 SQLite 版同一份語義；含 ⑤ 的指定班次驗證）
       const due = resolveSkipDate(rule, occs, node.scheduled_on, dateKey, dayStartHour, dueOn);
-      if (due) this.stampOccurrence(id, due, "skipped", null);
+      if (due) {
+        this.stampOccurrence(id, due, "skipped", null);
+        this.backfillOverrides();
+        const ovKey = `${id}|${due}`;
+        const ovHit = this.ovr.get(ovKey);
+        if (ovHit && !ovHit.deleted_at && ovHit.seated_node_id) {
+          this.releaseOneOverride(ovKey, this.now());
+        }
+      }
     } else {
       // 取消運休：指定班次＝撤那一班的運休；沒指定＝撤「這一列在講的那一班」
       const target =
@@ -909,8 +929,12 @@ export class MemoryNodeRepository implements NodeRepository {
     for (const o of this.occ.values()) {
       if (isAlive(o)) (byNode[o.node_id] ??= []).push(o);
     }
-    const overrides = await this.listRunOverrides();
-    return buildSchedule(this.active(), byNode, from, to, today, h, { projectAfter: opts?.projectAfter, overrides });
+    const [overrides, taskSlots] = await Promise.all([this.listRunOverrides(), this.readTaskSlots()]);
+    return buildSchedule(this.active(), byNode, from, to, today, h, {
+      projectAfter: opts?.projectAfter,
+      overrides,
+      taskSlots,
+    });
   }
 
   async listCalendar(
@@ -925,8 +949,8 @@ export class MemoryNodeRepository implements NodeRepository {
     for (const o of this.occ.values()) {
       if (isAlive(o)) (byNode[o.node_id] ??= []).push(o);
     }
-    const overrides = await this.listRunOverrides();
-    return buildCalendar(this.active(), byNode, from, to, today, h, overrides);
+    const [overrides, taskSlots] = await Promise.all([this.listRunOverrides(), this.readTaskSlots()]);
+    return buildCalendar(this.active(), byNode, from, to, today, h, overrides, taskSlots);
   }
 
   async scheduleBounds(): Promise<ScheduleBounds> {
@@ -935,7 +959,8 @@ export class MemoryNodeRepository implements NodeRepository {
     for (const o of this.occ.values()) {
       if (isAlive(o)) (byNode[o.node_id] ??= []).push(o);
     }
-    return buildScheduleBounds(this.active(), byNode);
+    const taskSlots = await this.readTaskSlots();
+    return buildScheduleBounds(this.active(), byNode, undefined, taskSlots);
   }
 
   async routeProgress(routeId: string): Promise<RouteProgress> {

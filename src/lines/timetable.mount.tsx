@@ -80,8 +80,8 @@ export const TIMETABLE_MOUNT: LineMount = {
   nodeFields: [
     { id: "timetable.time", label: "時間", kinds: ["ticket", "branch", "route"], top: true, section: "footprint", Desktop: TimeField, Mobile: TimeFieldMobile },
     { id: "timetable.time.task", label: "時間", kinds: ["train", "car"], top: true, section: "amount", Desktop: TimeField, Mobile: TimeFieldMobile },
-    // ⑦ §4 入口①：車票第二段起（time_plans）。回饋甲 D-主-129 起畫在時段組裡（時段 → 長度 → 〔其他時段〕→ 締切日；契約 ☎-1）
-    { id: "timetable.slots", label: "其他時段", kinds: ["ticket"], top: true, section: "schedule", Desktop: SlotsField, Mobile: SlotsFieldMobile },
+    // ⑦ §4 入口①：任務其他場次（time_plans；v1.41 回饋 4 擴展至 ticket / train / car 並支援無時刻純日期場次）
+    { id: "timetable.slots", label: "其他場次", kinds: ["ticket", "train", "car"], top: true, section: "schedule", Desktop: SlotsField, Mobile: SlotsFieldMobile },
   ],
   // ②段一 #A1：手機票卡 ⋯ 的「発車」
   ticketSheetItems: [{ id: "timetable.depart", Item: TicketSheetDepart }],

@@ -864,14 +864,8 @@
     background: color-mix(in srgb, currentColor 13%, transparent);
     border-right: 1px dashed var(--color-dash);
   }
-  [data-shell="mobile"] .m-tk-badge {
-    font-family: var(--font-latin); font-weight: 600; font-size: 11px; /* 票券專用（票根圓牌字），原型定值 */
-    line-height: 1; color: currentColor;
-  }
-  [data-shell="mobile"] .m-tk-badge.is-dashed {
-    font-family: var(--font-body); font-size: 10px; /* 票券專用（臨時票虛線徽），原型定值 */
-    border: 1px dashed currentColor; border-radius: var(--radius-ctl); padding: 1px 3px;
-  }
+  [data-shell="mobile"] .m-tk-roundel { flex: none; }
+  [data-shell="mobile"] .m-tk-roundel.is-empty { color: currentColor; border-color: currentColor; }
 
   [data-shell="mobile"] .m-tk-body { min-width: 0; padding: 9px 8px 9px 10px; align-self: center; }
   [data-shell="mobile"] .m-tk-title {

@@ -16,7 +16,9 @@ import type { NodeRow } from "../../domain";
 import { useBoardStore } from "../../store/boardStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { useTagStore } from "../../store/tagStore";
+import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { useUiStore } from "../../store/uiStore";
+import { lastSlotDayForNode } from "./BoardCard";
 import { STATUS_COLUMNS, STATUS_COLUMN_LABEL, cardStatus, recentDoneCards } from "../../domain/board";
 import {
   DUE_LABEL,
@@ -89,6 +91,7 @@ export function useTaskFilter() {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const index = useTagStore((s) => s.index);
   const hideDone = useUiStore((s) => s.hideDone);
+  const slotDaysByNode = useTimetablePlanStore((s) => s.slotDaysByNode);
 
   useEffect(() => void useBoardStore.getState().ensureLoaded(), []);
   // 切片每次重載都換物件，當版本號用（同 useFullSearchResults）
@@ -110,6 +113,7 @@ export function useTaskFilter() {
 
   const ctx = useMemo<TaskFilterCtx>(() => {
     const live = new Set(routes.map((r) => r.id));
+    const taskById = new Map(tasks.map((t) => [t.id, t]));
     return {
       today,
       occurrences,
@@ -118,8 +122,12 @@ export function useTaskFilter() {
       aliveRoute: (id) => live.has(id),
       // index 還沒載到＝先都當存在，不要閃一下全部淡掉
       aliveTag: (key) => !index || !!index.byKey[key],
+      lastSlotDayOf: (id) => {
+        const t = taskById.get(id);
+        return t ? lastSlotDayForNode(t, slotDaysByNode) : null;
+      },
     };
-  }, [routes, today, occurrences, tagsById, index]);
+  }, [routes, tasks, today, occurrences, tagsById, index, slotDaysByNode]);
 
   const effective = useMemo<TaskFilter>(() => (boardLayout ? { ...filter, status: "all" } : filter), [filter, boardLayout]);
 

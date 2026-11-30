@@ -41,7 +41,16 @@ import { dayCount, dayCountParts } from "../../domain/dayCount";
 import type { CurrentOccurrence, DueEntry } from "../../data";
 import { useNodeStore } from "../../store/nodeStore";
 import { formatChord, isEditableTarget, matches, resolveHotkey } from "../shell/hotkeys";
-import { DayRow, DueRow, dayRowModel, mmdd, type DayRowModel } from "../calendar/DayRow";
+import {
+  DayRow,
+  DueRow,
+  dayRowModel,
+  dropScheduleDragItems,
+  mmdd,
+  parseScheduleDragKey,
+  scheduleEntryKey,
+  type DayRowModel,
+} from "../calendar/DayRow";
 import { useCalendar } from "../calendar/useCalendarController";
 import { DeferPopover, type DeferRow } from "../today/DeferPopover";
 import { NO_DEST, QuickAddRow, type QuickDefaults } from "../common/quickadd";
@@ -51,13 +60,13 @@ import type { PopMenuItem } from "../common/PopMenu";
 import { HISTORY_MSG, makeScheduleActions, scheduleRowMenu } from "./scheduleActions";
 import { moveRunFlow } from "../outline/nodeFlows";
 import { useScheduleUiStore } from "./scheduleUiStore";
+import { runAtomicNav } from "../../store/navHistoryStore";
 import { useUiStore } from "../../store/uiStore";
 import { jumpToTimetableSchedule } from "../../store/timetableScheduleStore";
-import { useSelectionStore } from "../../store/selectionStore";
-import { batchSetDate } from "../../store/batchActions";
+import { selectedIn, useSelectionStore } from "../../store/selectionStore";
 import { useDragReorder, type DropPlace, type Verdict } from "../common/dragReorder";
-import { SelectionBar } from "../common/selection/SelectionBar";
 import { clearIfAny, dismissOnBlankClick, dragBatch, extendBy, pickClick, selectAll } from "../common/selection/desktopSelection";
+import { useMarqueeSelection } from "../common/selection/useMarqueeSelection";
 import {
   mdw,
   type StreamDaySection,
@@ -90,7 +99,6 @@ const MONTH_EN = [
  *   日期標題列 `h:${date}`　班次列 `${date}-${nodeId}`（＝dayRowModel.key，DayRow 自帶 data-row-key；唯一以數字開頭的鍵）
  *   締切列 `due-${date}-${nodeId}`（DueRow 自帶）　區間列 `run:${section.key}` */
 const headKey = (date: string) => `h:${date}`;
-const rowKey = (date: string, nodeId: string) => `${date}-${nodeId}`;
 const isRowKey = (key: string) => /^\d{4}-\d{2}-\d{2}-/.test(key);
 const dueKey = (d: DueEntry) => `due-${d.date}-${d.node_id}`;
 const runKey = (s: StreamGapSection | StreamEdgeSection) => `run:${s.key}`;
@@ -165,7 +173,7 @@ export function StreamView() {
     for (const sec of sections) {
       if (sec.kind === "day") {
         out.push(headKey(sec.date));
-        for (const r of sec.rows) out.push(rowKey(sec.date, r.entry.node_id));
+        for (const r of sec.rows) out.push(scheduleEntryKey(r.entry));
         for (const d of sec.dues) out.push(dueKey(d));
       } else if (sec.kind === "gap" || sec.side === "after") {
         out.push(runKey(sec));
@@ -179,8 +187,9 @@ export function StreamView() {
     const out: string[] = [];
     const seen = new Set<string>();
     for (const k of selKeys) {
-      if (!isRowKey(k)) continue;
-      const id = k.slice(11);
+      const parsed = parseScheduleDragKey(k);
+      if (!parsed) continue;
+      const id = parsed.nodeId;
       if (!seen.has(id)) {
         seen.add(id);
         out.push(id);
@@ -194,26 +203,40 @@ export function StreamView() {
     useSelectionStore.getState().prune("schedule", nodeOrder);
   }, [nodeOrder]);
 
+  useMarqueeSelection({
+    containerRef: scrollRef,
+    itemSelector: ".ns-sch-rows .prow[data-marquee-id]",
+    getSelectedIds: () => selectedIn("schedule"),
+    onSelectIds: (ids) => useSelectionStore.getState().set("schedule", ids),
+    disabled: nodeOrder.length === 0,
+    excludeSelector: ".ns-sch-latejump, .ns-sch-run-head, .sec",
+  });
+
   // 最新值放 ref：鍵盤處理器與計時器不吃舊 closure
   const latest = useRef({ selKey, selKeys, sections, today, draftDay, deferTarget, nodeOrder });
   latest.current = { selKey, selKeys, sections, today, draftDay, deferTarget, nodeOrder };
   /** 游標那一列講的節點（多選的起點） */
   const cursorNode = (): string | null => {
     const k = latest.current.selKey;
-    return k && isRowKey(k) ? k.slice(11) : null;
+    return k ? (parseScheduleDragKey(k)?.nodeId ?? null) : null;
   };
   /** 節點 → 它第一次出現的那一列的選取鍵 */
-  const keyOfNode = (id: string): string | null => latest.current.selKeys.find((k) => isRowKey(k) && k.slice(11) === id) ?? null;
+  const keyOfNode = (id: string): string | null =>
+    latest.current.selKeys.find((k) => parseScheduleDragKey(k)?.nodeId === id) ?? null;
 
   /** 從選取鍵還原那一列（日曆同一把尺；entry 不在切片裡＝null） */
   const rowOf = useCallback(
     (key: string): DayRowModel | null => {
-      if (!isRowKey(key)) return null;
-      const date = key.slice(0, 10);
-      const nodeId = key.slice(11);
-      const entry = entries.find((e) => e.date === date && e.node_id === nodeId);
+      const parsed = parseScheduleDragKey(key);
+      if (!parsed) return null;
+      const entry = entries.find(
+        (e) =>
+          e.date === parsed.date &&
+          e.node_id === parsed.nodeId &&
+          (e.slot_plan_id ?? null) === parsed.slotPlanId,
+      );
       if (!entry) return null;
-      return dayRowModel(entry, nodes[nodeId], routeOf(nodeId), currentOccurrences[nodeId]?.due_on ?? null, today);
+      return dayRowModel(entry, nodes[parsed.nodeId], routeOf(parsed.nodeId), currentOccurrences[parsed.nodeId]?.due_on ?? null, today);
     },
     [entries, nodes, routeOf, currentOccurrences, today],
   );
@@ -225,9 +248,15 @@ export function StreamView() {
   const drag = useMemo<StreamDrag>(
     () => ({
       dragIds: (key) => {
-        const ids = dragBatch("schedule", key.slice(11), latest.current.nodeOrder);
+        const grabbedNodeId = parseScheduleDragKey(key)?.nodeId;
+        if (!grabbedNodeId) return [key];
+        const ids = dragBatch("schedule", grabbedNodeId, latest.current.nodeOrder);
         if (ids.length <= 1) return [key];
-        return ids.map((id) => (id === key.slice(11) ? key : (latest.current.selKeys.find((k) => isRowKey(k) && k.slice(11) === id) ?? key)));
+        return ids.map((id) =>
+          id === grabbedNodeId
+            ? key
+            : (latest.current.selKeys.find((k) => parseScheduleDragKey(k)?.nodeId === id) ?? key),
+        );
       },
       canDrag: (key) => {
         const row = rowOfRef.current(key);
@@ -248,13 +277,14 @@ export function StreamView() {
       },
       onDrop: (keys, place) => {
         if (place.kind !== "target" || place.type !== "date") return;
-        // 只拖一列的定期券＝只改這一班；多選走批次（批次維持不動定期券，收據會說沒改到的原因）
-        if (keys.length === 1 && rowOfRef.current(keys[0])?.isRepeat) {
-          void moveRunFlow(keys[0].slice(11), keys[0].slice(0, 10), place.target);
+        const firstRow = rowOfRef.current(keys[0]);
+        if (keys.length === 1 && firstRow?.isRepeat && firstRow.node && !firstRow.entry.slot_plan_id) {
+          void moveRunFlow(firstRow.node.id, firstRow.entry.date, place.target);
           return;
         }
-        const ids = [...new Set(keys.map((k) => k.slice(11)))];
-        void batchSetDate(ids, place.target, `已改到 ${mdw(place.target)}`);
+        void dropScheduleDragItems(keys, place.target, {
+          singleLabel: `已改到 ${mdw(place.target)}`,
+        });
       },
     }),
     [],
@@ -329,7 +359,7 @@ export function StreamView() {
   );
 
   const openDefer = useCallback((row: DayRowModel, el: HTMLElement) => {
-    setSelKey(rowKey(row.entry.date, row.entry.node_id));
+    setSelKey(row.key);
     // 再點同一顆＝收起來（與今日列的 chip 同一個 toggle 語義）
     setDeferTarget((cur) => (cur?.key === row.key ? null : { key: row.key, anchor: el }));
   }, []);
@@ -378,7 +408,8 @@ export function StreamView() {
   const select = useCallback((key: string) => setSelKey(key), []);
   /** 列的 mousedown：Ctrl／⌘／Shift＋點交給多選，純點票面順手取消多選；游標都移到這一列 */
   const pressRow = useCallback((key: string, e?: MouseEvent<HTMLDivElement>) => {
-    if (e && pickClick("schedule", key.slice(11), latest.current.nodeOrder, e, cursorNode()) && e.shiftKey) e.preventDefault();
+    const nid = parseScheduleDragKey(key)?.nodeId;
+    if (e && nid && pickClick("schedule", nid, latest.current.nodeOrder, e, cursorNode()) && e.shiftKey) e.preventDefault();
     setSelKey(key);
     // cursorNode 讀 ref，穩定
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,18 +523,35 @@ export function StreamView() {
           else handled = false;
           break;
         case "daylist.panel":
-          if (row?.node) actions.openPanel(row.node.id);
-          else if (cur?.startsWith("due-")) actions.openPanel(cur.slice(15));
+          if (row?.node) {
+            const ui = useUiStore.getState();
+            ui.select(row.node.id, row.isRepeat ? row.entry.date : null);
+            ui.setPanelOpen(true);
+          } else if (cur?.startsWith("due-")) actions.openPanel(cur.slice(15));
           else handled = false;
           break;
-        case "daylist.escape":
-          if (dd !== null) closeDraft();
-          else if (clearIfAny("schedule")) break; // 回饋乙：草稿之後先清多選
-          else if (cur) {
+        case "daylist.escape": {
+          if (dd !== null) {
+            closeDraft();
+            break;
+          }
+          if (clearIfAny("schedule")) break; // 回饋乙：草稿之後先清多選
+          const ui = useUiStore.getState();
+          if (ui.panelOpen && ui.selectedId && ui.calendarDayPanel) {
+            ui.select(null);
+            break;
+          }
+          if (ui.panelOpen) {
+            if (ui.calendarDayPanel) ui.closeCalendarDay();
+            ui.setPanelOpen(false);
+            break;
+          }
+          if (cur) {
             setSelKey(null);
             scrollRef.current?.focus({ preventScroll: true });
           } else handled = false; // 沒東西可收：讓格層表的 Esc 去收浮層／小卡
           break;
+        }
         default:
           handled = false;
       }
@@ -513,8 +561,6 @@ export function StreamView() {
       e.stopPropagation();
     }
   };
-
-  const lookupNode = useCallback((id: string) => nodes[id], [nodes]);
 
   /* ───────── 畫 ───────── */
   const foc = s.focusDay;
@@ -595,7 +641,6 @@ export function StreamView() {
         </footer>
       </div>
 
-      <SelectionBar scope="schedule" lookup={lookupNode} />
       {/* 推遲小卡：掛在捲動容器之外（粉彩的 backdrop-filter 會變成 fixed 子元素的包含塊，DayPopover 同一條） */}
       {deferTarget && deferRow && <DeferPopover row={deferRow} anchor={deferTarget.anchor} onClose={closeDefer} />}
     </div>
@@ -809,7 +854,9 @@ const DaySection = memo(function DaySection(p: DaySectionProps) {
           title="前往時刻表 › 日程排這天的時段"
           onClick={(e) => {
             e.stopPropagation();
-            jumpToTimetableSchedule(sec.date, "desktop", "day");
+            void runAtomicNav(() => {
+              jumpToTimetableSchedule(sec.date, "desktop", "day");
+            });
           }}
         >
           排時段 ›
@@ -824,7 +871,7 @@ const DaySection = memo(function DaySection(p: DaySectionProps) {
                 <StreamRow
                   key={row.key}
                   row={row}
-                  selected={p.selKey === rowKey(row.entry.date, row.entry.node_id)}
+                  selected={p.selKey === row.key}
                   picked={!!p.picked?.has(row.entry.node_id)}
                   fresh={p.freshKey === row.key}
                   onSelect={p.onPress}
@@ -909,7 +956,7 @@ const StreamRow = memo(function StreamRow({
       fresh={fresh}
       now={now}
       onFreshEnd={() => onFreshEnd(row.key)}
-      onSelect={(e) => onSelect(rowKey(row.entry.date, row.entry.node_id), e)}
+      onSelect={(e) => onSelect(row.key, e)}
       picked={picked}
       dragId={row.key}
       onStamp={() => onStamp(row)}

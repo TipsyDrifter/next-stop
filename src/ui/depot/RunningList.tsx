@@ -4,7 +4,7 @@
  */
 import { fmtMD } from "../../domain/depot";
 import type { NodeRow } from "../../domain/node";
-import { RouteBadge, RunPill } from "./depotParts";
+import { RouteBadge, RunPill, rcStyle } from "./depotParts";
 import "./depot.css";
 
 export interface RunningListProps {
@@ -17,20 +17,32 @@ export function RunningList({ routes, openedOn, onOpen }: RunningListProps) {
   if (!routes.length) return null;
   return (
     <div className="ns-depot-running ns-washi-card">
-      <p className="ns-depot-run-h">
-        還在跑
-        <RunPill />
-      </p>
-      {routes.map((r) => (
-        <button key={r.id} type="button" className="ns-depot-run-row" data-route-id={r.id} onClick={() => onOpen(r.id)}>
-          <RouteBadge route={r} small />
-          <span className="nm">{r.name}</span>
-          <span className="d">{fmtMD(openedOn(r))} 開業</span>
-          <span className="chev" aria-hidden="true">
-            ›
-          </span>
-        </button>
-      ))}
+      <div className="ns-depot-run-head">
+        <p className="ns-depot-run-h">
+          還在跑
+          <RunPill />
+        </p>
+        <span className="ns-depot-run-cnt">{routes.length} 條路線</span>
+      </div>
+      <div className="ns-depot-run-grid">
+        {routes.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            className="ns-depot-run-row"
+            style={rcStyle(r)}
+            data-route-id={r.id}
+            onClick={() => onOpen(r.id)}
+          >
+            <RouteBadge route={r} small />
+            <span className="nm">{r.name}</span>
+            <span className="d">{fmtMD(openedOn(r))} 開業</span>
+            <span className="chev" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

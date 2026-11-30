@@ -129,10 +129,8 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
 [data-shell="mobile"] .ns-notes-minput::placeholder { color: var(--color-ink-faint); }
 [data-shell="mobile"] .ns-notes-minput::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 
-/* 路線圓牌（.roundel 的亮盤深字沿 techo.css；這裡只改尺寸——特異度 (0,2,0) 蓋過 .roundel） */
-[data-shell="mobile"] .ns-notes-mroundel { width: 24px; height: 24px; font-size: 10px; } /* 票券尺寸：照原型 */
-[data-shell="mobile"] .ns-notes-mroundel.sm { width: 18px; height: 18px; font-size: 7.5px; } /* 票券尺寸：照原型 */
-[data-shell="mobile"] .ns-notes-mroundel.xs { width: 15px; height: 15px; font-size: 6.5px; } /* 票券尺寸：照原型 */
+/* 路線圓牌（尺寸與襯線縮字由共用 RouteRoundel 控制） */
+[data-shell="mobile"] .ns-notes-mroundel { flex: none; }
 
 /* 路線色點 */
 [data-shell="mobile"] .ns-notes-mdot {

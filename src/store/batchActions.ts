@@ -95,8 +95,13 @@ export async function batchSetDate(ids: readonly string[], date: string | null, 
     for (const id of o.done) {
       const b = before.get(id);
       if (!b) continue;
-      // 繰越章與今日手排位置一起放回去（F-2，同 showRescheduleToast）；reschedule 只管日期
-      await nodeRepo.reschedule(id, b.scheduled_on, dk).catch(() => undefined);
+      // 繰越章、今日手排位置與跨日區間（scheduled_end / is_multi_day）一起放回去（F-2，同 showRescheduleToast）
+      await nodeRepo
+        .reschedule(id, b.scheduled_on, dk, {
+          scheduledEnd: b.scheduled_end,
+          isMultiDay: b.is_multi_day === 1,
+        })
+        .catch(() => undefined);
       await nodeRepo.update(
         id,
         {

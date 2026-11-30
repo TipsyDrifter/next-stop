@@ -248,7 +248,7 @@ export function MobileNoteList({ ready, onOpen, onNew }: MobileNoteListProps) {
             aria-pressed={filter === r.id}
             onClick={() => setFilter(r.id)}
           >
-            <RouteRoundel route={r} className="ns-notes-mroundel sm" />
+            <RouteRoundel route={r} size={18} className="ns-notes-mroundel sm" />
             {r.name}
           </button>
         ))}
@@ -319,7 +319,7 @@ function Row({
           ) : route ? (
             <>
               <span>・</span>
-              <RouteRoundel route={route} className="ns-notes-mroundel xs" />
+              <RouteRoundel route={route} size={15} className="ns-notes-mroundel xs" />
               <span>
                 {route.name}
                 {nodeLabel && ` › ${nodeLabel}`}

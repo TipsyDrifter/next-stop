@@ -10,6 +10,7 @@ import { dayKeyOf } from "../../lib/date";
 import { useDepotStore } from "../../store/depotStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
+import { RouteRoundel } from "../common/RouteRoundel";
 import "./depot.css";
 
 /** 路線色（null＝預設第 4 色） */
@@ -17,12 +18,22 @@ export const routeColor = (r: Pick<NodeRow, "color"> | null | undefined): string
 
 export const rcStyle = (r: Pick<NodeRow, "color"> | null | undefined): CSSProperties => ({ "--rc": routeColor(r) }) as CSSProperties;
 
-/** 路線徽：外框圓、路線色，寫代碼；沒有代碼＝一顆路線色小點 */
-export function RouteBadge({ route, small }: { route: Pick<NodeRow, "code" | "color">; small?: boolean }) {
+/** 路線徽：正圓襯線外框章、路線色，寫 1～4 碼代碼；沒有代碼＝一顆路線色小圓點 */
+export function RouteBadge({
+  route,
+  small,
+}: {
+  route: Pick<NodeRow, "code" | "color"> & { name?: string | null };
+  small?: boolean;
+}) {
   return (
-    <span className={"ns-depot-badge" + (small ? " is-sm" : "")} style={rcStyle(route)} aria-hidden="true">
-      {route.code ? route.code : <i />}
-    </span>
+    <RouteRoundel
+      route={route}
+      size={small ? 22 : 28}
+      variant="outline"
+      fallback="dot"
+      className={"ns-depot-badge" + (small ? " is-sm" : "")}
+    />
   );
 }
 

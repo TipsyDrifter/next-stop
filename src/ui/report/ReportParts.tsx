@@ -30,6 +30,7 @@ import { fmtDelta } from "../../domain/timetableStats";
 import { useReportStore, type ReportDays } from "../../store/reportStore";
 import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { IconChevron } from "../common/icons";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { GNAV_ICONS } from "../sidebar/gnavIcons";
 import { DateSeal, SealDone } from "../stamps";
 import { ReportFilterBar, ReportPeriodControls } from "./ReportFilterBar";
@@ -50,7 +51,7 @@ const wd = (key: string) => WEEK_ZH[dateOf(key).getDay()];
 
 const timeDelta = (ms: number) => fmtDelta(ms);
 
-/** 路線小圓牌（票根語彙：路線色框＋代碼；臨時車票＝虛線「臨」） */
+/** 路線小圓牌（票根語彙：正圓襯線路線色框＋代碼；臨時車票＝虛線「臨」） */
 export function RouteBadge({
   route,
   temp,
@@ -58,17 +59,15 @@ export function RouteBadge({
   route: { code: string | null; color: string | null; name: string } | null;
   temp?: boolean;
 }) {
-  if (!route || temp) {
-    return (
-      <span className="ns-rp-badge is-temp" aria-hidden="true">
-        臨
-      </span>
-    );
-  }
   return (
-    <span className="ns-rp-badge" style={{ "--rc": route.color ?? "var(--route-preset-4)" } as CSSProperties} aria-hidden="true">
-      {route.code ?? route.name.slice(0, 1)}
-    </span>
+    <RouteRoundel
+      route={temp ? null : route}
+      size={22}
+      variant="outline"
+      fallback="initial"
+      emptyMode="temp"
+      className="ns-rp-badge"
+    />
   );
 }
 

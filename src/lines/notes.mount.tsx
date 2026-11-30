@@ -15,15 +15,31 @@
  * 寫法約束（probe）：`desktopView`／`mobileView` 的欄位與值寫同一行（registry 牙齒 9）；
  * 全域鍵的處理函式物件必須寫在本檔、鍵用字串字面值（hotkeys 牙齒 3 在本檔找 "notes.capture"）。
  */
-import type { LineMount, NodeFieldSpec, TicketSheetItemSpec } from "./types";
-import type { NodeKind } from "../domain";
-import { NOTE_NODE_KINDS } from "../domain/notes";
+import type { LineMount, NodeFieldSpec, SyncRowLabel, TicketSheetItemSpec } from "./types";
+import { KIND_LABEL, type NodeKind } from "../domain";
+import { NOTE_NODE_KINDS, firstLine, fmtShortDay, noteTitle } from "../domain/notes";
+import { clipLabel } from "../domain/syncMerge";
 import { TAG_ENTITY_NODE_KINDS } from "../domain/tags";
 import { NotesView, NotesDesktopOverlay, CaptureButton, NotesCoverAux, TagField, NoteField, CalendarDiaryAux, NOTES_QUICK_JUMPS } from "../ui/notes/desktop";
 import { notesDeleteHint } from "../ui/notes/deleteHint";
 import { MobileNotes, NotesMobileOverlay, MobileTagRow, MobileTagSheetItem, MobileNoteField } from "../ui/notes/mobile";
 import { useNotesStore } from "../store/notesStore";
+import { useTagStore } from "../store/tagStore";
+import { useUiStore } from "../store/uiStore";
+import { runAtomicNav } from "../store/navHistoryStore";
+import { SYNC_LABEL_FALLBACK } from "../store/syncMergeLabels";
+import { nodeRepo, syncRepo } from "../data";
+import { MOCK_FIRST_NOTE, type SyncTaggingRef } from "../data/syncRepository";
 import { noteRepo } from "../data/noteRepo";
+import type { NoteListItem } from "../data/noteRepository";
+import { tagRepo } from "../data/tagRepo";
+import { followRename, taggingId, type TagEntityType } from "../data/tagRepository";
+import { dayKeyOf } from "../lib/date";
+import { lineTagEntities } from "./runtime";
+import { jumpToNode } from "../ui/common/QuickJump";
+import { jumpToNodeMobile } from "../ui/mobile/routeMapReveal";
+import { jumpDiary, jumpNote } from "../ui/notes/quickJumpNotes";
+import { notesFlush } from "../ui/notes/notesFlush";
 import { NotesNavBadge, notesNavHint } from "../ui/notes/NotesNavBadge";
 import { notesReportJump } from "./notesReport";
 
@@ -66,6 +82,219 @@ export const NOTES_MOUNT: LineMount = {
   // 書封與手機 tab 的數字小標＝收件匣待整理數（主線回饋甲 D-主-130；墨色膠囊，0 不畫）＋桌機 tooltip 尾巴
   navBadge: NotesNavBadge,
   navHint: notesNavHint,
+  // 第九本 2B（B4）：同步衝突清單與「待送出修改」檢視器的白話名稱與點擊直達（notes／tags／taggings）
+  syncRowLabel: notesSyncRowLabel,
   // ② 運行報告：卡片小元件與表格某一天點下去的去處（D-主-188；跳法在 notesReport.ts）
   reportJump: notesReportJump,
 };
+
+/* ───────── 第九本 2B：syncRowLabel（區分收件匣便簽／日記／筆記，並翻譯 tags 與 taggings／entity_tags） ───────── */
+
+const NOTE_SYNC_COLS: Readonly<Record<string, string>> = {
+  title: "標題",
+  body: "內文",
+  entry_date: "日期",
+  noted_at: "記錄時刻",
+  node_id: "掛載位置",
+  inbox: "收件匣狀態",
+  kind: "種類",
+};
+
+const TAG_SYNC_COLS: Readonly<Record<string, string>> = {
+  name: "名稱",
+  name_key: "名稱",
+  renamed_to: "改名去向",
+};
+
+const TAGGING_SYNC_COLS: Readonly<Record<string, string>> = {
+  entity_type: "掛載類型",
+  entity_id: "掛載對象",
+  tag_id: "荷札",
+};
+
+function describeNoteRow(
+  row: NoteListItem,
+  shell: "desktop" | "mobile",
+): { label: string; open: () => Promise<void> } {
+  if (row.kind === "diary") {
+    const dsh = useUiStore.getState().dayStartHour;
+    const day = row.entry_date || dayKeyOf(row.noted_at, dsh);
+    const short = fmtShortDay(day);
+    const summary = (row.title ?? "").trim() || firstLine(row.body);
+    const label = clipLabel(summary ? `日記「${short} ${summary}」` : `日記「${short}」`, 22);
+    return {
+      label,
+      open: () =>
+        runAtomicNav(async () => {
+          if (shell === "desktop") useUiStore.getState().setSettingsOpen(false);
+          await jumpDiary(row.id, day);
+        }),
+    };
+  }
+  if (row.inbox) {
+    const label = clipLabel(`收件匣便簽「${noteTitle(row)}」`, 22);
+    return {
+      label,
+      open: () =>
+        runAtomicNav(async () => {
+          const ui = useUiStore.getState();
+          if (shell === "desktop") ui.setSettingsOpen(false);
+          await notesFlush.fn?.();
+          if (shell === "mobile") {
+            useNotesStore.getState().setSection("inbox");
+            useNotesStore.getState().selectInbox({ kind: "note", id: row.id });
+            ui.setMobileTab("notes");
+          } else {
+            ui.setPage("notes");
+            useNotesStore.getState().setSection("inbox");
+            useNotesStore.getState().selectInbox({ kind: "note", id: row.id });
+          }
+        }),
+    };
+  }
+  const label = clipLabel(`筆記「${noteTitle(row)}」`, 22);
+  return {
+    label,
+    open: () =>
+      runAtomicNav(async () => {
+        if (shell === "desktop") useUiStore.getState().setSettingsOpen(false);
+        await jumpNote(row.id);
+      }),
+  };
+}
+
+async function resolveTaggingRef(rowId: string): Promise<SyncTaggingRef | null> {
+  const fromDb = await syncRepo.getTaggingRow(rowId);
+  if (fromDb) return fromDb;
+  // ?mock=1 記憶體模式兜底：掃描 loadIndexSource 比對決定性 taggingId
+  try {
+    const src = await tagRepo.loadIndexSource();
+    for (const g of src.taggings) {
+      const id = await taggingId(g.entityType as TagEntityType, g.entityId, g.tagId);
+      if (id === rowId) {
+        return { entity_type: g.entityType, entity_id: g.entityId, tag_id: g.tagId, deleted_at: null };
+      }
+    }
+  } catch {
+    /* 讀取失敗略過 */
+  }
+  return null;
+}
+
+async function notesSyncRowLabel(
+  tbl: string,
+  rowId: string,
+  shell: "desktop" | "mobile",
+): Promise<SyncRowLabel | null> {
+  if (tbl === "notes") {
+    let row: NoteListItem | null = null;
+    if (rowId === MOCK_FIRST_NOTE) {
+      const notes = await noteRepo.listNotes({ limit: 1 });
+      row = notes[0] ?? (await noteRepo.listInbox())[0] ?? null;
+    } else {
+      row = await noteRepo.getNote(rowId);
+    }
+    if (!row) return null;
+    const desc = describeNoteRow(row, shell);
+    return {
+      label: desc.label,
+      cols: NOTE_SYNC_COLS,
+      open: desc.open,
+      fmt: (col, v) => {
+        if (col === "inbox") return v === 1 || v === true ? "收件匣" : v === 0 || v === false ? "已整理" : null;
+        if (col === "kind") return v === "diary" ? "日記" : v === "note" ? "筆記" : null;
+        return null;
+      },
+    };
+  }
+
+  if (tbl === "tags") {
+    const t = await tagRepo.getTagRow(rowId);
+    if (!t) return null;
+    const out: SyncRowLabel = {
+      label: `#${t.name}`,
+      cols: TAG_SYNC_COLS,
+      ...(t.deleted_at === null
+        ? {
+            open: () =>
+              runAtomicNav(async () => {
+                if (shell === "desktop") useUiStore.getState().setSettingsOpen(false);
+                await useTagStore.getState().openTagPage(t.name_key);
+              }),
+          }
+        : {}),
+    };
+    if (t.renamed_to && t.deleted_at !== null) {
+      const toId = await followRename(t.id, (id) => tagRepo.getTagRow(id));
+      const to = toId ? await tagRepo.getTagRow(toId) : null;
+      if (to) out.note = `已改名為「#${to.name}」，掛在上面的東西跟過去了`;
+    }
+    return out;
+  }
+
+  if (tbl === "taggings" || tbl === "entity_tags") {
+    const g = await resolveTaggingRef(rowId);
+    if (!g) return null;
+    const tag = await tagRepo.getTagRow(g.tag_id);
+    const tagLabel = tag ? `#${tag.name}` : "荷札";
+    let targetLabel: string | null = null;
+    let openTarget: (() => void | Promise<void>) | undefined;
+
+    if (g.entity_type === "node") {
+      const node = await nodeRepo.getNode(g.entity_id).catch(() => null);
+      if (node && node.deleted_at === null) {
+        targetLabel = clipLabel(`${KIND_LABEL[node.kind] ?? "車票"}「${node.name}」`, 16);
+        openTarget = () =>
+          runAtomicNav(async () => {
+            if (shell === "desktop") {
+              useUiStore.getState().setSettingsOpen(false);
+              await jumpToNode(node);
+            } else {
+              await jumpToNodeMobile(node);
+            }
+          });
+      }
+    } else if (g.entity_type === "note") {
+      const note = await noteRepo.getNote(g.entity_id).catch(() => null);
+      if (note) {
+        const desc = describeNoteRow(note, shell);
+        targetLabel = clipLabel(desc.label, 16);
+        openTarget = desc.open;
+      }
+    } else {
+      const spec = lineTagEntities(shell).find((s) => s.type === g.entity_type);
+      if (spec) {
+        const map = await spec.describe([g.entity_id]).catch(() => ({} as Record<string, null>));
+        const d = map[g.entity_id];
+        if (d) {
+          targetLabel = clipLabel(d.label, 16);
+          if (d.open) {
+            const fn = d.open;
+            openTarget = () =>
+              runAtomicNav(() => {
+                if (shell === "desktop") useUiStore.getState().setSettingsOpen(false);
+                fn();
+              });
+          }
+        }
+      }
+    }
+
+    const fallbackTagOpen =
+      tag && tag.deleted_at === null
+        ? () =>
+            runAtomicNav(async () => {
+              if (shell === "desktop") useUiStore.getState().setSettingsOpen(false);
+              await useTagStore.getState().openTagPage(tag.name_key);
+            })
+        : undefined;
+
+    return {
+      label: targetLabel ? `${targetLabel} · ${tagLabel}` : tagLabel,
+      cols: TAGGING_SYNC_COLS,
+      open: g.deleted_at === null ? (openTarget ?? fallbackTagOpen) : fallbackTagOpen,
+    };
+  }
+
+  return SYNC_LABEL_FALLBACK;
+}

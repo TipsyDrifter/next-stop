@@ -4,7 +4,7 @@
 import { useMemo } from "react";
 import type { NodeRow } from "../../domain";
 import { planHint, resolveAimRouteId, type AimAttachLookupNode, type PlanCount, type WeekAimRow } from "../../domain/weekAims";
-import { roundelStyle } from "../common/roundel";
+import { RouteRoundel } from "../common/RouteRoundel";
 import { jumpToNode } from "../common/QuickJump";
 import { jumpToNodeMobile } from "../mobile/routeMapReveal";
 import { useNodeStore } from "../../store/nodeStore";
@@ -68,11 +68,7 @@ export function RouteTag({ place, shell, onGo }: { place: AimPlace; shell: "desk
 
 /** 只有圓牌（寫方針框的 chip、挑選器外的標示） */
 export function RouteMark({ route }: { route: Pick<NodeRow, "code" | "name" | "color"> }) {
-  return (
-    <span className="wa-rd" aria-hidden style={roundelStyle(route.color)}>
-      {route.code ?? route.name.slice(0, 1)}
-    </span>
-  );
+  return <RouteRoundel route={route} size={17} fallback="initial" className="wa-rd" />;
 }
 
 /** 検印小圈（還沒済）／済小章；點了切換。済只給朱（.ns-imp 的印色） */

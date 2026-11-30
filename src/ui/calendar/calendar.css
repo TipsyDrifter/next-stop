@@ -311,7 +311,24 @@
    格內清單原本跟著 .ns-daycell-body 不吃指標（點下去落到點擊面）；要拖得起來就得打開——點一下由 CalendarCell 轉給點擊面，行為不變 */
 /* body 是 static（右上角記號要貼著格），所以清單自己定位、疊到蓋滿整格的點擊面上面，不然按下去落到點擊面、拖不起來 */
 .ns-calendar .cal-cell .items { position: relative; z-index: 1; pointer-events: auto; cursor: pointer; }
-.ns-calendar .cal-cell .items .it { cursor: grab; }
+/* ─── v1.41 回饋 15／16：月視圖多選高亮（.it.is-picked）與右側一日行路開啟格框線（.is-day-open） ─── */
+.ns-calendar .cal-cell.is-day-open {
+  background: var(--sel-bg);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.ns-calendar .cal-cell .items .it {
+  cursor: grab;
+  padding: 1px 4px;
+  margin: 0 -4px;
+  border-radius: var(--radius-ctl);
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft);
+}
+.ns-calendar .cal-cell .items .it.is-picked {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: 500;
+}
 
 /* ─── 第三梯 v1.29：行程表頁首「排時段 ›」一鍵跳轉鈕 ─── */
 .ns-calendar .ns-cal-jump-tt {

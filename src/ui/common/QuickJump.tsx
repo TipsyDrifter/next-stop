@@ -24,7 +24,7 @@ import { useTagStore } from "../../store/tagStore";
 import { runAtomicNav } from "../../store/navHistoryStore";
 import { landOnBoard } from "../board/boardReveal";
 import { todayKey } from "../../lib/date";
-import { roundelStyle } from "./roundel";
+import { RouteRoundel } from "./RouteRoundel";
 import { NodeCrumb } from "./NodeCrumb";
 import { EntityTagPills } from "./TagPills";
 import { lineQuickJumpProviders } from "../../lines/runtime";
@@ -227,17 +227,7 @@ export async function jumpToNode(node: NodeRow) {
 /** 結果列左側徽章：路線＝roundel（路線色圓底＋代碼／圓點）；其餘＝類型徽章（臨時車票虛線「臨」）。手機搜尋共用 */
 export function ResultBadge({ node, done }: { node: NodeRow; done: boolean }) {
   if (node.kind === "route") {
-    // 填色圓牌走淺色階（亮盤深字；換算與理由見 ./roundel）
-    const disc = roundelStyle(node.color);
-    return node.code ? (
-      <span aria-hidden className="roundel" style={disc}>
-        {node.code}
-      </span>
-    ) : (
-      <span aria-hidden className="roundel">
-        <i className="dot" style={{ background: disc.background }} />
-      </span>
-    );
+    return <RouteRoundel route={node} size={23} fallback="dot" className={done ? "is-done" : undefined} />;
   }
   const temp = node.kind === "ticket" && !node.parent_id;
   return (

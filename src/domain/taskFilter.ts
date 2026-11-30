@@ -54,7 +54,10 @@ export interface OccurrenceLike {
 /** repository `listTasks` 的一列：`has_kids`＝底下還有活的子項（這種列不是卡） */
 export type TaskRow = NodeRow & { has_kids?: boolean };
 
-export type TaskNode = Pick<NodeRow, "id" | "kind" | "parent_id" | "route_id" | "status" | "scheduled_on" | "due_on" | "priority" | "updated_at"> & { has_kids?: boolean };
+export type TaskNode = Pick<NodeRow, "id" | "kind" | "parent_id" | "route_id" | "status" | "scheduled_on" | "due_on" | "priority" | "updated_at"> & {
+  scheduled_end?: string | null;
+  has_kids?: boolean;
+};
 
 /** 済了沒：活著的定期券看目前班次（同 routeHead.isRouteNodeDone） */
 export function isTaskDone(node: Pick<NodeRow, "status">, occ: OccurrenceLike | undefined): boolean {
@@ -66,20 +69,45 @@ export function isTaskSettled(node: Pick<NodeRow, "status">, occ: OccurrenceLike
   return isTaskDone(node, occ) || node.status === "paused" || occ?.status === "skipped";
 }
 
-/** 誤點＝過了乘車日還沒有結局（定期券講「這一班」那天；同 OutlineRow 的 schedLate） */
-export function isTaskLate(node: Pick<NodeRow, "status" | "scheduled_on">, occ: OccurrenceLike | undefined, today: string): boolean {
-  const railDate = occ?.due_on ?? node.scheduled_on;
+/** 最後場次日（Last Session Rule）：max(scheduled_end ?? scheduled_on, lastSlotDay) */
+export function taskLastSessionDay(
+  node: Pick<NodeRow, "scheduled_on"> & { scheduled_end?: string | null },
+  lastSlotDay?: string | null,
+): string | null {
+  const base =
+    node.scheduled_on && node.scheduled_end && node.scheduled_end > node.scheduled_on
+      ? node.scheduled_end
+      : node.scheduled_on;
+  if (!base) return lastSlotDay ?? null;
+  if (!lastSlotDay) return base;
+  return lastSlotDay > base ? lastSlotDay : base;
+}
+
+/** 誤點＝過了最後場次日（定期券講「這一班」那天；同 OutlineRow 的 schedLate）還沒有結局 */
+export function isTaskLate(
+  node: Pick<NodeRow, "status" | "scheduled_on"> & { scheduled_end?: string | null },
+  occ: OccurrenceLike | undefined,
+  today: string,
+  lastSlotDay?: string | null,
+): boolean {
+  const railDate = occ?.due_on ?? taskLastSessionDay(node, lastSlotDay);
   return !!railDate && railDate < today && !isTaskSettled(node, occ);
 }
 
 /**
- * 「誤點」條件與排序的口徑：過了乘車日沒結局，加上沒排乘車日而締切已到或已過——單列判定跟路線一覽與今日頁的誤點數（`dayCount.lateCount`）同一把尺。
+ * 「誤點」條件與排序的口徑：過了乘車日（或最後場次日）沒結局，加上沒排乘車日／場次而締切已到或已過——單列判定跟路線一覽與今日頁的誤點數（`dayCount.lateCount`）同一把尺。
  * 那個數字也算有子項的列車與車廂，所以「誤點」條件打開時 `matchTask` 把它們一起收，「誤點 N」點進來才對得上數；其他條件照舊只看葉節點。
  * 票面的延着章照舊只看乘車日（`isTaskLate`，同大綱）。
  */
-export function isTaskOverdue(node: Pick<NodeRow, "status" | "scheduled_on" | "due_on">, occ: OccurrenceLike | undefined, today: string): boolean {
-  if (isTaskLate(node, occ, today)) return true;
-  return !occ && !node.scheduled_on && !!node.due_on && node.due_on <= today && !isTaskSettled(node, occ);
+export function isTaskOverdue(
+  node: Pick<NodeRow, "status" | "scheduled_on" | "due_on"> & { scheduled_end?: string | null },
+  occ: OccurrenceLike | undefined,
+  today: string,
+  lastSlotDay?: string | null,
+): boolean {
+  if (isTaskLate(node, occ, today, lastSlotDay)) return true;
+  const hasScheduled = !!(node.scheduled_on || lastSlotDay);
+  return !occ && !hasScheduled && !!node.due_on && node.due_on <= today && !isTaskSettled(node, occ);
 }
 
 /** 兩個 YYYY-MM-DD 差幾天（b − a）；用 UTC 算，不受日光節約影響 */
@@ -126,10 +154,13 @@ export interface TaskFilterCtx {
   /** 還存在的路線與荷札（指到已刪的條件不參與比對，§3）；省略＝都當存在 */
   aliveRoute?(id: string): boolean;
   aliveTag?(key: string): boolean;
+  /** 額外場次的最後場次日（選填；跨日多場次 Last Session Rule） */
+  lastSlotDayOf?(id: string): string | null;
 }
 
 export function matchTask(node: TaskNode, f: TaskFilter, ctx: TaskFilterCtx): boolean {
   const occ = ctx.occurrences[node.id];
+  const lastSlotDay = ctx.lastSlotDayOf?.(node.id) ?? null;
   const routes = ctx.aliveRoute ? f.routes.filter((r) => r === TEMP_ROUTE || ctx.aliveRoute!(r)) : f.routes;
   const tags = ctx.aliveTag ? f.tags.filter((k) => ctx.aliveTag!(k)) : f.tags;
   const route = routeKeyOf(node, ctx.aliveRoute);
@@ -141,7 +172,7 @@ export function matchTask(node: TaskNode, f: TaskFilter, ctx: TaskFilterCtx): bo
   if (f.status === "open" && isTaskSettled(node, occ)) return false;
   if (f.status === "done" && !isTaskDone(node, occ)) return false;
   if (f.due && !matchDue(f.due, node, occ, ctx.today)) return false;
-  if (f.late && !isTaskOverdue(node, occ, ctx.today)) return false;
+  if (f.late && !isTaskOverdue(node, occ, ctx.today, lastSlotDay)) return false;
   if (f.high && node.priority !== "high") return false;
   return true;
 }
@@ -160,8 +191,12 @@ function byDate(a: string | null, b: string | null): number {
  * 排序：smart＝誤點在前→締切近→乘車日近；其餘照各自的欄；最後都以 id 定序（兩台順序一致）。
  * 比較用位元組序，不用 localeCompare（日期與 id 都是 ASCII，同 nodeOrder 的規矩）。
  */
-export function sortTasks<N extends TaskNode>(nodes: readonly N[], sort: TaskSort, ctx: Pick<TaskFilterCtx, "today" | "occurrences">): N[] {
-  const late = (n: N) => (isTaskOverdue(n, ctx.occurrences[n.id], ctx.today) ? 0 : 1);
+export function sortTasks<N extends TaskNode>(
+  nodes: readonly N[],
+  sort: TaskSort,
+  ctx: Pick<TaskFilterCtx, "today" | "occurrences" | "lastSlotDayOf">,
+): N[] {
+  const late = (n: N) => (isTaskOverdue(n, ctx.occurrences[n.id], ctx.today, ctx.lastSlotDayOf?.(n.id) ?? null) ? 0 : 1);
   const tie = (a: N, b: N) => byDate(a.due_on, b.due_on) || byDate(a.scheduled_on, b.scheduled_on) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return [...nodes].sort((a, b) => {
     switch (sort) {

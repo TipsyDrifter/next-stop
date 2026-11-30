@@ -37,7 +37,6 @@ import { isTaskKind, parseRule, WEEKDAY_LABEL, type NodeRow } from "../../domain
 import {
   compareRangeDrawerRows,
   formatDateRangeBadge,
-  hasDateSpan,
   isFlexibleRangeTicket,
   isMultiDayTicket,
 } from "../../domain/dateRange";
@@ -46,7 +45,6 @@ import { effectiveEstimateMin } from "../../domain/scheduledTime";
 import { aimNumeral, weekOnOf } from "../../domain/weekAims";
 import type { DueEntry, ScheduleEntry } from "../../data";
 import { addDays, isClockPast } from "../../lib/date";
-import { batchSetDate } from "../../store/batchActions";
 import { scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
@@ -58,6 +56,7 @@ import { NodeCrumb } from "../common/NodeCrumb";
 import { PopMenu, rowsOf, type PopMenuItem } from "../common/PopMenu";
 import { PriorityMark } from "../common/PriorityMark";
 import { NO_DEST, QuickAddRow, type QuickDefaults } from "../common/quickadd";
+import { pickClick, wasMarqueeJustEnded } from "../common/selection/desktopSelection";
 import { armOpenOnClick } from "../common/selection/openOnClick";
 import { EntityTagPills } from "../common/TagPills";
 import { moveRunFlow, toggleStopoverFlow } from "../outline/nodeFlows";
@@ -70,7 +69,8 @@ import { AimStamp, RouteTag } from "../weekAims/parts";
 import { useAimView } from "../weekAims/useWeekAims";
 import { WeekAimsEditorHost } from "../weekAims/WeekAimsEditor";
 import "../weekAims/weekAims.css";
-import { canStampRow, dayRowModel, mmdd, type DayRowModel } from "./DayRow";
+import { dayEstimateMinutesWithMultiDay } from "./CalendarDayPanel";
+import { canStampRow, dayRowModel, dropScheduleDragItems, mmdd, parseScheduleDragKey, type DayRowModel } from "./DayRow";
 import { diffCalendarDays, formatEstHours, layoutMultiDayRibbons, type RibbonSegment } from "./multiDayRibbon";
 import { dateOf, useCalendar } from "./useCalendarController";
 import "./week.css";
@@ -99,26 +99,12 @@ function weekDraftDefaults(day: string): QuickDefaults {
   return d;
 }
 
-/** 計算某日未取消之單日／定期票預估總分鐘數 */
-function dayEstimateMinutes(entries: readonly ScheduleEntry[], nodes: Record<string, NodeRow>): number {
-  let sum = 0;
-  for (const e of entries) {
-    if (e.occurrence_status === "skipped") continue;
-    const node = nodes[e.node_id];
-    if (!node || node.status === "paused") continue;
-    if (hasDateSpan(node)) continue;
-    const est = effectiveEstimateMin({
-      estimate_min: node.estimate_min,
-      seated_into: e.seated_into ?? null,
-    });
-    if (est && est > 0) sum += est;
-  }
-  return sum;
-}
+/** 計算某日未取消之單日／定期票／有時刻多日乘車券預估總分鐘數 */
+const dayEstimateMinutes = dayEstimateMinutesWithMultiDay;
 
-function openNodeDetail(nodeId: string): void {
+function openNodeDetail(nodeId: string, runDate: string | null = null): void {
   const ui = useUiStore.getState();
-  ui.select(nodeId);
+  ui.select(nodeId, runDate);
   ui.setPanelOpen(true);
 }
 
@@ -148,6 +134,8 @@ export function WeekGrid({ weekStart, days }: WeekGridProps) {
   const now = useMinuteTick();
   const currentOccurrences = useNodeStore((s) => s.currentOccurrences);
   const firstDow = useUiStore((s) => s.weekStart);
+  const pickedIds = useSelectionStore((s) => (s.scope === "schedule" ? s.ids : null));
+  const pickedSet = useMemo(() => (pickedIds?.length ? new Set(pickedIds) : null), [pickedIds]);
 
   const actions = useMemo(() => makeScheduleActions("desktop"), []);
   const [draftDay, setDraftDay] = useState<string | null>(null);
@@ -268,7 +256,9 @@ export function WeekGrid({ weekStart, days }: WeekGridProps) {
                 today={c.today}
                 now={now}
                 focusable={day === focusDay}
-                selected={c.popTarget?.day === day}
+                selected={c.openDayKey === day}
+                pickedSet={pickedSet}
+                scheduleOrder={c.scheduleOrder}
                 freshKey={freshKey}
                 draftOpen={draftDay === day}
                 onOpenDraft={() => setDraftDay(day)}
@@ -312,7 +302,9 @@ export function WeekGrid({ weekStart, days }: WeekGridProps) {
                 today={c.today}
                 now={now}
                 focusable={day === focusDay}
-                selected={c.popTarget?.day === day}
+                selected={c.openDayKey === day}
+                pickedSet={pickedSet}
+                scheduleOrder={c.scheduleOrder}
                 freshKey={freshKey}
                 draftOpen={draftDay === day}
                 onOpenDraft={() => setDraftDay(day)}
@@ -403,6 +395,8 @@ function WeekRibbonBar({
         const rangeText = seg.node.scheduled_on
           ? formatDateRangeBadge(seg.node.scheduled_on, seg.node.scheduled_end)
           : "";
+        const timePrefix = seg.node.scheduled_time ?? null;
+        const ribbonBadge = timePrefix && rangeText ? `${timePrefix} · ${rangeText}` : (rangeText || timePrefix || "");
         const statusSuffix = seg.done ? "（已済）" : seg.paused ? "（途中下車）" : seg.late ? "（誤點）" : "";
         const style: CssVars = {
           gridColumn: `${seg.startCol + 1} / span ${seg.span}`,
@@ -424,8 +418,8 @@ function WeekRibbonBar({
               seg.late && "is-late",
             )}
             style={style}
-            title={`${seg.node.name}（${rangeText}）${statusSuffix}・點擊開詳情，拖曳可平移日期`}
-            aria-label={`多日行程：${seg.node.name}，${rangeText}${statusSuffix}`}
+            title={`${seg.node.name}${ribbonBadge ? `（${ribbonBadge}）` : ""}${statusSuffix}・點擊開詳情，拖曳可平移日期`}
+            aria-label={`多日行程：${seg.node.name}${ribbonBadge ? `，${ribbonBadge}` : ""}${statusSuffix}`}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
               armOpenOnClick(e, () => openNodeDetail(seg.nodeId));
@@ -443,7 +437,7 @@ function WeekRibbonBar({
               </span>
             )}
             <span className="wk-ribbon-name">{seg.node.name}</span>
-            {rangeText && <span className="wk-ribbon-range">{rangeText}</span>}
+            {ribbonBadge && <span className="wk-ribbon-range">{ribbonBadge}</span>}
             {seg.done && (
               <span className="wk-ribbon-seal" aria-hidden>
                 済
@@ -480,6 +474,8 @@ interface WeekDayCellProps {
   now: number;
   focusable: boolean;
   selected: boolean;
+  pickedSet: ReadonlySet<string> | null;
+  scheduleOrder: readonly string[];
   freshKey: string | null;
   draftOpen: boolean;
   onOpenDraft(): void;
@@ -506,6 +502,8 @@ function WeekDayCell({
   now,
   focusable,
   selected,
+  pickedSet,
+  scheduleOrder,
   freshKey,
   draftOpen,
   onOpenDraft,
@@ -535,47 +533,68 @@ function WeekDayCell({
   const estMin = useMemo(() => dayEstimateMinutes(entries, nodes), [entries, nodes]);
   const estLabel = formatEstHours(estMin);
 
-  // 跨格拖曳改期（useDragReorder；單日票走 batchSetDate，定期券走 moveRunFlow）
+  // 跨格拖曳改期（useDragReorder；單日票與額外場次列走 dropScheduleDragItems，定期券走 moveRunFlow）
   const [cardsEl, setCardsEl] = useState<HTMLDivElement | null>(null);
   useDragReorder({
     root: cardsEl,
-    items: cardRows.map((r) => ({ id: r.entry.node_id })),
+    items: cardRows.map((r) => ({ id: r.key })),
     slots: false,
-    dragIds: (id) => {
+    dragIds: (dragKey) => {
+      const parsed = parseScheduleDragKey(dragKey);
+      const nid = parsed?.nodeId ?? dragKey;
       const sel = useSelectionStore.getState();
-      if (sel.scope !== "schedule" || !sel.ids.includes(id)) return [id];
+      if (sel.scope !== "schedule" || !sel.ids.includes(nid)) return [dragKey];
       const batch = sel.ids.filter((x) => {
-        const n = nodes[x];
-        return !!n && !parseRule(n.repeat_rule);
+        const n = nodes[x] ?? useNodeStore.getState().calendar.nodes[x];
+        return !n || !parseRule(n.repeat_rule);
       });
-      return batch.length > 0 ? batch : [id];
+      if (batch.length === 0) return [dragKey];
+      return batch.map((x) => {
+        if (x === nid) return dragKey;
+        const localRow = cardRows.find((r) => r.entry.node_id === x);
+        return localRow ? localRow.key : x;
+      });
     },
-    canDrag: (id) => {
-      const n = nodes[id];
-      if (!n) return "這一張不能拖";
-      const row = cardRows.find((r) => r.entry.node_id === id);
-      if (!row) return "這一張不能拖";
+    canDrag: (dragKey) => {
+      const row = cardRows.find((r) => r.key === dragKey);
+      if (!row?.node) return "這一張不能拖";
       if (row.done) return "已蓋済的票不能改期——要改先取消済章";
-      if (row.isRepeat) {
+      if (row.isRepeat && !row.entry.slot_plan_id) {
         if (row.skipped) return "運休中的班不能改期——要改先取消運休";
         if (row.isHistory) return HISTORY_MSG;
       }
       return true;
     },
     onRefuse: (_id, why) => useUiStore.getState().showToast({ message: why }, 3500),
-    resolve: (_ids, place) => {
+    resolve: (dragKeys, place) => {
       if (place.kind !== "target" || place.type !== "date") return "拖到某一天的格子上，就改到那一天";
-      if (place.target === day) return "已經是這一天";
       if (place.target < today) return "不能排到過去的日子";
+      if (dragKeys.length === 1 && place.target === day) return "已經是這一天";
+      if (
+        dragKeys.length > 1 &&
+        dragKeys.every((k) => {
+          const p = parseScheduleDragKey(k);
+          if (p) return p.date === place.target;
+          return nodes[k]?.scheduled_on === place.target;
+        })
+      ) {
+        return "已經是這一天";
+      }
       return true;
     },
-    onDrop: (ids, place) => {
+    onDrop: (dragKeys, place) => {
       if (place.kind !== "target" || place.type !== "date") return;
-      if (parseRule(nodes[ids[0]]?.repeat_rule ?? null)) {
-        void moveRunFlow(ids[0], day, place.target);
-      } else {
-        void batchSetDate(ids, place.target, `已改到 ${mdw(place.target)}`);
+      if (dragKeys.length === 1) {
+        const p0 = parseScheduleDragKey(dragKeys[0]);
+        const nid0 = p0?.nodeId ?? dragKeys[0];
+        if (!p0?.slotPlanId && parseRule(nodes[nid0]?.repeat_rule ?? null)) {
+          void moveRunFlow(nid0, day, place.target);
+          return;
+        }
       }
+      void dropScheduleDragItems(dragKeys, place.target, {
+        singleLabel: `已改到 ${mdw(place.target)}`,
+      });
     },
   });
 
@@ -588,7 +607,7 @@ function WeekDayCell({
         isToday && "is-today",
         isPast && "is-past",
         isWeekend && "is-we",
-        selected && "is-on",
+        selected && "is-on is-day-open",
       )}
       data-day={day}
       data-drop-target={day}
@@ -602,8 +621,11 @@ function WeekDayCell({
           className="wk-day-datebtn ns-daycell-hit-wk"
           tabIndex={focusable ? 0 : -1}
           aria-current={isToday ? "date" : undefined}
-          title="點開當日完整清單與排時段"
-          onClick={(e) => onOpenDay(e.currentTarget)}
+          title="點開右側一日行路日頁與排時段"
+          onClick={(e) => {
+            if (wasMarqueeJustEnded()) return;
+            onOpenDay(e.currentTarget);
+          }}
         >
           <span className="wk-day-wd">{WEEKDAY_LABEL[dow]}</span>
           <span className="wk-day-num">{dateText}</span>
@@ -641,6 +663,8 @@ function WeekDayCell({
               row={row}
               today={today}
               now={now}
+              picked={Boolean(row.node && pickedSet?.has(row.node.id))}
+              scheduleOrder={scheduleOrder}
               fresh={freshKey === row.key}
               onStamp={() => onStamp(row)}
               onOpenDefer={(anchor) => onOpenDefer(row, anchor)}
@@ -710,6 +734,8 @@ function WeekTicketCard({
   row,
   today,
   now,
+  picked,
+  scheduleOrder,
   fresh,
   onStamp,
   onOpenDefer,
@@ -718,6 +744,8 @@ function WeekTicketCard({
   row: DayRowModel;
   today: string;
   now: number;
+  picked: boolean;
+  scheduleOrder: readonly string[];
   fresh: boolean;
   onStamp(): void;
   onOpenDefer(anchor: HTMLElement): void;
@@ -727,6 +755,7 @@ function WeekTicketCard({
   const [menuItems, setMenuItems] = useState<PopMenuItem[] | null>(null);
 
   const node = row.node;
+  const rowRunDate = row.isRepeat ? row.entry.date : null;
   const name = row.entry.custom_title || node?.name || "";
   const paused = node?.status === "paused" && !row.done && !row.skipped;
   const settled = row.done || row.skipped || paused;
@@ -745,10 +774,19 @@ function WeekTicketCard({
       if (!node) return [];
       const base = scheduleRowMenu(actions, row, {
         today,
+        picked,
+        order: scheduleOrder,
         openDefer: () => {
           if (anchor) onOpenDefer(anchor);
         },
-      });
+      }).map((it) =>
+        it.key === "panel"
+          ? {
+              ...it,
+              onSelect: () => openNodeDetail(node.id, rowRunDate),
+            }
+          : it,
+      );
       if (row.isHistory || row.done || row.skipped) return base;
       if ((!row.isRepeat || row.isCurrent) && !base.some((it) => it.key === "stopover")) {
         const stopItem: PopMenuItem = {
@@ -763,7 +801,7 @@ function WeekTicketCard({
       }
       return base;
     },
-    [actions, node, onOpenDefer, row, today],
+    [actions, node, onOpenDefer, picked, row, rowRunDate, scheduleOrder, today],
   );
 
   const stampTitle = row.skipped
@@ -808,13 +846,20 @@ function WeekTicketCard({
         row.skipped && "is-skipped",
         paused && "is-paused",
         row.late && !paused && "is-late",
+        picked && "is-picked",
         fresh && "is-fresh",
       )}
       style={{ "--wk-route-c": routeColor } as CssVars}
-      data-drag-id={row.entry.node_id}
+      data-drag-id={row.key}
+      data-marquee-id={row.entry.node_id}
       onMouseDown={(e) => {
-        if (!node || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        armOpenOnClick(e, () => openNodeDetail(node.id));
+        if (!node || e.button !== 0) return;
+        if (pickClick("schedule", node.id, scheduleOrder, e, useUiStore.getState().selectedId)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        armOpenOnClick(e, () => openNodeDetail(node.id, rowRunDate));
       }}
       onContextMenu={
         node

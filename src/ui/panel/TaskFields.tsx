@@ -23,7 +23,7 @@ import {
   NumberField,
   SectionRule,
 } from "./fields";
-import { RepeatSection, TeikiRunRows, applyFareFlow, usePanelRepeat, type PanelRepeat } from "./RepeatRuleEditor";
+import { RepeatSection, TeikiRunRows, TeikiUpcomingRuns, applyFareFlow, usePanelRepeat, type PanelRepeat } from "./RepeatRuleEditor";
 import { LengthField, TimeSpanField } from "./TimeField";
 import { TimeTriggerPill, useExtraSlotsState } from "./ScheduleSummaryRow";
 import { ChildTicketsSection } from "./ChildTicketsSection";
@@ -31,6 +31,7 @@ import { StationFieldRow } from "../board/StationField";
 import { Choice } from "./Choice";
 import { DateChip } from "../common/DateChip";
 import { PopMenu, type PopMenuItem } from "../common/PopMenu";
+import { RouteRoundel } from "../common/RouteRoundel";
 import {
   DesktopSeatPicker,
   canActAsSeatSlot,
@@ -88,7 +89,7 @@ function NameBlock({
   node: NodeRow;
   onRename: (name: string) => void;
   sub?: ReactNode;
-  stub?: { glyph: string; dashed: boolean; label: string; color: string | null };
+  stub?: { glyph: string; dashed: boolean; label: string; color: string | null; route?: NodeRow | null };
   /** 傳入時右上角唯讀角標即時反映重複規則草稿狀態（乘車券／定期券／預留席） */
   repeat?: PanelRepeat;
   summaryPlaceholder?: string;
@@ -133,9 +134,13 @@ function NameBlock({
       </span>
 
       <div className="panel-kind" style={{ color: accent }}>
-        <span aria-hidden className={stub ? (stub.dashed ? "badge dashed" : "badge") : badgeClass(node.kind)}>
-          {stub ? stub.glyph : KIND_GLYPH[node.kind]}
-        </span>
+        {stub?.route ? (
+          <RouteRoundel route={stub.route} size={27} variant="outline" />
+        ) : (
+          <span aria-hidden className={stub ? (stub.dashed ? "badge dashed" : "badge") : badgeClass(node.kind)}>
+            {stub ? stub.glyph : KIND_GLYPH[node.kind]}
+          </span>
+        )}
         <span className="line-name">{stub ? stub.label : KIND_LABEL[node.kind]}</span>
         {serial && <span className="serial">No.{serial}</span>}
       </div>
@@ -691,18 +696,17 @@ function ExecutionScheduleSection({
         <StatusAndStampFields node={node} repeat={repeat} />
 
         {isTeikiMode ? (
-          (usv.railDate || node.due_on) && (
-            <div className="sched-group">
-              {usv.railDate && (
-                <TeikiRunRows
-                  node={node}
-                  railDate={usv.railDate}
-                  locked={usv.stamped || usv.runSuspended || usv.paused}
-                />
-              )}
-              {node.due_on && <DueFieldRow node={node} syncDueTarget={null} />}
-            </div>
-          )
+          <div className="sched-group">
+            {usv.railDate && (
+              <TeikiRunRows
+                node={node}
+                railDate={usv.railDate}
+                locked={usv.stamped || usv.runSuspended || usv.paused}
+              />
+            )}
+            <TeikiUpcomingRuns node={node} railDate={usv.railDate} />
+            {node.due_on && <DueFieldRow node={node} syncDueTarget={null} />}
+          </div>
         ) : (
           <div className="sched-group">
             {seatedOvr && (
@@ -746,7 +750,7 @@ function ExecutionScheduleSection({
               </FieldRow>
             )}
 
-            <FieldRow label="乘車日時" top={timeOpen || (Boolean(node.scheduled_time) && canHaveExtraSlots && !hasExtraSlots && !slotsOpen)}>
+            <FieldRow label="乘車日時" top={timeOpen || (!isFlexRange && canHaveExtraSlots && !hasExtraSlots && !slotsOpen)}>
               <div className="panel-dt-wrap">
                 <div className="panel-dt-bar">
                   <ScheduledChip node={node} onCleared={() => setTimeOpen(false)} />
@@ -780,10 +784,10 @@ function ExecutionScheduleSection({
                   </div>
                 )}
 
-                {!isFlexRange && canHaveExtraSlots && Boolean(node.scheduled_time) && !hasExtraSlots && !slotsOpen && (
+                {!isFlexRange && canHaveExtraSlots && !hasExtraSlots && !slotsOpen && (
                   <div className="panel-add-slot-row">
                     <button type="button" className="linkbtn" onClick={() => setSlotsOpen(true)}>
-                      ＋ 加時段
+                      ＋ 新增場次
                     </button>
                   </div>
                 )}
@@ -1046,6 +1050,7 @@ function TicketPanel({ node }: { node: NodeRow }) {
                 dashed: !tagRoute,
                 label: tagRoute?.name ?? "無路線",
                 color: tagRoute?.color ?? "var(--route-none)",
+                route: tagRoute ?? null,
               }
             : undefined
         }

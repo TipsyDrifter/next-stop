@@ -532,6 +532,48 @@ export function projectionRule(
   return { ...rule, until: rule.until !== null && rule.until < until ? rule.until : until };
 }
 
+export interface UpcomingRunItem {
+  dueOn: string;
+  status: "todo" | "done" | "skipped";
+  isCurrent: boolean;
+}
+
+/**
+ * 固定排程定期券的後續班次投影（v1.41 D-1.41-1：詳情面板「後續班次預排座位表」）。
+ * 內部先走 projectionRule（尊重 count 與 until 上限），從 firstFixedDate 迭代 nextFixedDate，
+ * 合併未來改期班次並標註狀態（todo / done / skipped）與是否為目前班次（isCurrent）。
+ * 若為完成後再算（mode === 'after'），不硬算假日期，回傳空陣列。
+ */
+export function projectUpcomingFixedRuns(
+  rule: RepeatRule,
+  occurrences: readonly OccurrenceSeed[],
+  anchorDateKey: string,
+  limit = 5,
+  dayStartHour = 3,
+): UpcomingRunItem[] {
+  if (rule.mode !== "fixed" || limit <= 0) return [];
+  const cur = currentDue(rule, occurrences, anchorDateKey, dayStartHour);
+  const bounded = projectionRule(rule, occurrences, anchorDateKey, dayStartHour);
+  const skipTargets = settledMoveTargets(rule, occurrences);
+  const statusByDate = new Map<string, OccurrenceStatus>();
+  for (const o of occurrences) statusByDate.set(o.due_on, o.status);
+
+  const out: UpcomingRunItem[] = [];
+  let key = firstFixedDate(bounded, anchorDateKey);
+  for (let i = 0; i < 400 && key !== null && out.length < limit; i++) {
+    const ownStatus = statusByDate.get(key);
+    if (!skipTargets.has(key) || ownStatus !== undefined) {
+      out.push({
+        dueOn: key,
+        status: ownStatus ?? "todo",
+        isCurrent: cur !== null && key === cur,
+      });
+    }
+    key = nextFixedDate(bounded, key);
+  }
+  return out;
+}
+
 // ───────────────────────── 單次改日期（D-主-295）─────────────────────────
 
 /** 這一班原本是哪天（畫面的「原定 M/D」）；沒被改過＝null */

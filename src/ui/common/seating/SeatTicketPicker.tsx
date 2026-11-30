@@ -23,7 +23,7 @@ import { useNodeStore } from "../../../store/nodeStore";
 import { useUiStore } from "../../../store/uiStore";
 import { placeBelow, useOutsideDismiss } from "../anchorPop";
 import { MSheet, MSheetItem } from "../MSheet";
-import { RouteRoundel } from "../MobileAttachPicker";
+import { RouteRoundel } from "../RouteRoundel";
 import { lengthText } from "../quickadd/quickAddModel";
 import {
   canActAsSeatSlot,
@@ -243,7 +243,7 @@ export function DesktopSeatPicker({ slotId, slotName, dueOn, anchor, onClose }: 
                 onMouseEnter={() => setCursor(i)}
                 onClick={() => pick(it.node.id)}
               >
-                {it.route ? <RouteRoundel route={it.route} /> : <span className="ns-ph-tag">臨</span>}
+                <RouteRoundel route={it.route ?? null} size={18} emptyMode="temp" />
                 <span className="nm">{it.node.name}</span>
                 {it.hint && <span className="sub">{it.hint}</span>}
               </button>

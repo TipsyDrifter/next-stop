@@ -15,6 +15,7 @@
  * 時刻的範圍守門（日界線）在這裡（repository 不知道日界線，只驗格式與先後）。
  */
 import { create } from "zustand";
+import { nodeRepo } from "../data";
 import { timetableRepo } from "../data/timetableRepository";
 import { uuid } from "../lib/db";
 import { clockMinutes, clockRange, clockText, todayKey, type ClockText } from "../lib/date";
@@ -24,6 +25,7 @@ import {
   dayRoutineOf,
   isAdhocRow,
   isMaterialized,
+  isSlotRow,
   planApplyRoutine,
   planEnsureMaterialized,
   planFillRoutine,
@@ -38,6 +40,7 @@ import {
   type TimeRoutineRow,
 } from "../domain/timetableRoutine";
 import type { LineReloadContext } from "../lines/types";
+import { useNodeStore } from "./nodeStore";
 import { useTimetableStore } from "./timetableStore";
 import { useUiStore } from "./uiStore";
 
@@ -95,6 +98,8 @@ export interface TimetablePlanState {
   days: Record<string, DayRoutine>;
   /** nodeId → 那張票的第二段起（活著的，day → 開始時刻） */
   slotsByNode: Record<string, TimePlanRow[]>;
+  /** nodeId → 全站存活額外場次的排序日期陣列（供大綱與篩選零 N+1 判讀最後場次日 Last Session Rule） */
+  slotDaysByNode: Record<string, string[]>;
   /** 有一筆寫入正在飛（UI 可以據此暫停拖曳／按鈕） */
   busy: boolean;
   error: string | null;
@@ -173,6 +178,12 @@ function checkRange(s: ClockText, e: ClockText): void {
   const r = clockRange(dayStart());
   if (a === null || b === null || a < r.min || a > r.max || b > r.max + 1) throw new RangeError(TIME_FORMAT_MSG);
   if (!(b > a)) throw new RangeError("結束時間要晚於開始時間");
+}
+
+/** 任務場次（time_plans）起訖守門：支援無時刻純日期場次（s === "" && e === ""）或合法起訖時刻 */
+function checkSlotRange(s: ClockText, e: ClockText): void {
+  if (s === "" && e === "") return;
+  checkRange(s, e);
 }
 
 function checkFutureDay(day: string): void {
@@ -272,6 +283,22 @@ async function refetchNodes(nodeIds: readonly (string | null)[]): Promise<void> 
   }
 }
 
+async function refetchAllSlotDays(): Promise<void> {
+  try {
+    const rows = await timetableRepo.listPlans("0000-01-01", "9999-12-31");
+    const map: Record<string, string[]> = {};
+    for (const r of rows) {
+      if (!isSlotRow(r) || r.deleted_at !== null || !r.node_id) continue;
+      const list = (map[r.node_id] ??= []);
+      if (!list.includes(r.day)) list.push(r.day);
+    }
+    for (const id of Object.keys(map)) map[id]!.sort();
+    useTimetablePlanStore.setState({ slotDaysByNode: map });
+  } catch (e) {
+    console.warn("時刻表：載入場次日期索引失敗", e);
+  }
+}
+
 /**
  * 那一天的列（含已刪）——寫入前一律重讀、不用快取：快取可能還沒收到剛同步下來的列，照舊快取判「沒落地」「找不到這一段」會判錯
  */
@@ -310,6 +337,7 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
   rowsByDay: {},
   days: {},
   slotsByNode: {},
+  slotDaysByNode: {},
   busy: false,
   error: null,
 
@@ -317,6 +345,7 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
     try {
       const routines = await timetableRepo.listRoutines();
       set({ routines, routinesLoaded: true, error: null });
+      await refetchAllSlotDays();
       await fillAndRecompute(Object.keys(get().rowsByDay));
       await get().ensureDay(today());
     } catch (e) {
@@ -367,7 +396,12 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
     const rows = get().rowsByDay[dayKey] ?? [];
     return rows
       .filter((r) => r.node_id !== null && !isAdhocRow(r) && r.deleted_at === null)
-      .sort((a, b) => (a.start_hm < b.start_hm ? -1 : a.start_hm > b.start_hm ? 1 : 0) || (a.id < b.id ? -1 : 1));
+      .sort(
+        (a, b) =>
+          (a.start_hm === "" ? 1 : 0) - (b.start_hm === "" ? 1 : 0) ||
+          (a.start_hm < b.start_hm ? -1 : a.start_hm > b.start_hm ? 1 : 0) ||
+          (a.id < b.id ? -1 : 1),
+      );
   },
 
   adhocsForDay(dayKey) {
@@ -505,31 +539,38 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
     let row: TimePlanRow | null = null;
     const ok = await run(async () => {
       checkFutureDay(day);
-      checkRange(s, e);
+      checkSlotRange(s, e);
       const id = uuid();
       await timetableRepo.insertPlans([{ id, day, start_hm: s, end_hm: e, category_id: null, node_id: nodeId, routine_id: null, label: null }]);
       row = await timetableRepo.getPlan(id);
       await refetchDays([day]);
       if (!(nodeId in get().slotsByNode)) set((cur) => ({ slotsByNode: { ...cur.slotsByNode, [nodeId]: [] } }));
       await refetchNodes([nodeId]);
+      await refetchAllSlotDays();
     });
+    if (ok) void useNodeStore.getState().refresh();
     return ok ? row : null;
   },
 
   async editSlot(id, patch, out) {
-    return run(async () => {
+    const ok = await run(async () => {
       const cur = await timetableRepo.getPlan(id);
       if (!cur || cur.node_id === null) throw new RangeError("找不到這一段");
       if (patch.day !== undefined) checkFutureDay(patch.day);
+      const nextS = patch.s ?? cur.start_hm;
       let e = patch.e;
-      if (patch.keepLength && patch.s !== undefined && e === undefined) {
+      if (nextS === "" && (e === "" || (e === undefined && cur.end_hm === ""))) {
+        e = "";
+      } else if (patch.keepLength && patch.s !== undefined && patch.s !== "" && e === undefined) {
+        const sm = clockMinutes(patch.s);
+        if (sm === null) throw new RangeError(TIME_FORMAT_MSG);
         const s0 = clockMinutes(cur.start_hm);
         const e0 = clockMinutes(cur.end_hm);
-        const sm = clockMinutes(patch.s);
-        if (s0 === null || e0 === null || sm === null) throw new RangeError(TIME_FORMAT_MSG);
-        e = clockText(Math.min(sm + (e0 - s0), clockRange(dayStart()).max + 1)) ?? undefined;
+        const dur = s0 !== null && e0 !== null && e0 > s0 ? e0 - s0 : 60;
+        e = clockText(Math.min(sm + dur, clockRange(dayStart()).max + 1)) ?? undefined;
       }
-      checkRange(patch.s ?? cur.start_hm, e ?? cur.end_hm);
+      const nextE = e ?? cur.end_hm;
+      checkSlotRange(nextS, nextE);
       const p: PlanPatch = {};
       if (patch.day !== undefined) p.day = patch.day;
       if (patch.s !== undefined) p.start_hm = patch.s;
@@ -538,26 +579,35 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
       if (out) out.prev = { s: cur.start_hm, e: cur.end_hm };
       await refetchDays([cur.day, ...(patch.day ? [patch.day] : [])].filter((d) => d in get().rowsByDay));
       await refetchNodes([cur.node_id]);
+      await refetchAllSlotDays();
     });
+    if (ok) void useNodeStore.getState().refresh();
+    return ok;
   },
 
   async deleteSlot(id) {
-    return run(async () => {
+    const ok = await run(async () => {
       const cur = await timetableRepo.getPlan(id);
       if (!cur || cur.node_id === null) throw new RangeError("找不到這一段");
       await timetableRepo.deletePlan(id);
       if (cur.day in get().rowsByDay) await refetchDays([cur.day]);
       await refetchNodes([cur.node_id]);
+      await refetchAllSlotDays();
     });
+    if (ok) void useNodeStore.getState().refresh();
+    return ok;
   },
 
   async restoreSlot(id) {
-    return run(async () => {
+    const ok = await run(async () => {
       await timetableRepo.restorePlan(id);
       const cur = await timetableRepo.getPlan(id);
       if (cur && cur.day in get().rowsByDay) await refetchDays([cur.day]);
       if (cur) await refetchNodes([cur.node_id]);
+      await refetchAllSlotDays();
     });
+    if (ok) void useNodeStore.getState().refresh();
+    return ok;
   },
 
   /* ── v1.29 D-時-191：臨時班次預留時段 ── */
@@ -636,8 +686,9 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
 
   async reload(ctx) {
     if (ctx.wiped) {
-      set({ routines: [], routinesLoaded: false, rowsByDay: {}, days: {}, slotsByNode: {}, error: null });
+      set({ routines: [], routinesLoaded: false, rowsByDay: {}, days: {}, slotsByNode: {}, slotDaysByNode: {}, error: null });
       if (useTimetableStore.getState().ready) await get().load();
+      void useNodeStore.getState().refresh();
       return;
     }
     const routinesChanged = ctx.changed.includes("time_routines");
@@ -648,6 +699,8 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
       if (plansChanged) {
         await refetchDays(Object.keys(get().rowsByDay));
         await refetchNodes(Object.keys(get().slotsByNode));
+        await refetchAllSlotDays();
+        void useNodeStore.getState().refresh();
       } else {
         await fillAndRecompute(Object.keys(get().rowsByDay)); // 範本到了（例如剛還原的那套）⇒ 照樣補齊
       }
@@ -658,6 +711,18 @@ export const useTimetablePlanStore = create<TimetablePlanState>()((set, get) => 
     }
   },
 }));
+
+/** 讓 ?mock=1 記憶體版 NodeRepository 直接從 timetableRepo 讀取存活任務額外場次 */
+nodeRepo.setTaskSlotsProvider?.(async () => {
+  const rows = await timetableRepo.listPlans("0000-01-01", "9999-12-31");
+  return rows.filter((r) => isSlotRow(r) && r.deleted_at === null && r.node_id !== null).map((r) => ({
+    id: r.id,
+    node_id: r.node_id!,
+    day: r.day,
+    start_hm: r.start_hm,
+    end_hm: r.end_hm,
+  }));
+});
 
 /** 範本寫完：重讀範本、重算已載的天（虛擬日的段跟著變；已落地的不變） */
 async function afterRoutineWrite(): Promise<void> {
