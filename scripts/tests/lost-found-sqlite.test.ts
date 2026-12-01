@@ -123,7 +123,7 @@ function rustRegistry(): { columns: Record<string, string[]>; required: Record<s
   return { columns, required };
 }
 const REG = rustRegistry();
-for (const t of ["nodes", "work_logs", "occurrences", "node_time_overrides", "notes", "tags", "taggings", "time_blocks", "time_categories", "tk_entries", "tk_accounts", "tk_categories", "tk_currencies", "tk_budgets", "tk_repeats", "tk_wishes", "tk_templates", "week_aims"]) {
+for (const t of ["nodes", "work_logs", "occurrences", "node_time_overrides", "notes", "tags", "taggings", "time_blocks", "time_categories", "tk_entries", "tk_accounts", "tk_categories", "tk_currencies", "tk_budgets", "tk_repeats", "tk_wishes", "tk_templates", "tk_contracts", "week_aims"]) {
   assert.ok(REG.columns[t]?.length && REG.required[t], `Rust 登記表讀不到 ${t}`);
 }
 
@@ -1202,5 +1202,120 @@ describe("v1.28：時刻表分類、售票口分類與帳戶的最近刪除與�
     assert.ok((await tt.listCategories()).some((c: Any) => c.id === subCat.id), "時刻表分類已撿回");
     assert.ok((await tk.listCategories()).some((c: Any) => c.id === tkCat.id), "售票口分類已撿回");
     assert.ok((await tk.listAccounts()).some((a: Any) => a.id === tkAcc.id), "售票口帳戶已撿回");
+  });
+});
+
+describe("v1.43：售票口金融合約（tk_contracts）最近刪除與雲端快照撿回", () => {
+  test("SQLite 與記憶體版：軟刪金融合約可從最近刪除撿回，亦可從雲端快照連同依賴帳戶撿回", async () => {
+    const h = sqliteHarness();
+    const tk = new SqliteTicketRepository();
+    await tk.ensureStarterRows();
+    const acc = await tk.createAccount({
+      name: "薪轉活存",
+      group: "bank",
+      currency: "TWD",
+      openingMinor: null,
+      occurredOn: "2026-11-01",
+    });
+    const con = await tk.createContract({
+      kind: "loan",
+      name: "青年信貸",
+      currency: "TWD",
+      linkedAccountId: acc.id,
+      principalMinor: 12_000_000,
+      remainingPrincipalMinor: 9_000_000,
+      rateText: "2.1",
+      startOn: "2026-01-10",
+      nextOn: "2026-12-10",
+    });
+    await tk.softDeleteContract(con.id);
+
+    const items = await h.repo.list(Date.now() + 60_000);
+    const conItem = items.find((x: Any) => x.table === "tk_contracts" && x.id === con.id);
+    assert.ok(conItem, "SQLite 失物招領應列出已刪的金融合約");
+    assert.equal(conItem.kind, "tk_contract");
+    assert.equal(conItem.category, "ticket");
+
+    await h.repo.restore(conItem);
+    assert.ok((await tk.listContracts()).some((c: Any) => c.id === con.id), "SQLite 金融合約已撿回");
+
+    // Memory 版軟刪與雲端快照撿回驗證
+    const mem = new MemoryLostFoundRepository({ seed: false });
+    const delIso = new Date(Date.now() - 3_600_000).toISOString();
+    mem.put("tk_currencies", { id: "c-twd", code: "TWD", decimals: 2, is_main: 1, deleted_at: null });
+    mem.put("tk_contracts", {
+      id: "mem-con-1",
+      kind: "deposit",
+      name: "一年期定存",
+      status: "active",
+      currency: "TWD",
+      principal_minor: 5_000_000,
+      remaining_principal_minor: 0,
+      payment_minor: 0,
+      rate_text: "1.75",
+      cycle_months: 12,
+      amortization_kind: "equal_payment",
+      renewal_mode: "return",
+      start_on: "2026-01-01",
+      maturity_on: "2027-01-01",
+      next_on: "2027-01-01",
+      paid_periods: 0,
+      note: "",
+      position: 0,
+      created_at: delIso,
+      updated_at: delIso,
+      deleted_at: delIso,
+    });
+    const memList = await mem.list(Date.now());
+    assert.equal(memList.length, 1);
+    assert.equal(memList[0].kind, "tk_contract");
+    await mem.restore(memList[0]);
+    assert.equal(mem.get("tk_contracts", "mem-con-1")?.deleted_at, null);
+
+    // 雲端快照撿回本機不存在的合約
+    const snap = {
+      exported_at: delIso,
+      schema: 30,
+      tables: {
+        tk_contracts: [
+          {
+            id: "snap-con-2",
+            kind: "insurance",
+            name: "備份裡的年繳保單",
+            status: "active",
+            currency: "TWD",
+            contract_account_id: null,
+            linked_account_id: null,
+            category_id: null,
+            route_id: null,
+            principal_minor: 0,
+            remaining_principal_minor: 0,
+            payment_minor: 2_400_000,
+            rate_text: "",
+            cycle_months: 12,
+            amortization_kind: "equal_payment",
+            renewal_mode: "return",
+            start_on: "2025-12-01",
+            maturity_on: null,
+            next_on: "2026-12-01",
+            payment_day: 1,
+            total_periods: 20,
+            paid_periods: 1,
+            last_settled_on: "2025-12-01",
+            note: "",
+            position: 0,
+            created_at: delIso,
+            updated_at: delIso,
+            deleted_at: null,
+          },
+        ],
+      },
+      columns: { tk_contracts: REG.columns.tk_contracts },
+    };
+    const diff = await mem.diffSnapshot(snap);
+    assert.equal(diff.missing.length, 1);
+    assert.equal(diff.missing[0].kind, "tk_contract");
+    await mem.rescue(snap, diff.missing[0]);
+    assert.equal(mem.get("tk_contracts", "snap-con-2")?.name, "備份裡的年繳保單");
   });
 });

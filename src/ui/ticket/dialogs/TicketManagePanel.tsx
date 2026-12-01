@@ -25,7 +25,9 @@ import { BudgetEditor } from "../plan/BudgetEditor";
 import { RepeatManager } from "../plan/RepeatManager";
 import { MobileBudgetSheet } from "../mobile/plan/MobileBudgetSheet";
 import { MobileRepeatSheet } from "../mobile/plan/MobileRepeatSheet";
+import { ContractManager } from "../contracts/ContractManager";
 import "../ticket-v138.css";
+import "../ticket-contracts.css";
 
 function tabOfDialog(dialog: TicketDialog | null): TicketManageTab {
   if (!dialog) return "categories";
@@ -64,7 +66,7 @@ export function TicketManagePanel({ shell, onDone }: TicketManagePanelProps) {
           value={tab}
           onChange={(next) => openDialog({ kind: "manage", tab: next })}
           size={shell === "desktop" ? "md" : undefined}
-          scroll={shell === "mobile"}
+          scroll
           aria-label="管帳分頁"
           getPanelId={panelId}
         />
@@ -88,6 +90,7 @@ export function TicketManagePanel({ shell, onDone }: TicketManagePanelProps) {
         {tab === "accountOrder" && <AccountOrder onDone={onDone} />}
         {tab === "budgets" && (shell === "mobile" ? <MobileBudgetSheet onDone={onDone} /> : <BudgetEditor onDone={onDone} />)}
         {tab === "repeats" && (shell === "mobile" ? <MobileRepeatSheet onDone={onDone} /> : <RepeatManager onDone={onDone} />)}
+        {tab === "contracts" && <ContractManager shell={shell} onDone={onDone} />}
         {tab === "templates" && <TemplateManager onDone={onDone} />}
         {tab === "currencies" && <CurrencyTable onDone={onDone} />}
       </div>

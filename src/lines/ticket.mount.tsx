@@ -20,9 +20,19 @@ import { MobileTicketOffice, RouteSpendAside } from "../ui/ticket/mobile";
 import { TicketAgent } from "../ui/ticket/TicketAgent";
 import { TICKET_CAPTURE } from "../ui/ticket/capture";
 import { useTicketStore } from "../store/ticketStore";
+import { useNodeStore } from "../store/nodeStore";
+import { useUiStore } from "../store/uiStore";
+import { runAtomicNav } from "../store/navHistoryStore";
 import { ticketRepo } from "../data/ticketRepository";
 import { SYNC_LABEL_FALLBACK } from "../store/syncMergeLabels";
-import { entrySyncLabel, repeatSyncLabel, templateSyncLabel, wishKindSyncLabel, wishSyncLabel } from "./ticketSyncLabel";
+import {
+  contractSyncLabel,
+  entrySyncLabel,
+  repeatSyncLabel,
+  templateSyncLabel,
+  wishKindSyncLabel,
+  wishSyncLabel,
+} from "./ticketSyncLabel";
 import { TICKET_TAG_ENTITIES } from "./ticketTagEntities";
 import { TodayRepeat } from "../ui/ticket/today/TodayRepeat";
 import { ticketReportJump } from "./ticketReport";
@@ -33,7 +43,11 @@ import { ticketReportJump } from "./ticketReport";
  * 帳戶／分類是 #101 整組寫之後補的（沙盒 F-8）：排序競合一次列 N 筆，泛稱「帳戶（74f8）的 position」認不出是哪個。
  * 已刪的查不到＝null（真的不在了）。
  */
-async function ticketSyncRowLabel(tbl: string, rowId: string): Promise<SyncRowLabel | null> {
+async function ticketSyncRowLabel(
+  tbl: string,
+  rowId: string,
+  shell: "desktop" | "mobile",
+): Promise<SyncRowLabel | null> {
   if (tbl === "tk_accounts") {
     const list = await ticketRepo.listAccounts();
     const row = list.find((a) => a.id === rowId);
@@ -60,14 +74,47 @@ async function ticketSyncRowLabel(tbl: string, rowId: string): Promise<SyncRowLa
     const k = (await ticketRepo.listWishKinds()).find((x) => x.id === rowId);
     return k ? wishKindSyncLabel(k) : null;
   }
-  if (tbl !== "tk_entries" && tbl !== "tk_repeats" && tbl !== "tk_wishes" && tbl !== "tk_templates") return SYNC_LABEL_FALLBACK;
+  if (
+    tbl !== "tk_entries" &&
+    tbl !== "tk_repeats" &&
+    tbl !== "tk_wishes" &&
+    tbl !== "tk_templates" &&
+    tbl !== "tk_contracts"
+  ) {
+    return SYNC_LABEL_FALLBACK;
+  }
   const [accounts, categories] = await Promise.all([ticketRepo.listAccounts(), ticketRepo.listCategories()]);
   const acc = new Map(accounts.map((a) => [a.id, a.name]));
   const cat = new Map(categories.map((c) => [c.id, c.name]));
-  const look = { accountName: (id: string) => acc.get(id) ?? null, categoryName: (id: string) => cat.get(id) ?? null };
+  const routeMap = new Map(useNodeStore.getState().routes.map((r) => [r.id, r.name]));
+  const look = {
+    accountName: (id: string) => acc.get(id) ?? null,
+    categoryName: (id: string) => cat.get(id) ?? null,
+    routeName: (id: string) => routeMap.get(id) ?? null,
+  };
   if (tbl === "tk_entries") {
     const e = await ticketRepo.getEntry(rowId);
     return e ? entrySyncLabel(e, look) : null;
+  }
+  if (tbl === "tk_contracts") {
+    const c = await ticketRepo.getContract(rowId);
+    if (!c) return null;
+    const base = contractSyncLabel(c, look);
+    return {
+      ...base,
+      open: () =>
+        (async () => {
+          await useTicketStore.getState().init(shell);
+          runAtomicNav(() => {
+            const ui = useUiStore.getState();
+            if (ui.settingsOpen) ui.setSettingsOpen(false);
+            if (shell === "mobile") ui.setMobileTab("ticket");
+            else ui.setPage("ticket");
+            void useTicketStore.getState().setView("accounts");
+            useTicketStore.getState().focusContract(rowId);
+          });
+        })(),
+    };
   }
   // 售票口④：願望「降噪耳機」、常用票種「午餐」
   if (tbl === "tk_wishes") {

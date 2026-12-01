@@ -26,6 +26,7 @@ import type { CoverSummary } from "../domain/timetable";
 import { bodyWithTag } from "../domain/tags";
 import type { RepeatRow } from "../domain/ticket";
 import { pickUpRepeatCols, shiftDayOf, withSkipped } from "../domain/ticketPlan";
+import { todayKey } from "../lib/date";
 import type { LostFoundRepository, LostRestoreResult, RevertReceipt } from "./lostFoundRepository";
 import { occurrenceId } from "./syncRepository";
 
@@ -140,7 +141,7 @@ export class MemoryLostFoundRepository implements LostFoundRepository {
     const day = shiftDayOf(
       { id: r.id, rule: String(r.rule ?? "") },
       { id: e.id, occurred_on: String(e.occurred_on) },
-      new Date().toISOString().slice(0, 10),
+      todayKey(0),
       // 假資料的帳 id 不是決定性的：認 occurred_on 就好
       () => e.id,
     );
@@ -151,7 +152,7 @@ export class MemoryLostFoundRepository implements LostFoundRepository {
   private repeatCols(r: Row): { next_on: string | null; skipped_days: string } {
     const entries = [...(this.tables.get("tk_entries")?.values() ?? [])];
     const alive = new Set(entries.filter((e) => !e.deleted_at).map((e) => e.id));
-    return pickUpRepeatCols(r as unknown as RepeatRow, entries as never, alive, new Date().toISOString().slice(0, 10));
+    return pickUpRepeatCols(r as unknown as RepeatRow, entries as never, alive, todayKey(0));
   }
 
   /** 假快照：現在的清單再加一筆「快照才有的」＋一筆內容不同的筆記與車票（給撿回畫面看長相） */
@@ -171,6 +172,31 @@ export class MemoryLostFoundRepository implements LostFoundRepository {
           { id: "mock-alive-note", kind: "note", title: null, body: "備份那時寫得很長的一段內文", entry_date: null, noted_at: at, node_id: null, inbox: 0, created_at: at, updated_at: at, deleted_at: null },
         ],
         tk_wishes: [{ id: "mock-snap-wish", name: "備份裡才有的願望", amount_minor: 120000, note: "", category_id: null, position: 0, created_at: at, updated_at: at, deleted_at: null }],
+        tk_contracts: [
+          {
+            id: "mock-snap-contract",
+            kind: "deposit",
+            name: "備份裡才有的定存",
+            status: "active",
+            currency: "TWD",
+            principal_minor: 5_000_000,
+            remaining_principal_minor: 0,
+            payment_minor: 0,
+            rate_text: "1.7",
+            cycle_months: 12,
+            amortization_kind: "equal_payment",
+            renewal_mode: "return",
+            start_on: "2026-01-01",
+            maturity_on: "2027-01-01",
+            next_on: "2027-01-01",
+            paid_periods: 0,
+            note: "",
+            position: 0,
+            created_at: at,
+            updated_at: at,
+            deleted_at: null,
+          },
+        ],
         taggings: [],
         tags: [],
       },
@@ -178,6 +204,35 @@ export class MemoryLostFoundRepository implements LostFoundRepository {
         nodes: nodeCols,
         notes: ["kind", "title", "body", "entry_date", "noted_at", "node_id", "inbox", "created_at", "updated_at", "deleted_at"],
         tk_wishes: ["name", "amount_minor", "note", "category_id", "position", "created_at", "updated_at", "deleted_at"],
+        tk_contracts: [
+          "kind",
+          "name",
+          "status",
+          "currency",
+          "contract_account_id",
+          "linked_account_id",
+          "category_id",
+          "route_id",
+          "principal_minor",
+          "remaining_principal_minor",
+          "payment_minor",
+          "rate_text",
+          "cycle_months",
+          "amortization_kind",
+          "renewal_mode",
+          "start_on",
+          "maturity_on",
+          "next_on",
+          "payment_day",
+          "total_periods",
+          "paid_periods",
+          "last_settled_on",
+          "note",
+          "position",
+          "created_at",
+          "updated_at",
+          "deleted_at",
+        ],
         taggings: ["entity_type", "entity_id", "tag_id", "created_at", "updated_at", "deleted_at"],
         tags: ["name", "name_key", "renamed_to", "created_at", "updated_at", "deleted_at"],
       },
@@ -280,6 +335,28 @@ export class MemoryLostFoundRepository implements LostFoundRepository {
     const budgetCut = ago(13);
     this.put("tk_budgets", { ...base, id: "mock-budget", kind: "category", category_id: "mock-food", month: null, amount_minor: 6000, deleted_at: budgetCut });
     this.put("tk_budgets", { ...base, id: "mock-budget-11", kind: "category", category_id: "mock-food", month: "2026-11", amount_minor: 8000, deleted_at: budgetCut });
+    this.put("tk_contracts", {
+      ...base,
+      id: "mock-contract",
+      kind: "deposit",
+      name: "舊美金半年期定存",
+      status: "settled",
+      currency: "TWD",
+      principal_minor: 60000,
+      remaining_principal_minor: 0,
+      payment_minor: 0,
+      rate_text: "1.6",
+      cycle_months: 6,
+      amortization_kind: "equal_payment",
+      renewal_mode: "return",
+      start_on: "2026-01-01",
+      maturity_on: "2026-07-01",
+      next_on: null,
+      paid_periods: 1,
+      note: "",
+      position: 0,
+      deleted_at: ago(5),
+    });
     this.put("week_aims", { ...base, id: "mock-aim", week_on: ago(7).slice(0, 10), text: "把日文第三課讀完", deleted_at: ago(7) });
   }
 }

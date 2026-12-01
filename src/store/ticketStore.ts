@@ -209,10 +209,20 @@ import {
 import { MAX_INSTALLMENTS, MIN_INSTALLMENTS } from "../domain/ticketInstallment";
 import { creditCardCycleOf, type CreditCardCycleSummary } from "../domain/ticketCardCycle";
 import { findLegacySplitCandidates, type LegacySplitCandidate } from "../domain/ticketSplit";
+import {
+  CONTRACT_KIND_LABEL,
+  type ContractKind,
+  type ContractPatch,
+  type ContractRow,
+  type ContractSettleInput,
+  type ContractSettleReceipt,
+  type NewContractInput,
+} from "../domain/ticketContract";
 import type { RecallItem } from "../domain/recall";
 import { keyOf } from "../domain/tags";
 import { tagRepo } from "../data/tagRepo";
 import { useTagStore } from "./tagStore";
+import { notifyReminderFactsChanged } from "./reminderStore";
 
 export type TicketShell = "desktop" | "mobile";
 
@@ -251,7 +261,11 @@ export type TicketDialog =
   | { kind: "templates" }
   | { kind: "saveTemplate"; entryId: string }
   /* v1.38 3A：舊帳隨筆分流小幫手 */
-  | { kind: "legacySplit" };
+  | { kind: "legacySplit" }
+  /* v1.43 4A：長線金融合約匣（管理頁／編輯器／到期或本息結算預覽窗） */
+  | { kind: "contracts" }
+  | { kind: "contract"; id: string | null; presetKind?: ContractKind }
+  | { kind: "contractSettle"; contractId: string };
 
 /** 向下相容既有六種管理對話框呼叫端：統一正規化為統合「管帳」對話框並定位至對應分籤 */
 export function normalizeTicketDialog(d: TicketDialog): TicketDialog {
@@ -577,6 +591,31 @@ export interface TicketStore {
   applyLegacySplits(updates: readonly { id: string; item: string; note: string }[]): Promise<number>;
   loadAllAliveEntries(): Promise<EntryRow[]>;
   findLegacySplits(): Promise<LegacySplitCandidate[]>;
+
+  /* ═══ v1.43 4A：長線金融合約匣（定存／保單／分期貸款） ═══ */
+  contracts: ContractRow[];
+  focusedContractId: string | null;
+  openContractEditor(id: string | null, presetKind?: ContractKind): void;
+  closeContractEditor(): void;
+  openContractSettle(contractId: string): void;
+  closeContractSettle(): void;
+  createContract(
+    input: NewContractInput & {
+      autoCreateContractAccount?: {
+        name: string;
+        groupKey: "deposit" | "loan" | "insurance";
+        initialBalanceMinor: number;
+      };
+    },
+  ): Promise<ContractRow | null>;
+  updateContract(id: string, patch: ContractPatch): Promise<ContractRow | null>;
+  moveContractTo(id: string, index: number): Promise<void>;
+  reorderContracts(orderedIds: readonly string[]): Promise<void>;
+  archiveContract(id: string): Promise<void>;
+  unarchiveContract(id: string): Promise<void>;
+  deleteContract(id: string): Promise<void>;
+  settleContract(input: ContractSettleInput): Promise<ContractSettleReceipt | null>;
+  focusContract(id: string | null): void;
 }
 
 /** 售票口各處金額是否應顯示為隱私遮罩（開啟遮罩或帳本處於鎖定狀態） */
@@ -658,6 +697,15 @@ export const TK_TEXT = {
   installmentSaved: (periods: number, perText: string) => `已建立 ${periods} 期分期帳（每期約 ${perText}）`,
   installmentDeleted: (count: number) => `已刪除 ${count} 期分期帳`,
   legacySplitsApplied: (count: number) => `已分流整理 ${count} 筆舊帳`,
+  /* v1.43 4A */
+  contractCreated: (kindLabel: string, name: string) => `已建立${kindLabel}「${name}」`,
+  contractUpdated: (name: string) => `已更新合約「${name}」`,
+  contractArchived: "已封存這份合約",
+  contractUnarchived: "已取消封存合約",
+  contractReactivated: "已重新啟用合約",
+  contractDeleted: (name: string) => (name ? `已刪除合約「${name}」` : "已刪除這份合約"),
+  contractSettled: (name: string) => `已入帳「${name}」`,
+  contractSettleUndone: "已復原剛才的合約入帳",
 } as const;
 
 /* ───────── §3.8.3 常數與模組層狀態 ───────── */
@@ -707,6 +755,9 @@ const routeSpendInflight = new Set<string>();
 let repeatBack: TicketDialog | null = null;
 /** v1.32 2B-1a：新增帳戶彈窗從哪裡開的（「管帳 › 帳戶」開的退回該分籤，其餘＝null） */
 let accountBack: TicketDialog | null = null;
+/** v1.43 4A：合約編輯器／結算視窗從哪裡開的（「管帳 › 合約」開的退回該母視窗，帳戶頁開的＝null） */
+let contractBack: TicketDialog | null = null;
+let contractSettleBack: TicketDialog | null = null;
 /** 規則編輯器荷札的讀取世代：每次打開 +1，讀回來時世代不同（已關、又開了別條）就丟掉 */
 let repeatTagGen = 0;
 
@@ -893,6 +944,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     try {
       const r = await serial(fn);
       await serial(() => get().refresh());
+      notifyReminderFactsChanged();
       after?.(r);
       return true;
     } catch (e) {
@@ -1206,10 +1258,15 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     }
   }
 
-  /** 願望＋常用票種（warm 與 refresh 共用；讀不到只 warn、保留舊值——同 loadPlan） */
+  /** 願望＋常用票種＋金融合約（warm 與 refresh 共用；讀不到只 warn、保留舊值——同 loadPlan） */
   async function loadAids(): Promise<void> {
     try {
-      const [wishes, wishKinds, templates] = await Promise.all([ticketRepo.listWishes(), ticketRepo.listWishKinds(), ticketRepo.listTemplates()]);
+      const [wishes, wishKinds, templates, contracts] = await Promise.all([
+        ticketRepo.listWishes(),
+        ticketRepo.listWishKinds(),
+        ticketRepo.listTemplates(),
+        ticketRepo.listContracts(),
+      ]);
       const linked = wishes.filter((w) => w.entry_id !== null).map((w) => w.entry_id as string);
       const entries = linked.length ? await ticketRepo.getEntries(linked) : [];
       // 「實現了沒」看開出的記錄還在不在（壬 D-主-520、521；讀時判斷）
@@ -1219,9 +1276,18 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       const targets = refs.length ? await ticketRepo.getWishTargets(refs) : {};
       const kindById: Record<string, WishKindRow | undefined> = {};
       for (const k of wishKinds) kindById[k.id] = k;
-      set({ wishes, wishKinds, templates, wish: wishView(wishes, byId(entries), targets, kindById) });
+      const focusedId = get().focusedContractId;
+      const keepFocus = focusedId !== null && contracts.some((c) => c.id === focusedId) ? focusedId : null;
+      set({
+        wishes,
+        wishKinds,
+        templates,
+        contracts,
+        focusedContractId: keepFocus,
+        wish: wishView(wishes, byId(entries), targets, kindById),
+      });
     } catch (e) {
-      console.warn("[ticket] 讀願望／常用票種失敗", e);
+      console.warn("[ticket] 讀願望／常用票種／合約失敗", e);
     }
   }
 
@@ -1322,6 +1388,8 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     entriesVersion: 0,
     noteRecall: null,
     templates: [],
+    contracts: [],
+    focusedContractId: null,
     wishes: [],
     wishKinds: [],
     wish: EMPTY_WISH_VIEW,
@@ -1486,12 +1554,14 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         // 第③階段：草稿與預算／規則作廢（實體化不在 reload 裡，在 afterPull，③契約 §3.8）
         repeatBack = null;
         accountBack = null;
+        contractBack = null;
+        contractSettleBack = null;
         repeatTagGen++;
         set({ repeatDraft: null, repeatTags: null, budgets: [], budgetLines: null, overDay: null, repeats: [], repeatBlocked: {} });
-        // 售票口④：願望、常用票種、備註記憶作廢
+        // 售票口④：願望、常用票種、備註記憶、金融合約作廢
         noteUses = null;
         noteGen++;
-        set({ wishes: [], wishKinds: [], templates: [], wish: EMPTY_WISH_VIEW, noteRecall: null });
+        set({ wishes: [], wishKinds: [], templates: [], contracts: [], focusedContractId: null, wish: EMPTY_WISH_VIEW, noteRecall: null });
         warmPromise = null; // 整批換掉：重走 warm（起手三列可能要重種）＋init
         initPromise = null;
         await get().init(lastShell);
@@ -1826,6 +1896,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         // 有定期：起算是記帳日隔天，記帳日在過去就當場補記（同 saveRepeatDraft）；runMaterialize 自己會 refresh
         const filled = res.repeatId ? await runMaterialize() : null;
         await serial(() => get().refresh());
+        notifyReminderFactsChanged();
         if (res.repeatFail) toast(TK_TEXT.repeatFail);
         else if (res.tagFail) toast(TK_TEXT.tagsFail);
         else if (res.wishFail) toast(TK_TEXT.wishFail);
@@ -2167,7 +2238,9 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       const s = get();
       if (!s.privacyMasked) {
         set({ privacyMasked: true, unmaskPromptOpen: false });
-        void settingsRepo.set(KEY_PRIVACY_MASKED, serializePrivacyMasked(true)).catch(() => undefined);
+        void settingsRepo
+          .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(true))
+          .then(() => notifyReminderFactsChanged(), () => undefined);
         return;
       }
       if (s.hasLockPin) {
@@ -2175,7 +2248,9 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         return;
       }
       set({ privacyMasked: false });
-      void settingsRepo.set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false)).catch(() => undefined);
+      void settingsRepo
+        .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false))
+        .then(() => notifyReminderFactsChanged(), () => undefined);
     },
 
     setPrivacyMasked(masked) {
@@ -2184,7 +2259,9 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         return;
       }
       set({ privacyMasked: masked, unmaskPromptOpen: false });
-      void settingsRepo.set(KEY_PRIVACY_MASKED, serializePrivacyMasked(masked)).catch(() => undefined);
+      void settingsRepo
+        .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(masked))
+        .then(() => notifyReminderFactsChanged(), () => undefined);
     },
 
     closeUnmaskPrompt() {
@@ -2199,9 +2276,12 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       if (!verifyPin(pin, lockPinRecord)) return false;
       if (get().unmaskPromptOpen) {
         set({ lockUnlocked: true, unmaskPromptOpen: false, privacyMasked: false });
-        void settingsRepo.set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false)).catch(() => undefined);
+        void settingsRepo
+          .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false))
+          .then(() => notifyReminderFactsChanged(), () => undefined);
       } else {
         set({ lockUnlocked: true });
+        notifyReminderFactsChanged();
       }
       return true;
     },
@@ -2218,6 +2298,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         lockPinRecord = record;
         securityLoaded = true;
         set({ hasLockPin: true, lockUnlocked: true, unmaskPromptOpen: false });
+        notifyReminderFactsChanged();
         toast(hadPin ? TK_TEXT.pinUpdated : TK_TEXT.pinEnabled);
         return true;
       } catch (e) {
@@ -2235,6 +2316,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         await settingsRepo.set(KEY_LOCK_PIN_HASH, "");
         lockPinRecord = null;
         set({ hasLockPin: false, lockUnlocked: true, unmaskPromptOpen: false });
+        notifyReminderFactsChanged();
         toast(TK_TEXT.pinCleared);
         return true;
       } catch (e) {
@@ -2247,6 +2329,8 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       if (!get().hasLockPin) return;
       accountBack = null;
       repeatBack = null;
+      contractBack = null;
+      contractSettleBack = null;
       repeatTagGen++;
       set({
         lockUnlocked: false,
@@ -2258,6 +2342,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         repeatTags: null,
         selectedId: null,
       });
+      notifyReminderFactsChanged();
       toast(TK_TEXT.ledgerLocked);
     },
 
@@ -2272,6 +2357,8 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       } else {
         accountBack = null;
       }
+      if (next.kind !== "contract") contractBack = null;
+      if (next.kind !== "contractSettle") contractSettleBack = null;
       if (cur?.kind === "repeat" && next.kind !== "repeat") {
         repeatBack = null;
         repeatTagGen++;
@@ -2283,6 +2370,8 @@ export const useTicketStore = create<TicketStore>((set, get) => {
 
     closeDialog() {
       accountBack = null;
+      contractBack = null;
+      contractSettleBack = null;
       if (get().dialog?.kind === "repeat") {
         repeatBack = null;
         repeatTagGen++;
@@ -3247,6 +3336,154 @@ export const useTicketStore = create<TicketStore>((set, get) => {
 
     async moveCategoryTo(id, index) {
       await write(() => ticketRepo.moveCategoryTo(id, index));
+    },
+
+    /* ───────── 長線金融合約匣（v1.43 · 4A） ───────── */
+
+    openContractEditor(id, presetKind) {
+      const cur = get().dialog;
+      contractBack =
+        cur && (cur.kind === "contracts" || (cur.kind === "manage" && (cur.tab ?? "categories") === "contracts"))
+          ? { kind: "manage", tab: "contracts" }
+          : null;
+      set({ dialog: { kind: "contract", id, presetKind } });
+    },
+
+    closeContractEditor() {
+      const back = contractBack;
+      contractBack = null;
+      set({ dialog: back });
+    },
+
+    openContractSettle(contractId) {
+      const cur = get().dialog;
+      contractSettleBack =
+        cur && (cur.kind === "contracts" || (cur.kind === "manage" && (cur.tab ?? "categories") === "contracts"))
+          ? { kind: "manage", tab: "contracts" }
+          : null;
+      set({ dialog: { kind: "contractSettle", contractId } });
+    },
+
+    closeContractSettle() {
+      const back = contractSettleBack;
+      contractSettleBack = null;
+      set({ dialog: back });
+    },
+
+    async createContract(input) {
+      try {
+        const { autoCreateContractAccount, ...contractInput } = input;
+        const row = await serial(async () => {
+          let createdAccountId: string | null = null;
+          if (autoCreateContractAccount) {
+            const rawInit = Math.trunc(autoCreateContractAccount.initialBalanceMinor);
+            const openingMinor =
+              rawInit === 0
+                ? null
+                : autoCreateContractAccount.groupKey === "loan"
+                  ? -Math.abs(rawInit)
+                  : Math.abs(rawInit);
+            const acc = await ticketRepo.createAccount({
+              name: autoCreateContractAccount.name.trim() || contractInput.name.trim(),
+              group: autoCreateContractAccount.groupKey,
+              currency: contractInput.currency,
+              openingMinor,
+              occurredOn: contractInput.startOn || today(),
+            });
+            createdAccountId = acc.id;
+          }
+          try {
+            return await ticketRepo.createContract({
+              ...contractInput,
+              contractAccountId: createdAccountId ?? contractInput.contractAccountId ?? null,
+            });
+          } catch (err) {
+            if (createdAccountId) {
+              await ticketRepo.deleteAccount(createdAccountId).catch(() => undefined);
+            }
+            throw err;
+          }
+        });
+        await serial(() => get().refresh());
+        notifyReminderFactsChanged();
+        if (get().dialog?.kind === "contract") get().closeContractEditor();
+        toast(TK_TEXT.contractCreated(CONTRACT_KIND_LABEL[row.kind], row.name));
+        return row;
+      } catch (e) {
+        failToast(e);
+        return null;
+      }
+    },
+
+    async updateContract(id, patch) {
+      try {
+        const row = await serial(() => ticketRepo.updateContract(id, patch));
+        await serial(() => get().refresh());
+        notifyReminderFactsChanged();
+        if (get().dialog?.kind === "contract") get().closeContractEditor();
+        toast(TK_TEXT.contractUpdated(row.name));
+        return row;
+      } catch (e) {
+        failToast(e);
+        return null;
+      }
+    },
+
+    async moveContractTo(id, index) {
+      await write(() => ticketRepo.moveContractTo(id, index));
+    },
+
+    async reorderContracts(orderedIds) {
+      await write(() => ticketRepo.reorderContracts(orderedIds));
+    },
+
+    async archiveContract(id) {
+      await write(
+        () => ticketRepo.updateContract(id, { status: "archived" }),
+        () => toast(TK_TEXT.contractArchived),
+      );
+    },
+
+    async unarchiveContract(id) {
+      const wasSettled = get().contracts.find((c) => c.id === id)?.status === "settled";
+      await write(
+        () => ticketRepo.updateContract(id, { status: "active" }),
+        () => toast(wasSettled ? TK_TEXT.contractReactivated : TK_TEXT.contractUnarchived),
+      );
+    },
+
+    async deleteContract(id) {
+      const targetName = get().contracts.find((c) => c.id === id)?.name ?? "";
+      await write(
+        () => ticketRepo.softDeleteContract(id),
+        () =>
+          toast(TK_TEXT.contractDeleted(targetName), TK_TEXT.undo, () => {
+            void write(() => ticketRepo.restoreContract(id));
+          }),
+      );
+    },
+
+    async settleContract(input) {
+      try {
+        const receipt = await serial(() => ticketRepo.settleContract(input));
+        await serial(() => get().refresh());
+        notifyReminderFactsChanged();
+        if (get().dialog?.kind === "contractSettle") get().closeContractSettle();
+        toast(TK_TEXT.contractSettled(receipt.updatedContract.name), TK_TEXT.undo, () => {
+          void write(
+            () => ticketRepo.undoContractSettle(receipt),
+            () => toast(TK_TEXT.contractSettleUndone),
+          );
+        });
+        return receipt;
+      } catch (e) {
+        failToast(e);
+        return null;
+      }
+    },
+
+    focusContract(id) {
+      set({ focusedContractId: id });
     },
   };
 });

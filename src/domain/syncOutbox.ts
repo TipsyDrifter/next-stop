@@ -235,6 +235,32 @@ export const OUTBOX_FALLBACK_COLS: Readonly<Record<string, Readonly<Record<strin
     route_id: "路線",
     position: "順序",
   },
+  tk_contracts: {
+    kind: "合約類型",
+    name: "名稱",
+    status: "狀態",
+    currency: "幣別",
+    contract_account_id: "合約帳戶",
+    linked_account_id: "連動收付帳戶",
+    category_id: "分類",
+    route_id: "路線",
+    principal_minor: "本金",
+    remaining_principal_minor: "剩餘本金",
+    payment_minor: "每期金額",
+    rate_text: "年利率",
+    cycle_months: "繳納／計息週期",
+    amortization_kind: "攤還方式",
+    renewal_mode: "續存方式",
+    start_on: "起算日",
+    maturity_on: "到期日",
+    next_on: "下次到期／扣款日",
+    payment_day: "每月扣款日",
+    total_periods: "總期數",
+    paid_periods: "已繳期數",
+    last_settled_on: "上次入帳日",
+    note: "備註",
+    position: "順序",
+  },
   wr_kinds: {
     name: "名稱",
     action: "發車動作",
@@ -428,6 +454,18 @@ function extractFallbackMeta(
   if (tbl === "tk_entries" || tbl === "tk_repeats") {
     const item = asNonEmptyStr(mergedPayload.item) ?? firstCleanLine(asNonEmptyStr(mergedPayload.note));
     return { name: item, prefix: tbl === "tk_entries" ? "帳目" : "定期帳" };
+  }
+  if (tbl === "tk_contracts") {
+    const kind = asNonEmptyStr(mergedPayload.kind);
+    const prefix =
+      kind === "deposit"
+        ? "定存"
+        : kind === "insurance"
+          ? "保單"
+          : kind === "loan"
+            ? "貸款"
+            : "金融合約";
+    return { name: asNonEmptyStr(mergedPayload.name), prefix };
   }
   if (tbl === "week_aims") {
     return { name: firstCleanLine(asNonEmptyStr(mergedPayload.text)), prefix: "方針" };

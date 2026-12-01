@@ -9,6 +9,18 @@
  */
 import { ruleValueText } from "../domain/repeat.ts";
 import { WISH_ACTION_LABEL } from "../domain/ticket.ts";
+import {
+  AMORTIZATION_KIND_LABEL,
+  CONTRACT_KIND_LABEL,
+  CONTRACT_STATUS_LABEL,
+  DEPOSIT_RENEWAL_LABEL,
+  cycleMonthsLabel,
+  type AmortizationKind,
+  type ContractKind,
+  type ContractRow,
+  type ContractStatus,
+  type DepositRenewalMode,
+} from "../domain/ticketContract.ts";
 import type { EntryRow, RepeatRow, TemplateRow, WishAction, WishKindRow, WishRow } from "../domain/ticket.ts";
 import type { SyncRowLabel } from "./types.ts";
 
@@ -18,6 +30,8 @@ export interface TicketLabelLookup {
   categoryName(id: string): string | null;
   /** 候車室種類名（wr_kinds；壬 0019）。沒注入或查不到＝印「？」 */
   wishKindName?(id: string): string | null;
+  /** 路線名（routes；v1.43 合約反查用） */
+  routeName?(id: string): string | null;
 }
 
 /** 帳目的欄名 */
@@ -242,6 +256,79 @@ export function templateSyncLabel(row: Pick<TemplateRow, "name">, look: TicketLa
         case "category_id":
           if (v === null || v === undefined) return "（沒選）";
           return typeof v === "string" ? (look.categoryName(v) ?? "已刪除的分類") : null;
+        default:
+          return null;
+      }
+    },
+  };
+}
+
+/* ── v1.43 · 4A：長線金融合約（定存／保單／貸款） ── */
+
+export const CONTRACT_COLS: Readonly<Record<string, string>> = {
+  kind: "合約類型",
+  name: "名稱",
+  status: "狀態",
+  currency: "幣別",
+  contract_account_id: "合約帳戶",
+  linked_account_id: "連動收付帳戶",
+  category_id: "分類",
+  route_id: "路線",
+  principal_minor: "本金",
+  remaining_principal_minor: "剩餘本金",
+  payment_minor: "每期金額",
+  rate_text: "年利率",
+  cycle_months: "繳納／計息週期",
+  amortization_kind: "攤還方式",
+  renewal_mode: "續存方式",
+  start_on: "起算日",
+  maturity_on: "到期日",
+  next_on: "下次到期／扣款日",
+  payment_day: "每月扣款日",
+  total_periods: "總期數",
+  paid_periods: "已繳期數",
+  last_settled_on: "上次入帳日",
+  note: "備註",
+  position: "順序",
+};
+
+/** 定存「台銀一年期定存」／保單「醫療險」／貸款「青年信貸」 */
+export function contractSyncLabel(
+  row: Pick<ContractRow, "kind" | "name">,
+  look: TicketLabelLookup,
+): SyncRowLabel {
+  const prefix = CONTRACT_KIND_LABEL[row.kind] ?? "合約";
+  return {
+    label: `${prefix}「${row.name.trim() || "沒有名字"}」`,
+    cols: CONTRACT_COLS,
+    fmt: (col, v) => {
+      switch (col) {
+        case "kind":
+          return typeof v === "string" ? (CONTRACT_KIND_LABEL[v as ContractKind] ?? v) : null;
+        case "status":
+          return typeof v === "string" ? (CONTRACT_STATUS_LABEL[v as ContractStatus] ?? v) : null;
+        case "contract_account_id":
+        case "linked_account_id":
+          if (v === null || v === undefined) return "（未綁定）";
+          return typeof v === "string" ? (look.accountName(v) ?? "已刪除的帳戶") : null;
+        case "category_id":
+          if (v === null || v === undefined) return "（沒選）";
+          return typeof v === "string" ? (look.categoryName(v) ?? "已刪除的分類") : null;
+        case "route_id":
+          if (v === null || v === undefined) return "（沒掛路線）";
+          return typeof v === "string" ? (look.routeName?.(v) ?? "已刪除的路線") : null;
+        case "amortization_kind":
+          return typeof v === "string" ? (AMORTIZATION_KIND_LABEL[v as AmortizationKind] ?? v) : null;
+        case "renewal_mode":
+          return typeof v === "string" ? (DEPOSIT_RENEWAL_LABEL[v as DepositRenewalMode] ?? v) : null;
+        case "cycle_months":
+          return typeof v === "number" ? cycleMonthsLabel(v) : null;
+        case "rate_text":
+          return typeof v === "string" ? (v.trim() ? `${v.trim()}%` : "（未填）") : null;
+        case "maturity_on":
+        case "next_on":
+        case "last_settled_on":
+          return v === null || v === undefined ? "（無）" : md(v);
         default:
           return null;
       }

@@ -219,6 +219,10 @@ function stepUpHierarchyFallback(): boolean {
         tk.openDialog({ kind: "manage", tab: "repeats" });
       } else if (tk.dialog.kind === "newAccount") {
         tk.closeAccountDialog();
+      } else if (tk.dialog.kind === "contract") {
+        tk.closeContractEditor();
+      } else if (tk.dialog.kind === "contractSettle") {
+        tk.closeContractSettle();
       } else {
         tk.closeDialog();
       }
@@ -397,6 +401,18 @@ function applyNavSnapshot(snap: NavSnapshot): void {
             if (snap.ticketDialog.kind === "repeat") {
               if (tk.dialog?.kind !== "repeat" || tk.dialog.id !== snap.ticketDialog.id) {
                 tk.openRepeatEditor(snap.ticketDialog.id, snap.ticketDialog.seed);
+              }
+            } else if (snap.ticketDialog.kind === "contract") {
+              if (
+                tk.dialog?.kind !== "contract" ||
+                tk.dialog.id !== snap.ticketDialog.id ||
+                tk.dialog.presetKind !== snap.ticketDialog.presetKind
+              ) {
+                tk.openContractEditor(snap.ticketDialog.id, snap.ticketDialog.presetKind);
+              }
+            } else if (snap.ticketDialog.kind === "contractSettle") {
+              if (tk.dialog?.kind !== "contractSettle" || tk.dialog.contractId !== snap.ticketDialog.contractId) {
+                tk.openContractSettle(snap.ticketDialog.contractId);
               }
             } else {
               tk.openDialog(snap.ticketDialog);

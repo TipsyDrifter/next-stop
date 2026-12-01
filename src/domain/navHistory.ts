@@ -115,11 +115,16 @@ export function ticketDialogKey(dialog: TicketDialog): string {
     case "accountOrder":
     case "budgets":
     case "repeats":
+    case "contracts":
     case "templates":
     case "currencies":
       return `tkDialog:manage:${dialog.kind}`;
     case "repeat":
       return `tkDialog:repeat:${dialog.id ?? "new"}`;
+    case "contract":
+      return `tkDialog:contract:${dialog.id ?? "new"}:${dialog.presetKind ?? ""}`;
+    case "contractSettle":
+      return `tkDialog:contractSettle:${dialog.contractId}`;
     case "saveTemplate":
       return `tkDialog:saveTemplate:${dialog.entryId}`;
     default:

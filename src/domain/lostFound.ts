@@ -46,7 +46,8 @@ export type LostKindKey =
   | "tk_template"
   | "tk_budget"
   | "tk_category"
-  | "tk_account";
+  | "tk_account"
+  | "tk_contract";
 
 /** 一列資料（資料庫或快照 JSON 來的；欄位依表而異） */
 export type LostRow = { id: string; deleted_at?: string | null; [col: string]: unknown };
@@ -270,6 +271,8 @@ const NODE_CHILDREN: readonly LostChildTable[] = [
 
 const DEP_ACCOUNT: LostDep = { col: "account_id", table: "tk_accounts" };
 const DEP_TO_ACCOUNT: LostDep = { col: "to_account_id", table: "tk_accounts" };
+const DEP_CONTRACT_ACCOUNT: LostDep = { col: "contract_account_id", table: "tk_accounts" };
+const DEP_LINKED_ACCOUNT: LostDep = { col: "linked_account_id", table: "tk_accounts" };
 const DEP_TK_CATEGORY: LostDep = { col: "category_id", table: "tk_categories" };
 const DEP_CURRENCY: LostDep = { col: "currency", table: "tk_currencies", by: "code" };
 
@@ -488,6 +491,29 @@ export const LOST_KINDS: readonly LostKindDef[] = [
     tagTypes: [],
     children: [],
     requires: [DEP_CURRENCY],
+  },
+  {
+    key: "tk_contract",
+    table: "tk_contracts",
+    category: "ticket",
+    label: "金融合約",
+    title: (r) => text(r.name) ?? "（沒有名字）",
+    detail: (r, names) => {
+      const kindWord =
+        r.kind === "deposit" ? "定存" : r.kind === "insurance" ? "保單" : r.kind === "loan" ? "貸款" : "合約";
+      const amt =
+        r.kind === "insurance"
+          ? r.payment_minor
+          : r.kind === "loan"
+            ? (typeof r.remaining_principal_minor === "number" && r.remaining_principal_minor > 0
+                ? r.remaining_principal_minor
+                : r.principal_minor)
+            : r.principal_minor;
+      return joinParts(kindWord, amountText(amt, r.currency, names));
+    },
+    tagTypes: [],
+    children: [],
+    requires: [DEP_CONTRACT_ACCOUNT, DEP_LINKED_ACCOUNT, DEP_TK_CATEGORY, DEP_CURRENCY],
   },
 ];
 

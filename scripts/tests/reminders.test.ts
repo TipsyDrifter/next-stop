@@ -354,8 +354,13 @@ describe("帳本、最近、點開的字串", () => {
 
   test("target 字串往返；看不懂回 null", () => {
     assert.deepEqual(parseTarget('{"kind":"node","id":"a"}'), { kind: "node", id: "a" });
+    assert.deepEqual(parseTarget('{"kind":"ticketContract","contractId":"c1"}'), {
+      kind: "ticketContract",
+      contractId: "c1",
+    });
     assert.deepEqual(parseTarget('{"kind":"today"}'), { kind: "today" });
     assert.equal(parseTarget('{"kind":"node"}'), null);
+    assert.equal(parseTarget('{"kind":"ticketContract"}'), null);
     assert.equal(parseTarget('{"kind":"x"}'), null);
     assert.equal(parseTarget("壞"), null);
     assert.equal(parseTarget(null), null);

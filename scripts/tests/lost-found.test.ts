@@ -164,15 +164,42 @@ describe("groupDeleted：一刀一列", () => {
     assert.equal(b.detail, "臨時車票");
   });
 
-  test("登記表涵蓋 §2.1 全部種類", () => {
+  test("登記表涵蓋 §2.1 全部種類（含金融合約 tk_contract）", () => {
     assert.deepEqual(
       LOST_KINDS.map((k) => k.key).sort(),
       [
         "branch", "car", "diary", "ideal_card", "ideal_reflection", "line", "note", "route", "station",
-        "tag", "ticket", "tk_account", "tk_budget", "tk_category", "tk_entry", "tk_repeat", "tk_template", "tk_wish",
+        "tag", "ticket", "tk_account", "tk_budget", "tk_category", "tk_contract", "tk_entry", "tk_repeat", "tk_template", "tk_wish",
         "time_block", "time_category", "time_goal", "time_routine", "train", "week_aim",
       ].sort(),
     );
+  });
+
+  test("金融合約 tk_contracts 進入最近刪除並顯示類型與金額", () => {
+    const names = namesFromTables({
+      tk_currencies: [{ id: "cur-twd", code: "TWD", decimals: 2, is_main: 1 }],
+    });
+    const items = groupDeleted(
+      {
+        tk_contracts: [
+          {
+            id: "c1",
+            kind: "deposit",
+            name: "台銀一年期定存",
+            currency: "TWD",
+            principal_minor: 10_000_000,
+            deleted_at: T1,
+          },
+        ],
+      },
+      NOW,
+      names,
+    );
+    assert.equal(items.length, 1);
+    assert.equal(items[0].kind, "tk_contract");
+    assert.equal(items[0].category, "ticket");
+    assert.equal(items[0].title, "台銀一年期定存");
+    assert.equal(items[0].detail, "定存・100,000");
   });
 });
 

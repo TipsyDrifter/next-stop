@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  CONTRACT_DUE_DAYS_OPTIONS,
   DEFAULT_REMINDER_SETTINGS,
   activeGentleReviews,
   buildReminderPlan,
@@ -30,6 +31,8 @@ const ALL_OFF: ReminderSettings = {
   stationSoon: false,
   routine: false,
   repeat: false,
+  ticketCardDueOn: false,
+  ticketContractDueOn: false,
   sync: false,
   backup: false,
 };
@@ -184,5 +187,73 @@ describe("G6 溫柔回顧提示、車站預計到站前提醒與「本期已知�
       stationId: "st1",
       routeId: null,
     });
+  });
+});
+
+describe("v1.43 售票口長線金融合約提醒（雙去重鍵 soon / day、隱私遮罩與結算後自動靜音）", () => {
+  test("提前視窗與當日早上採用雙去重鍵，入帳推進 next_on 或轉 settled 後自動靜音", () => {
+    assert.deepEqual(CONTRACT_DUE_DAYS_OPTIONS, [1, 3, 7, 14]);
+    assert.equal(DEFAULT_REMINDER_SETTINGS.ticketContractDueOn, true);
+    assert.equal(DEFAULT_REMINDER_SETTINGS.ticketContractDueDays, 7);
+
+    const parsed = parseReminderSettings(JSON.stringify({ ticketContractDueOn: true, ticketContractDueDays: 14 }));
+    assert.equal(parsed.ticketContractDueDays, 14);
+
+    // 1. 提前 5 天進入視窗（2026-12-05，合約於 2026-12-10 扣款）
+    const nowSoon = clockInstant("2026-12-05", "09:00")!;
+    const factsSoon: ReminderFacts = {
+      ...makeFacts("2026-12-05"),
+      contractDues: [
+        {
+          contractId: "c-loan",
+          contractKind: "loan",
+          name: "青年信貸",
+          status: "active",
+          eventOn: "2026-12-10",
+          amountText: "NT$ ****", // 隱私遮罩開啟時的格式
+        },
+      ],
+    };
+    const settingsOn = { ...ALL_OFF, ticketContractDueOn: true, ticketContractDueDays: 7 };
+    const plan1 = buildReminderPlan(factsSoon, settingsOn, {}, nowSoon);
+    assert.equal(plan1.length, 1);
+    assert.equal(plan1[0].kind, "ticket-contract-due");
+    assert.equal(plan1[0].key, "ticket-contract-soon:c-loan:2026-12-10");
+    assert.ok(plan1[0].body.includes("NT$ ****"));
+    assert.deepEqual(plan1[0].target, { kind: "ticketContract", contractId: "c-loan" });
+    assert.deepEqual(
+      parseTarget(JSON.stringify(plan1[0].target)),
+      { kind: "ticketContract", contractId: "c-loan" },
+    );
+
+    // 2. 提前提醒響過後（sent 已有 soon），隔天仍在提前視窗內不重複吵人
+    const sentAfterSoon = { "ticket-contract-soon:c-loan:2026-12-10": nowSoon };
+    const nowNextDay = clockInstant("2026-12-06", "09:00")!;
+    const plan2 = buildReminderPlan({ ...factsSoon, today: "2026-12-06" }, settingsOn, sentAfterSoon, nowNextDay);
+    assert.equal(plan2.length, 0);
+
+    // 3. 到了扣款當天（2026-12-10）早上尚未入帳 ⇒ 走當日鍵 ticket-contract-day 貼心再提醒一次！
+    const nowDueDay = clockInstant("2026-12-10", "09:00")!;
+    const plan3 = buildReminderPlan({ ...factsSoon, today: "2026-12-10" }, settingsOn, sentAfterSoon, nowDueDay);
+    assert.equal(plan3.length, 1);
+    assert.equal(plan3[0].key, "ticket-contract-day:c-loan:2026-12-10");
+    assert.ok(plan3[0].title.includes("今日貸款繳款"));
+
+    // 4. 一旦使用者入帳結算（next_on 推進至下個月 2027-01-10 或轉 settled）⇒ 立刻自動靜音！
+    const factsSettled: ReminderFacts = {
+      ...makeFacts("2026-12-10"),
+      contractDues: [
+        {
+          contractId: "c-loan",
+          contractKind: "loan",
+          name: "青年信貸",
+          status: "active",
+          eventOn: "2027-01-10",
+          amountText: "NT$ ****",
+        },
+      ],
+    };
+    const plan4 = buildReminderPlan(factsSettled, settingsOn, sentAfterSoon, nowDueDay);
+    assert.equal(plan4.length, 0);
   });
 });

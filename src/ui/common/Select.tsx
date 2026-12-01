@@ -23,6 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useBackLayer } from "../mobile/backStack";
 import { placeBelow, useOutsideDismiss } from "./anchorPop";
 
 export interface SelectOption {
@@ -126,6 +127,7 @@ export function Select({
     setOpen(false);
   }, []);
 
+  useBackLayer(`select.${listId}`, open, close, "dialog");
   useOutsideDismiss(popRef, close, btnRef.current);
 
   const place = useCallback(() => {

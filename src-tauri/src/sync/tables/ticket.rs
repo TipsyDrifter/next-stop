@@ -168,6 +168,38 @@ const TK_TEMPLATES_COLS: &[(&str, bool)] = &[
     ("deleted_at", false),
 ];
 
+/// tk_contracts 的「主人資料」欄（v1.43 · 4A，0030）：定存／保單／分期貸款長線金融合約。
+/// 業務帳戶欄位命名為 contract_account_id 與 linked_account_id，不設外鍵以防亂序同步裁剪。
+const TK_CONTRACTS_COLS: &[(&str, bool)] = &[
+    ("kind", false),
+    ("name", false),
+    ("status", false),
+    ("currency", false),
+    ("contract_account_id", false),
+    ("linked_account_id", false),
+    ("category_id", false),
+    ("route_id", false),
+    ("principal_minor", true),
+    ("remaining_principal_minor", true),
+    ("payment_minor", true),
+    ("rate_text", false),
+    ("cycle_months", true),
+    ("amortization_kind", false),
+    ("renewal_mode", false),
+    ("start_on", false),
+    ("maturity_on", false),
+    ("next_on", false),
+    ("payment_day", true),
+    ("total_periods", true),
+    ("paid_periods", true),
+    ("last_settled_on", false),
+    ("note", false),
+    ("position", true),
+    ("created_at", false),
+    ("updated_at", false),
+    ("deleted_at", false),
+];
+
 /// 起手列不算「這台有沒有資料」（契約 0-16）：每台都會自動種 TWD 與收／支兩個「未分類」。
 /// id 與 `src/domain/ticket.ts` 的 `CURRENCY_TWD_ID`／`UNCAT_INCOME_ID`／`UNCAT_EXPENSE_ID` 逐字相同（`scripts/tests/ticket-logic.test.ts` 對帳）。
 const TK_CURRENCIES_ALIVE: &str = "deleted_at IS NULL AND id <> '0fd3bc2e-78d6-5e66-8e08-42d0006b659c'";
@@ -374,6 +406,25 @@ pub const TABLES: &[SyncTableSpec] = &[
             conflict_anchor: ConflictAnchor::None,
             alive_filter: Some("deleted_at IS NULL"),
             since: Some("ticket_wish"),
+        }),
+    },
+    SyncTableSpec {
+        name: "tk_contracts",
+        pk: "id",
+        columns: TK_CONTRACTS_COLS,
+        required: &["kind", "name", "currency", "start_on"],
+        kind: Kind::Rows(RowsSpec {
+            stamp_filter: "",
+            outbox: OutboxQuery::Plain {
+                order_by: "position",
+                filter: "",
+            },
+            outbox_row_fix: None,
+            full_json_order: "created_at",
+            fk_checked: false,
+            conflict_anchor: ConflictAnchor::None,
+            alive_filter: Some("deleted_at IS NULL"),
+            since: Some("ticket_contracts"),
         }),
     },
 ];

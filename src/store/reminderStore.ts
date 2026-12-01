@@ -25,6 +25,8 @@ interface ReminderState {
   sent: Record<string, number>;
   /** 精準鬧鐘（Android）；false＝提醒可能晚幾分鐘。桌機恆 true */
   exactAlarm: boolean;
+  /** 外部模組（如售票口合約／信用卡寫入與結算）資料變動世代號，供 reminderRuntime 去抖重算 */
+  factsRevision: number;
   load(): Promise<void>;
   update(patch: Partial<ReminderSettings>): Promise<void>;
   setRecent(recent: ReminderRecent[]): void;
@@ -34,6 +36,7 @@ interface ReminderState {
   /** 本機資料被整批換掉：最近的提醒可能清了，重讀 */
   reloadRecent(): Promise<void>;
   setExactAlarm(v: boolean): void;
+  bumpFactsRevision(): void;
 }
 
 let loading: Promise<void> | null = null;
@@ -44,6 +47,7 @@ export const useReminderStore = create<ReminderState>((set, get) => ({
   recent: [],
   sent: {},
   exactAlarm: true,
+  factsRevision: 0,
 
   load() {
     if (get().loaded) return Promise.resolve();
@@ -103,7 +107,13 @@ export const useReminderStore = create<ReminderState>((set, get) => ({
     set({ recent: parseRecent(recentRaw), sent: parseSent(sentRaw) });
   },
   setExactAlarm: (exactAlarm) => set({ exactAlarm }),
+  bumpFactsRevision: () => set((s) => ({ factsRevision: s.factsRevision + 1 })),
 }));
+
+/** 通知常駐提醒排程器外部事實已變動（如剛結算完金融合約或信用卡帳單，立刻撤銷待響鬧鐘） */
+export function notifyReminderFactsChanged(): void {
+  useReminderStore.getState().bumpFactsRevision();
+}
 
 /** 同步告警／備份失敗要不要送 OS 通知（讀不到設定＝照預設開，這兩種寧可多響） */
 export async function reminderAllowed(kind: "sync" | "backup"): Promise<boolean> {

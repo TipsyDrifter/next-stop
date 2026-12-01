@@ -34,9 +34,11 @@ import { accountFlowParts, type AccountCard, type AccountFlow } from "../../../d
 import { shortDayKey } from "../../common/DatePicker";
 import { IconPlus, IconRight } from "./mobileBits";
 import { useViewSwipe } from "./MobileViewBar";
+import { ContractsSection } from "../contracts/ContractsSection";
 
 export function MobileAccountsView() {
   const accounts = useTicketStore((s) => s.accounts);
+  const hasContracts = useTicketStore((s) => s.contracts.some((c) => c.deleted_at === null));
   const cards = useTicketStore((s) => s.accountCards);
   const balances = useTicketStore((s) => s.balances);
   const curByCode = useTicketStore((s) => s.curByCode);
@@ -59,7 +61,7 @@ export function MobileAccountsView() {
   const groupSum = (list: readonly AccountRow[]) =>
     masked ? maskedMoneyText(mainCode) : moneyText(accountTotals(list, balances, curByCode).net, mainDec);
 
-  if (liveCount === 0 && archived.length === 0) {
+  if (liveCount === 0 && archived.length === 0 && !hasContracts) {
     return (
       <div className="ns-tk-mac" ref={rootRef}>
         <EmptyState tone="first" className="ns-tk-mblank" title="還沒有帳戶" action={{ label: "新增帳戶", icon: <IconPlus />, onClick: add }} />
@@ -91,6 +93,7 @@ export function MobileAccountsView() {
           <GroupCards groupKey={group.key} list={list} cards={cards} />
         </section>
       ))}
+      <ContractsSection shell="mobile" />
       {archived.length > 0 && (
         <div className="ns-tk-mac-arch">
           <button type="button" className="tog" aria-expanded={archOpen} onClick={() => setArchOpen(!archOpen)}>

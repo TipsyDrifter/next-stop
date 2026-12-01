@@ -66,6 +66,19 @@ import { matchesQuery, newestFirst, routeSpendOf, type EntryQuery } from "../dom
 import { planInstallmentSlices } from "../domain/ticketInstallment";
 import { clampCardDay, creditCardCycleOf } from "../domain/ticketCardCycle";
 import {
+  applyContractPatch,
+  buildContractRow,
+  contractOrder,
+  diffContractCols,
+  planContractSettle,
+  planReorderContracts,
+  type ContractPatch,
+  type ContractRow,
+  type ContractSettleExecution,
+  type ContractSettleReceipt,
+  type NewContractInput,
+} from "../domain/ticketContract";
+import {
   applyRepeatPatch,
   assertBudgetScope,
   budgetId,
@@ -209,6 +222,7 @@ export class MemoryTicketRepository implements TicketRepository {
   private readonly wis = new Map<string, WishRow>(); // 售票口④
   private readonly knd = new Map<string, WishKindRow>(); // 壬 候車室（0019）
   private readonly tpl = new Map<string, TemplateRow>(); // 售票口④
+  private readonly con = new Map<string, ContractRow>(); // v1.43 金融合約匣（0030）
   private readonly seedDemo: boolean;
   private demoSeeded = false;
 
@@ -462,6 +476,7 @@ export class MemoryTicketRepository implements TicketRepository {
 
     this.seedDeep(leafIds[1], nowIso);
     this.seedAids(accId, leafIds, nowIso);
+    this.seedContracts(today, accId, incomeIds, leafIds, nowIso);
     if (mode === "plan") this.seedPlan(today, accId, incomeIds, leafIds, nowIso);
   }
 
@@ -513,6 +528,83 @@ export class MemoryTicketRepository implements TicketRepository {
     ]) {
       this.tpl.set(t.id, t);
     }
+  }
+
+  /**
+   * v1.43 · 4A 示範：3 筆代表性金融合約（1 筆一年期定存、1 筆年繳醫療險、1 筆分期貸款），
+   * 不改動既有帳戶、分類、帳目與 PRNG 序列，確保既有 mock 測試 100% 穩定。
+   */
+  private seedContracts(
+    today: string,
+    accId: Record<string, string>,
+    incomeIds: string[],
+    leafIds: string[],
+    nowIso: string,
+  ): void {
+    const depMaturity = addDays(today, 5);
+    const insNext = addDays(today, 12);
+    const loanNext = addDays(today, 3);
+    const rows: ContractRow[] = [
+      buildContractRow(
+        {
+          kind: "deposit",
+          name: "一年期整存整付定存",
+          currency: "TWD",
+          linkedAccountId: accId.bank ?? null,
+          categoryId: incomeIds[3] ?? UNCAT_INCOME_ID,
+          principalMinor: 10_000_000, // NT$100,000
+          rateText: "1.725",
+          cycleMonths: 12,
+          renewalMode: "rollover_principal",
+          startOn: addDays(depMaturity, -365),
+          maturityOn: depMaturity,
+          nextOn: depMaturity,
+          note: "旅遊與緊急預備金",
+        },
+        { id: ticketId("contract:demo:deposit"), position: 0, nowIso },
+      ),
+      buildContractRow(
+        {
+          kind: "insurance",
+          name: "實支實付醫療險（年繳）",
+          currency: "TWD",
+          linkedAccountId: accId.card ?? accId.bank ?? null,
+          categoryId: leafIds[39] ?? UNCAT_EXPENSE_ID,
+          paymentMinor: 1_860_000, // NT$18,600
+          cycleMonths: 12,
+          startOn: addDays(insNext, -365 * 2),
+          nextOn: insNext,
+          paymentDay: Number(insNext.slice(8, 10)),
+          totalPeriods: 20,
+          paidPeriods: 2,
+          note: "刷卡年繳享 1% 回饋",
+        },
+        { id: ticketId("contract:demo:insurance"), position: 1, nowIso },
+      ),
+      buildContractRow(
+        {
+          kind: "loan",
+          name: "筆電與設備分期信貸",
+          currency: "TWD",
+          linkedAccountId: accId.bank ?? null,
+          categoryId: leafIds[17] ?? UNCAT_EXPENSE_ID,
+          principalMinor: 12_000_000, // NT$120,000
+          remainingPrincipalMinor: 8_000_000, // 剩 NT$80,000
+          paymentMinor: 0,
+          rateText: "2.185",
+          cycleMonths: 1,
+          amortizationKind: "equal_payment",
+          startOn: addDays(loanNext, -120),
+          nextOn: loanNext,
+          paymentDay: Number(loanNext.slice(8, 10)),
+          totalPeriods: 24,
+          paidPeriods: 8,
+          note: "每月自動扣款本息攤還",
+        },
+        { id: ticketId("contract:demo:loan"), position: 2, nowIso },
+      ),
+    ];
+    for (const r of rows) this.con.set(r.id, r);
   }
 
   /**
@@ -1731,6 +1823,120 @@ export class MemoryTicketRepository implements TicketRepository {
     this.templateOrThrow(id);
     const all = Array.from(this.tpl.values()).filter(isAlive).sort(byPosition);
     this.applyMoves(this.tpl, planMoveTo(all, id, index));
+  }
+
+  /* ── 長線金融合約匣（tk_contracts；v1.43 · 4A，0030） ── */
+
+  private contractOrThrow(id: string): ContractRow {
+    const c = this.con.get(id);
+    if (!c || !isAlive(c)) throw new RangeError("這份金融合約已經刪除了");
+    return c;
+  }
+
+  private checkContractRefs(p: ContractPatch): void {
+    if (p.contractAccountId) this.accountOrThrow(p.contractAccountId);
+    if (p.linkedAccountId) this.accountOrThrow(p.linkedAccountId);
+    if (p.categoryId && !isUncat(p.categoryId)) this.categoryOrThrow(p.categoryId);
+    if (p.currency !== undefined) {
+      const code = currencyCode(p.currency);
+      const hasCur = Array.from(this.cur.values()).some((c) => isAlive(c) && c.code === code);
+      if (!hasCur) throw new RangeError(`沒有這個幣別：${code}`);
+    }
+  }
+
+  async listContracts(): Promise<ContractRow[]> {
+    this.ensureDemo();
+    return Array.from(this.con.values()).filter(isAlive).sort(contractOrder).map(clone);
+  }
+
+  async getContract(id: string): Promise<ContractRow | null> {
+    this.ensureDemo();
+    const c = this.con.get(id);
+    return c && isAlive(c) ? clone(c) : null;
+  }
+
+  async createContract(input: NewContractInput): Promise<ContractRow> {
+    this.ensureDemo();
+    this.checkContractRefs(input);
+    let max = -1;
+    for (const c of this.con.values()) if (isAlive(c)) max = Math.max(max, c.position);
+    const row = buildContractRow(input, { id: uuid(), position: max + 1, nowIso: nowUtcIso() });
+    this.con.set(row.id, row);
+    return clone(row);
+  }
+
+  async updateContract(id: string, patch: ContractPatch): Promise<ContractRow> {
+    this.ensureDemo();
+    const c = this.contractOrThrow(id);
+    this.checkContractRefs(patch);
+    const res = applyContractPatch(c, patch, nowUtcIso());
+    if (!Object.keys(res.cols).length) return clone(c);
+    this.con.set(id, res.row);
+    return clone(res.row);
+  }
+
+  async reorderContracts(orderedIds: readonly string[]): Promise<void> {
+    this.ensureDemo();
+    const all = Array.from(this.con.values()).filter(isAlive);
+    this.applyMoves(this.con, planReorderContracts(all, orderedIds));
+  }
+
+  async moveContractTo(id: string, index: number): Promise<void> {
+    this.ensureDemo();
+    const target = this.contractOrThrow(id);
+    const sibs = Array.from(this.con.values())
+      .filter((c) => isAlive(c) && c.status === target.status)
+      .sort(contractOrder);
+    this.applyMoves(this.con, planMoveTo(sibs, id, index));
+  }
+
+  async softDeleteContract(id: string): Promise<void> {
+    this.ensureDemo();
+    softDelete(this.con.get(id));
+  }
+
+  async restoreContract(id: string): Promise<void> {
+    this.ensureDemo();
+    restore(this.con.get(id));
+  }
+
+  async settleContract(input: ContractSettleExecution): Promise<ContractSettleReceipt> {
+    this.ensureDemo();
+    const prev = clone(this.contractOrThrow(input.contractId));
+    const nowIso = nowUtcIso();
+    const res = planContractSettle(prev, input, this.ctx(), { nextId: uuid, nowIso });
+    for (const entry of res.entries) {
+      this.ent.set(entry.id, clone(entry));
+    }
+    this.con.set(prev.id, clone(res.updatedContract));
+    return {
+      contractId: prev.id,
+      previousContract: prev,
+      updatedContract: clone(res.updatedContract),
+      createdEntries: res.entries.map(clone),
+      createdEntryIds: res.entries.map((e) => e.id),
+    };
+  }
+
+  async undoContractSettle(receipt: ContractSettleReceipt): Promise<void> {
+    this.ensureDemo();
+    const now = nowUtcIso();
+    for (const eid of receipt.createdEntryIds) {
+      const e = this.ent.get(eid);
+      if (e && isAlive(e)) {
+        e.deleted_at = now;
+        e.updated_at = now;
+      }
+    }
+    const cur = this.con.get(receipt.contractId);
+    if (cur) {
+      const diff = diffContractCols(cur, receipt.previousContract, now);
+      this.con.set(receipt.contractId, {
+        ...diff.row,
+        deleted_at: null,
+        updated_at: now,
+      });
+    }
   }
 }
 

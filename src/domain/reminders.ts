@@ -40,6 +40,8 @@ export interface ReminderSettings {
   repeat: boolean;
   ticketCardDueOn: boolean;
   ticketCardDueDays: number;
+  ticketContractDueOn: boolean;
+  ticketContractDueDays: number;
   sync: boolean;
   backup: boolean;
 }
@@ -66,6 +68,8 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   repeat: false,
   ticketCardDueOn: true,
   ticketCardDueDays: 3,
+  ticketContractDueOn: true,
+  ticketContractDueDays: 7,
   sync: true,
   backup: true,
 };
@@ -73,6 +77,7 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
 export const LATE_DAYS_OPTIONS: readonly number[] = [1, 3, 7, 14];
 export const TIMED_BEFORE_OPTIONS: readonly number[] = [0, 5, 10, 15, 30];
 export const CARD_DUE_DAYS_OPTIONS: readonly number[] = [1, 3, 5, 7];
+export const CONTRACT_DUE_DAYS_OPTIONS = [1, 3, 7, 14] as const;
 
 /** 讀設定：壞值或缺鍵一律回預設（升版多一個開關時，舊資料照樣讀得懂） */
 export function parseReminderSettings(raw: string | null | undefined): ReminderSettings {
@@ -91,7 +96,11 @@ export function parseReminderSettings(raw: string | null | undefined): ReminderS
     const v = o[k];
     return typeof v === "string" && clockMinutes(v) !== null ? v : d[k];
   };
-  const int = (k: "lateDays" | "timedBefore" | "ticketCardDueDays", min: number, max: number): number => {
+  const int = (
+    k: "lateDays" | "timedBefore" | "ticketCardDueDays" | "ticketContractDueDays",
+    min: number,
+    max: number,
+  ): number => {
     const v = o[k];
     return typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : d[k];
   };
@@ -112,6 +121,8 @@ export function parseReminderSettings(raw: string | null | undefined): ReminderS
     repeat: bool("repeat", d.repeat),
     ticketCardDueOn: bool("ticketCardDueOn", d.ticketCardDueOn),
     ticketCardDueDays: int("ticketCardDueDays", 1, 14),
+    ticketContractDueOn: bool("ticketContractDueOn", d.ticketContractDueOn),
+    ticketContractDueDays: int("ticketContractDueDays", 1, 30),
     sync: bool("sync", d.sync),
     backup: bool("backup", d.backup),
   };
@@ -192,6 +203,16 @@ export interface CardDueFact {
   daysUntilDue: number;
 }
 
+export interface ReminderContractDueFact {
+  contractId: string;
+  contractKind: "deposit" | "insurance" | "loan";
+  name: string;
+  status: "active" | "settled" | "archived";
+  eventOn: string;
+  /** 已依幣別或隱私遮罩格式化的金額文字（如 `"NT$ 100,000"` 或 `"NT$ ****"`） */
+  amountText: string;
+}
+
 export interface ReminderFacts {
   today: string;
   dayStartHour: number;
@@ -205,6 +226,8 @@ export interface ReminderFacts {
   stationSoon?: readonly StationSoonFact[];
   /** 售票口：有剩餘應繳之信用卡帳單週期（省略＝[]） */
   cardDues?: readonly CardDueFact[];
+  /** 售票口 v1.43：進行中且設有下次到期／扣款日之長線金融合約（省略＝[]） */
+  contractDues?: readonly ReminderContractDueFact[];
 }
 
 /* ───────── 通知 ───────── */
@@ -220,6 +243,7 @@ export type ReminderKind =
   | "station-soon"
   | "repeat"
   | "ticketCardDue"
+  | "ticket-contract-due"
   | "routine";
 
 /** 點開去哪（兩端同一份；原生層只當字串帶著走） */
@@ -237,6 +261,8 @@ export type ReminderTarget =
   | { kind: "ticketDay"; day: string }
   /** 售票口帳戶（信用卡繳款提醒） */
   | { kind: "ticketAccount"; accountId: string }
+  /** 售票口長線金融合約（定存到期／保單與貸款扣款提醒） */
+  | { kind: "ticketContract"; contractId: string }
   /** 時刻表日程那一天 */
   | { kind: "routine"; day: string };
 
@@ -602,6 +628,56 @@ export function buildReminderPlan(
     }
   }
 
+  if (settings.ticketContractDueOn && facts.contractDues) {
+    for (const c of facts.contractDues) {
+      if (c.status !== "active" || !c.eventOn) continue;
+      const daysUntil = daysBetween(c.eventOn, today);
+      if (daysUntil < 0 || daysUntil > settings.ticketContractDueDays) continue;
+      const key =
+        daysUntil === 0
+          ? `ticket-contract-day:${c.contractId}:${c.eventOn}`
+          : `ticket-contract-soon:${c.contractId}:${c.eventOn}`;
+      if (sent[key] !== undefined) continue;
+      const fireAt = at(today, morning);
+      if (fireAt === null) continue;
+      const expireAt =
+        daysUntil === 0 ? dayStartAt(addDays(c.eventOn, 1), h) : dayStartAt(c.eventOn, h);
+
+      let title: string;
+      let body: string;
+      if (c.contractKind === "deposit") {
+        title = daysUntil === 0 ? `今日定存到期：${clip(c.name)}` : `定存即將到期：${clip(c.name)}`;
+        body =
+          daysUntil === 0
+            ? `本金 ${c.amountText} · 今日到期可入帳`
+            : `本金 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+      } else if (c.contractKind === "insurance") {
+        title = daysUntil === 0 ? `今日保費扣款：${clip(c.name)}` : `保單即將扣款：${clip(c.name)}`;
+        body =
+          daysUntil === 0
+            ? `本期保費 ${c.amountText} · 今日扣款日`
+            : `本期保費 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+      } else {
+        title = daysUntil === 0 ? `今日貸款繳款：${clip(c.name)}` : `貸款即將扣款：${clip(c.name)}`;
+        body =
+          daysUntil === 0
+            ? `預計應繳 ${c.amountText} · 今日繳款日`
+            : `預計應繳 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+      }
+
+      push({
+        key,
+        kind: "ticket-contract-due",
+        memberKeys: [key],
+        fireAt,
+        expireAt,
+        title,
+        body,
+        target: { kind: "ticketContract", contractId: c.contractId },
+      });
+    }
+  }
+
   if (settings.routine) {
     for (const r of facts.routines) {
       const key = `routine:${r.segId}:${r.day}:${r.start}`;
@@ -714,6 +790,8 @@ export function parseTarget(raw: string | null | undefined): ReminderTarget | nu
         return typeof t.stationId === "string" && (t.routeId === null || typeof t.routeId === "string") ? t : null;
       case "ticketAccount":
         return typeof t.accountId === "string" ? t : null;
+      case "ticketContract":
+        return typeof t.contractId === "string" ? t : null;
       case "today":
         return t;
       default:

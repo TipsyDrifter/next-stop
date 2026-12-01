@@ -26,9 +26,11 @@ import { todayKey } from "../../lib/date";
 import { LINE_MANIFESTS } from "../../lines";
 import type { LineId } from "../../lines/types";
 import { useNodeStore } from "../../store/nodeStore";
-import { useReminderStore } from "../../store/reminderStore";
+import { notifyReminderFactsChanged, useReminderStore } from "../../store/reminderStore";
 import { onAfterWipe } from "../../store/syncStore";
 import { useUiStore } from "../../store/uiStore";
+
+export { notifyReminderFactsChanged };
 import { openReminderTarget } from "./openReminderTarget";
 import { nativeSchedules, noteMockItems, onReminderOpen, remSync, showToast } from "./reminderBridge";
 
@@ -226,6 +228,10 @@ export function startReminders(shell: Shell): void {
   );
   stops.push(
     useReminderStore.subscribe((s, p) => {
+      if (s.factsRevision !== p.factsRevision) {
+        refreshSoon();
+        return;
+      }
       if ((s.settings !== p.settings || s.sent !== p.sent) && s.loaded) refreshSoon();
     }),
   );

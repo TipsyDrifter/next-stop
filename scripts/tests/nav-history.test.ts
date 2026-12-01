@@ -115,3 +115,39 @@ test("navHistory — 在快速跳轉（QuickJump）等疊層中跳往新頁面�
   assert.equal(state.entries[0].quickJumpOpen, false);
   assert.equal(state.entries[1].page, "notes");
 });
+
+test("navHistory — 售票口金融合約對話框（manage:contracts → contract 編輯／contractSettle 結算）支援 Smart Modal Unwind", () => {
+  const accountsBase = makeBaseSnap({ page: "ticket", ticketView: "accounts" });
+  let state = { entries: [accountsBase], index: 0 };
+
+  const manageContracts = makeBaseSnap({
+    page: "ticket",
+    ticketView: "accounts",
+    ticketDialog: { kind: "manage", tab: "contracts" },
+  });
+  state = reducePushSnapshot(state.entries, state.index, manageContracts);
+  assert.equal(state.index, 1);
+
+  const editContract = makeBaseSnap({
+    page: "ticket",
+    ticketView: "accounts",
+    ticketDialog: { kind: "contract", id: null, presetKind: "loan" },
+  });
+  state = reducePushSnapshot(state.entries, state.index, editContract);
+  assert.equal(state.index, 2);
+
+  // 儲存或取消退回母對話框 manage:contracts ⇒ 游標精準退回 1
+  state = reducePushSnapshot(state.entries, state.index, manageContracts);
+  assert.equal(state.index, 1);
+
+  // 開啟結算預覽窗再退回 manage:contracts ⇒ 游標同樣精準退回 1
+  const settleContract = makeBaseSnap({
+    page: "ticket",
+    ticketView: "accounts",
+    ticketDialog: { kind: "contractSettle", contractId: "c-1" },
+  });
+  state = reducePushSnapshot(state.entries, state.index, settleContract);
+  assert.equal(state.index, 2);
+  state = reducePushSnapshot(state.entries, state.index, manageContracts);
+  assert.equal(state.index, 1);
+});

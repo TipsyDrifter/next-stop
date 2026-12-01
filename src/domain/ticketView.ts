@@ -55,13 +55,21 @@ import { isUnder, lastSeg, segsOf } from "./tags";
 
 /** 頁首四格「清單｜月曆｜統計｜帳戶」（壬 D-主-513：願望籤拆除、移到候車室頁；存檔裡舊的 "wish" 由 parseTicketView 落回 list） */
 export type TicketView = "list" | "calendar" | "stats" | "accounts";
-/** v1.32 2B-1a：售票口「管帳」統合管理對話框的六個分頁籤（桌機 DialogShell size="L"／手機 MSheet height="full" 共用） */
-export type TicketManageTab = "categories" | "accountOrder" | "budgets" | "repeats" | "templates" | "currencies";
+/** v1.32 2B-1a ＋ v1.43 4A：售票口「管帳」統合管理對話框的七個分頁籤（桌機 DialogShell size="L"／手機 MSheet height="full" 共用） */
+export type TicketManageTab =
+  | "categories"
+  | "accountOrder"
+  | "budgets"
+  | "repeats"
+  | "contracts"
+  | "templates"
+  | "currencies";
 export const TICKET_MANAGE_TABS: readonly { key: TicketManageTab; label: string }[] = [
   { key: "categories", label: "分類" },
   { key: "accountOrder", label: "帳戶" },
   { key: "budgets", label: "預算" },
   { key: "repeats", label: "定期" },
+  { key: "contracts", label: "合約" },
   { key: "templates", label: "常用票種" },
   { key: "currencies", label: "幣別" },
 ];

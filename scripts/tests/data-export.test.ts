@@ -492,6 +492,36 @@ describe("CSV・售票口", () => {
     wr_kinds: [{ id: "WK1", name: "買", action: "entry", position: 0, deleted_at: null }],
     tk_wishes: [{ id: "WS1", name: "降噪耳機", amount_minor: 800000, note: "", category_id: null, position: 0, entry_id: null, bought_at: null, kind_id: "WK1", target_kind: null, target_id: null, deleted_at: null }],
     tk_templates: [{ id: "TP1", name: "午餐", kind: "expense", amount_minor: 15000, currency: null, account_id: "A1", to_account_id: null, category_id: "CE1", item: "日常便當", note: "", fee_minor: 500, route_id: null, position: 0, deleted_at: null }],
+    tk_contracts: [
+      {
+        id: "CN1",
+        kind: "loan",
+        name: "青年信貸",
+        status: "active",
+        currency: "TWD",
+        contract_account_id: null,
+        linked_account_id: "A2",
+        category_id: "CE",
+        route_id: "R1",
+        principal_minor: 12000000,
+        remaining_principal_minor: 9000000,
+        payment_minor: 1020000,
+        rate_text: "2.185",
+        cycle_months: 1,
+        amortization_kind: "equal_payment",
+        renewal_mode: "return",
+        start_on: "2026-09-10",
+        maturity_on: null,
+        next_on: "2026-12-10",
+        payment_day: 10,
+        total_periods: 12,
+        paid_periods: 3,
+        last_settled_on: "2026-11-10",
+        note: "自動扣款",
+        position: 0,
+        deleted_at: null,
+      },
+    ],
     tags: [{ id: "G1", name: "難度/高", name_key: "難度/高", deleted_at: null }],
     taggings: [{ id: "g8", entity_type: "ticket:entry", entity_id: "E1", tag_id: "G1", deleted_at: null }],
   };
@@ -543,6 +573,10 @@ describe("CSV・售票口", () => {
       "名稱,類型,金額,幣別,手續費,帳戶,轉入帳戶,分類,上層分類,品項／來源,隨筆備註,路線",
       "午餐,支出,150,TWD,5,錢包,,午餐,🍱 飲食,日常便當,,",
     ]);
+    assert.deepEqual(linesOf(textOf(files, "合約.csv")), [
+      "名稱,合約類型,狀態,幣別,本金,剩餘本金,每期金額,年利率,週期,續存／攤還方式,起算日,到期日,下次到期／扣款日,已繳／總期數,上次入帳日,合約帳戶,連動收付帳戶,分類,路線,備註",
+      "青年信貸,貸款,進行中,TWD,120000,90000,10200,2.185%,月繳,本息平均攤還,2026-09-10,,2026-12-10,3/12,2026-11-10,,玉山帳戶,🍱 飲食,健身,自動扣款",
+    ]);
   });
 });
 
@@ -570,7 +604,7 @@ describe("整份與 zip", () => {
     assert.equal(JSON.parse(new TextDecoder().decode(j.bytes)).scope, "tasks");
 
     const c = D.buildExportPayload("all", "csv", input, META);
-    assert.equal(c.fileCount, 6 + 2 + 5 + 8); // 任務含理想手札＋車窗問答（0022）；時刻表含統計專題（0023）；售票口含候車室種類（0019）
+    assert.equal(c.fileCount, 6 + 2 + 5 + 9); // 任務含理想手札＋車窗問答（0022）；時刻表含統計專題＋行為鏈；售票口含候車室種類＋金融合約（0030）
     assert.deepEqual([...c.bytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04], "zip 的開頭");
   });
 

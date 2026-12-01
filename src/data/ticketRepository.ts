@@ -36,6 +36,13 @@ import type {
   WishTargetInfo,
   WishTargetKind,
 } from "../domain/ticketAids";
+import type {
+  ContractPatch,
+  ContractRow,
+  ContractSettleExecution,
+  ContractSettleReceipt,
+  NewContractInput,
+} from "../domain/ticketContract";
 import { MOCK_MODE, WIPED_MODE } from "./index";
 import { SqliteTicketRepository } from "./sqliteTicketRepository";
 import { MemoryTicketRepository } from "./memoryTicketRepository";
@@ -60,6 +67,19 @@ export type {
   TemplateRow,
   NoteUse,
 } from "../domain/ticketAids";
+export type {
+  ContractKind,
+  ContractStatus,
+  AmortizationKind,
+  DepositRenewalMode,
+  ContractRow,
+  NewContractInput,
+  ContractPatch,
+  ContractSettlePlan,
+  ContractSettleInput,
+  ContractSettleExecution,
+  ContractSettleReceipt,
+} from "../domain/ticketContract";
 
 /** 實體化記出來的一筆（售票口④：store 拿它把規則的荷札帶到這筆上） */
 export interface MaterializedRow {
@@ -307,6 +327,23 @@ export interface TicketRepository {
   restoreTemplate(id: string): Promise<void>;
   /** 搬到第 index 個；整組寫 */
   moveTemplateTo(id: string, index: number): Promise<void>;
+
+  /* ── 長線金融合約匣（tk_contracts；v1.43 · 4A，0030；每支一個 WriteBatch） ── */
+  /** 未刪的金融合約；依 status（active → settled → archived）、position、created_at、id 排序 */
+  listContracts(): Promise<ContractRow[]>;
+  getContract(id: string): Promise<ContractRow | null>;
+  createContract(input: NewContractInput): Promise<ContractRow>;
+  updateContract(id: string, patch: ContractPatch): Promise<ContractRow>;
+  /** 遵守 #101 整組重寫 position */
+  reorderContracts(orderedIds: readonly string[]): Promise<void>;
+  /** 同狀態群組內搬到第 index 個（0 起算），遵守 #101 整組重寫 position */
+  moveContractTo(id: string, index: number): Promise<void>;
+  softDeleteContract(id: string): Promise<void>;
+  restoreContract(id: string): Promise<void>;
+  /** 單一 WriteBatch 原子執行合約到期／扣款／本息攤還入帳，回傳收據供 6 秒復原 */
+  settleContract(input: ContractSettleExecution): Promise<ContractSettleReceipt>;
+  /** 單一 WriteBatch 原子復原剛執行的合約結算：軟刪產生的帳目並還原合約快照 */
+  undoContractSettle(receipt: ContractSettleReceipt): Promise<void>;
 }
 
 export const ticketRepo: TicketRepository = MOCK_MODE

@@ -1,0 +1,996 @@
+/* ─────────────────────────────────────────────────────
+ * ticket-contracts.css — 售票口 v1.43 長線金融合約匣雙端樣式（4A · 定期存款／保險週期／分期貸款）。
+ *
+ * 嚴守視覺規範 v2.3：
+ *   - 100% 語意層 CSS Tokens 與 color-mix()，零裸色碼（#hex / rgb）
+ *   - 法則 02：朱色僅限済印，本檔零引用 --seal；主鈕為實心墨 .btn-seal，近期提醒為赭 --late，收入收益為 --color-gold-ink
+ *   - 法則 04：金額一律文件級襯線 --font-display + tabular-nums；控件黑體 --font-body
+ *   - 圓角制度（D-1.31-7）：紙卡 --radius-card (4px/3px)，控件／小標／進度條 --radius-ctl (2px)，零大圓角塑膠感
+ *   - 平面手帳紙卡：零 hover 上浮位移（無 translateY）、零偽 3D
+ *   - 雙端同等：[data-shell="mobile"] 觸控目標 ≥ 40–44px，窄螢幕單欄自適應不擠壓
+ * ───────────────────────────────────────────────────── */
+
+/* ═══ 〇、宿主與管帳 7 籤防擠壓補強 ═══ */
+.ns-tk-mgr-tabs {
+  min-width: 0;
+  max-width: 100%;
+}
+.ns-tk-mgr-tabs > .ns-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.ns-msheet-foot:has(> .ns-tk-footslot:empty) {
+  display: none;
+}
+
+/* ═══ 一、帳戶頁〈長線合約匣〉區段（ContractsSection） ═══ */
+.tk-ct-sec {
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px dashed var(--color-line);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .tk-ct-sec {
+  margin-top: 18px;
+  padding-top: 14px;
+}
+
+.tk-ct-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.tk-ct-title-grp {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.tk-ct-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: 700;
+  letter-spacing: .16em;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+.tk-ct-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 70%, transparent);
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  color: var(--color-ink-soft);
+}
+.tk-ct-urgent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--late) 45%, transparent);
+  border-radius: var(--radius-ctl);
+  background: var(--danger-bg);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--late);
+  white-space: nowrap;
+}
+.tk-ct-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+/* 種類篩選小膠囊列 */
+.tk-ct-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--sp-3);
+}
+.tk-ct-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 50%, transparent);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  color: var(--color-ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.tk-ct-fchip:hover {
+  border-color: var(--color-dash);
+  color: var(--color-ink);
+  background: var(--hover-bg);
+}
+.tk-ct-fchip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.tk-ct-fchip.is-on {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-weight: 500;
+}
+.tk-ct-fchip small {
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  opacity: .78;
+}
+[data-shell="mobile"] .tk-ct-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+[data-shell="mobile"] .tk-ct-filters::-webkit-scrollbar {
+  display: none;
+}
+[data-shell="mobile"] .tk-ct-fchip {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: var(--fs-sm);
+  flex: none;
+}
+[data-shell="mobile"] .tk-ct-head .ns-btn {
+  min-height: var(--ctl-h);
+}
+
+/* 沉靜精簡空態列（不佔滿整頁高度） */
+.tk-ct-empty-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-used) 48%, transparent);
+}
+.tk-ct-empty-strip p {
+  margin: 0;
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  letter-spacing: .04em;
+  color: var(--color-ink-soft);
+}
+[data-shell="mobile"] .tk-ct-empty-strip {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 14px;
+}
+[data-shell="mobile"] .tk-ct-empty-strip .ns-btn {
+  min-height: var(--ctl-h);
+  justify-content: center;
+}
+
+/* ═══ 二、三種手帳質感合約卡片（平面紙卡・零 hover 上浮） ═══ */
+.tk-ct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.tk-ct-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 12px 16px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-high);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
+  box-shadow: var(--glass-hi), var(--shadow-card);
+  cursor: pointer;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+[data-theme="dark"] .tk-ct-card,
+[data-shell="mobile"] .tk-ct-card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.tk-ct-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--color-line));
+}
+.tk-ct-card:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.tk-ct-card.is-inactive {
+  opacity: .76;
+  box-shadow: none;
+  border-style: dashed;
+  border-color: var(--color-dash);
+  background: color-mix(in srgb, var(--color-paper-used) 55%, transparent);
+}
+.tk-ct-card.is-inactive:hover {
+  opacity: .95;
+}
+.tk-ct-card.is-focused {
+  animation: tkCtFocusPulse 2.2s var(--ease);
+}
+@keyframes tkCtFocusPulse {
+  0%, 28% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent), var(--shadow-card);
+    background: color-mix(in srgb, var(--accent) 10%, var(--color-paper-high));
+  }
+  100% {
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-hi), var(--shadow-card);
+    background: var(--color-paper-high);
+  }
+}
+
+/* 卡片頂列：種類小標 ＋ 名稱 ＋ 利率／繳別／攤還法 ＋ 路線圓牌 ＋ ⋯ */
+.tk-ct-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tk-ct-kind-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 72%, transparent);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: .12em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+.tk-ct-kind-tag.is-deposit {
+  border-color: color-mix(in srgb, var(--color-gold-ink) 35%, var(--color-line));
+  color: var(--color-ink);
+}
+.tk-ct-kind-tag.is-insurance {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--color-line));
+  color: var(--sel-fg);
+}
+.tk-ct-kind-tag.is-loan {
+  border-color: color-mix(in srgb, var(--color-ink) 28%, var(--color-line));
+  color: var(--color-ink);
+}
+.tk-ct-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-body);
+  font-size: var(--fs-ticket);
+  font-weight: 500;
+  letter-spacing: .06em;
+  color: var(--color-ink);
+}
+.tk-ct-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: .04em;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+}
+.tk-ct-chip.is-rate {
+  font-family: var(--font-latin);
+  letter-spacing: .02em;
+  color: var(--color-ink-soft);
+}
+.tk-ct-top-end {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tk-ct-card .ns-iconbtn.is-dim {
+  opacity: var(--dim);
+}
+.tk-ct-card:hover .ns-iconbtn.is-dim,
+.tk-ct-card:focus-within .ns-iconbtn.is-dim,
+.tk-ct-card .ns-iconbtn.is-dim[aria-expanded="true"] {
+  opacity: 1;
+}
+[data-shell="mobile"] .tk-ct-card .ns-iconbtn.is-dim {
+  opacity: .85;
+}
+
+/* 卡片主體列：左側襯線大字金額與往來帳戶脈絡 ⇄ 右側主動作按鈕 */
+.tk-ct-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.tk-ct-nums {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.tk-ct-amt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.tk-ct-amt-lbl {
+  font-size: var(--fs-micro);
+  letter-spacing: .18em;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+}
+.tk-ct-amt {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: .01em;
+  color: var(--color-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-amt small {
+  margin-left: 4px;
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: .08em;
+  color: var(--color-ink-soft);
+}
+.tk-ct-sub-amt {
+  font-size: var(--fs-xs);
+  letter-spacing: .03em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+.tk-ct-sub-amt b {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.tk-ct-sub-amt b.is-pos {
+  color: var(--color-gold-ink);
+}
+.tk-ct-acct-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-acct-line .sep {
+  opacity: .65;
+}
+
+.tk-ct-act-col {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.tk-ct-act-hint {
+  font-size: var(--fs-micro);
+  letter-spacing: .03em;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+}
+[data-shell="mobile"] .tk-ct-main {
+  flex-direction: column;
+  align-items: stretch;
+}
+[data-shell="mobile"] .tk-ct-act-col {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+[data-shell="mobile"] .tk-ct-act-col .ns-btn {
+  min-height: 40px;
+  margin-left: auto;
+}
+
+/* 進度細條與到期／扣款狀態底列 */
+.tk-ct-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-line);
+}
+.tk-ct-bar {
+  position: relative;
+  height: 5px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  overflow: hidden;
+}
+.tk-ct-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-ctl);
+  background: var(--stamp-ink);
+  transition: width var(--dur) var(--ease);
+}
+.tk-ct-bar.is-deposit > i {
+  background: color-mix(in srgb, var(--color-gold-ink) 78%, var(--stamp-ink));
+}
+.tk-ct-bar.is-urgent > i {
+  background: var(--late);
+}
+.tk-ct-foot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--color-ink-soft);
+}
+.tk-ct-due-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-due-txt.is-urgent {
+  color: var(--late);
+  font-weight: 500;
+}
+.tk-ct-renewal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 60%, transparent);
+  font-size: var(--fs-micro);
+  letter-spacing: .06em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+/* 底部收合抽屜（已結清與封存合約） */
+.tk-ct-drawer {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--color-line);
+}
+.tk-ct-drawer-tog {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  letter-spacing: .12em;
+  color: var(--color-ink-faint);
+  cursor: pointer;
+}
+.tk-ct-drawer-tog:hover {
+  background: var(--hover-bg);
+  color: var(--color-ink);
+}
+.tk-ct-drawer-tog:focus-visible {
+  outline: var(--focus-ring);
+}
+[data-shell="mobile"] .tk-ct-drawer-tog {
+  min-height: 44px;
+  width: 100%;
+  margin-left: 0;
+  padding: 0 4px;
+}
+.tk-ct-drawer .tk-ct-list {
+  margin-top: 8px;
+}
+
+/* ═══ 三、合約編輯器與入帳試算對話框（ContractEditor & ContractSettleModal） ═══ */
+.tk-ct-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 頂部說明條 */
+.tk-ct-banner {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-used) 60%, transparent);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  letter-spacing: .03em;
+  color: var(--color-ink-soft);
+}
+.tk-ct-banner b {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+/* 編輯既有合約時的頂部唯讀種類與狀態列 */
+.tk-ct-ro-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px dashed var(--color-line);
+}
+
+/* 表單區塊與雙欄網格 */
+.tk-ct-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-used) 42%, transparent);
+}
+.tk-ct-sec-lbl {
+  margin: 0;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: .24em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+.tk-ct-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+[data-shell="mobile"] .tk-ct-grid2,
+[data-shell="mobile"] .tk-ct-grid3 {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 560px) {
+  .tk-ct-grid2,
+  .tk-ct-grid3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tk-ct-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tk-ct-field.is-full {
+  grid-column: 1 / -1;
+}
+.tk-ct-lbl {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--fs-micro);
+  letter-spacing: .18em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-lbl em {
+  font-style: normal;
+  letter-spacing: .03em;
+  color: var(--color-ink-soft);
+}
+.tk-ct-in {
+  width: 100%;
+  min-height: var(--ctl-input, 32px);
+  box-sizing: border-box;
+  padding: 2px 4px;
+  font-size: var(--fs-body);
+  color: var(--color-ink);
+}
+.tk-ct-in.is-money {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-in.is-latin {
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .tk-ct-in {
+  min-height: 44px;
+  font-size: 16px;
+}
+[data-shell="mobile"] .tk-ct-in.is-money {
+  font-size: 20px;
+}
+.tk-ct-field .ns-select-btn {
+  width: 100%;
+  min-height: var(--ctl-input, 32px);
+  justify-content: space-between;
+}
+[data-shell="mobile"] .tk-ct-field .ns-select-btn {
+  min-height: 44px;
+}
+
+/* 自訂日曆觸發鈕（嚴禁原生 input[type="date"]） */
+.tk-ct-date-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tk-ct-datebtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 136px;
+  min-height: var(--ctl-input, 32px);
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-high);
+  font-family: var(--font-latin);
+  font-size: var(--fs-ui);
+  letter-spacing: .03em;
+  color: var(--color-ink);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.tk-ct-datebtn:hover {
+  border-color: var(--accent);
+  background: var(--hover-bg);
+}
+.tk-ct-datebtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.tk-ct-datebtn.is-empty {
+  border-style: dashed;
+  font-family: var(--font-body);
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .tk-ct-datebtn {
+  min-height: 44px;
+  flex: 1 1 auto;
+  font-size: var(--fs-body);
+}
+
+/* 快選膠囊列（存期 1m..3y ／ 期數 12..360 ／ 日期快選） */
+.tk-ct-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.tk-ct-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 55%, transparent);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--color-ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.tk-ct-pill:hover {
+  border-color: var(--color-dash);
+  color: var(--color-ink);
+  background: var(--hover-bg);
+}
+.tk-ct-pill:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.tk-ct-pill.is-on {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-weight: 500;
+}
+[data-shell="mobile"] .tk-ct-pill {
+  min-height: 38px;
+  padding: 0 11px;
+  font-size: var(--fs-sm);
+}
+
+/* 路線挑選預覽列 */
+.tk-ct-route-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tk-ct-route-row > .ns-select-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 即時試算與結算合計預覽卡 */
+.tk-ct-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--color-line));
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--accent) 5%, var(--color-paper-used));
+}
+.tk-ct-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 14px;
+}
+.tk-ct-sum-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tk-ct-sum-cell span {
+  font-size: var(--fs-micro);
+  letter-spacing: .14em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-sum-cell b {
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: 700;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-sum-cell b.is-pos {
+  color: var(--color-gold-ink);
+}
+.tk-ct-sum-note {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-line);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  letter-spacing: .03em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  letter-spacing: .03em;
+  color: var(--color-ink-faint);
+}
+
+/* 編輯既有合約底部的危險／封存動作區 */
+.tk-ct-danger-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--color-dash);
+}
+[data-shell="mobile"] .tk-ct-danger-zone .ns-btn {
+  min-height: var(--ctl-h);
+}
+
+/* ═══ 四、管帳〈合約〉分籤（ContractManager） ═══ */
+.tk-ct-mgr {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-mgr-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+  flex: none;
+}
+.tk-ct-mgr-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tk-ct-mgr-note-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk-ct-mgr-settle {
+  flex: none;
+  padding: 1px 7px;
+  min-height: 22px;
+  font-size: var(--fs-xs);
+}
+[data-shell="mobile"] .tk-ct-mgr-settle {
+  min-height: 34px;
+  padding: 0 10px;
+}
+.tk-ct-mgr-adds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+[data-shell="mobile"] .tk-ct-mgr-adds .ns-btn {
+  min-height: 40px;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+/* ═══ 五、單一帳戶詳情「關聯金融合約」小卡（AcctCard ＆ MobileAccountPage） ═══ */
+.tk-ct-acct-sec {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--color-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.tk-ct-acct-sec.is-desk {
+  margin-bottom: var(--sp-4);
+}
+[data-shell="mobile"] .tk-ct-acct-sec {
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.tk-ct-acct-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tk-ct-acct-over {
+  font-size: var(--fs-micro);
+  letter-spacing: .26em;
+  color: var(--color-ink-faint);
+}
+.tk-ct-acct-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.tk-ct-acct-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-used) 62%, transparent);
+}
+.tk-ct-acct-row1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tk-ct-acct-row1 .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--color-ink);
+}
+.tk-ct-acct-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-soft);
+}
+.tk-ct-acct-row2 b {
+  font-family: var(--font-display);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.tk-ct-acct-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-line);
+}
+[data-shell="mobile"] .tk-ct-acct-acts .ns-btn {
+  min-height: 40px;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tk-ct-card,
+  .tk-ct-bar > i,
+  .tk-ct-fchip,
+  .tk-ct-pill,
+  .tk-ct-datebtn {
+    transition: none;
+  }
+  .tk-ct-card.is-focused {
+    animation: none;
+    border-color: var(--accent);
+  }
+}

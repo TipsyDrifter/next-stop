@@ -113,6 +113,7 @@ import { TkIcon, TkRoundel, acctLabel, capsOf, groupLabel } from "./TicketLedger
 import { useLinkedRepeat } from "./plan/RepeatField";
 import { SaveTemplatePop } from "./dialogs/SaveTemplate";
 import { templateMenu } from "./dialogs/TemplateManager";
+import { AccountContractsCard } from "./contracts/AccountContractsCard";
 import { templateWhat } from "./dialogs/templateText";
 import { CatShortName, CatTreeRow, ancestorIds, useCatOpen, visibleNodes } from "./view/catTree";
 import "./ticket-4.css";
@@ -2644,6 +2645,8 @@ function AcctCard({ acc }: { acc: AccountRow }) {
           )}
         </section>
       )}
+
+      <AccountContractsCard accountId={acc.id} shell="desktop" />
 
       <div className="ns-tk-acctfoot">
         {archived ? (

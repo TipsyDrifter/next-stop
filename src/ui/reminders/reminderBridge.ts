@@ -11,7 +11,10 @@ import { listen } from "@tauri-apps/api/event";
 import { MOCK_MODE } from "../../data";
 import { parseTarget, type ReminderItem, type ReminderKind, type ReminderRecent, type ReminderTarget } from "../../domain/reminders";
 import { notifyOnce } from "../../lib/notify";
+import { notifyReminderFactsChanged } from "../../store/reminderStore";
 import { onAndroid } from "../timetable/ttNoticeBridge";
+
+export { notifyReminderFactsChanged };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

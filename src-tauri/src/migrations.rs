@@ -96,6 +96,8 @@ pub const MIGRATIONS: &[MigrationDef] = &[
     mig!(28, "0028_attachments_and_chains", "attachments & chains: attachments table (on-demand compressed photos), time_blocks.location, and time_chains templates"),
     // 第九本第三梯（v1.42 · D-1.42-1）：旅客筆記多層子頁面樹（parent_id + sort_key）
     mig!(29, "0029_notes_subpages", "notes subpages: notes.parent_id + notes.sort_key"),
+    // 第九本第四梯（v1.43 · 4A）：售票口長線金融合約匣（定存／保單／分期貸款）
+    mig!(30, "0030_ticket_contracts", "ticket contracts: tk_contracts (fixed deposits, insurance cycles, and loan amortization)"),
 ];
 
 /// migration SQL 進 sqlx 之前一律換成 LF。
@@ -288,6 +290,12 @@ mod tests {
             29,
             "0029_notes_subpages",
             "04ccc3a9ea302f020ca2a61e1f81d44545eb1b71b7c51b97a24fa8d711e307972366ad9d5e02704cb7c892a54878f32e",
+        ),
+        // v1.43.0 發行（售票口長線金融合約匣 tk_contracts）
+        (
+            30,
+            "0030_ticket_contracts",
+            "4ed5a162214449be27d3c8f237cd128179885c24ab53ff0964cec349ea62d0b4807b9d95c6efe8f478c74c0c920d3019",
         ),
     ];
 

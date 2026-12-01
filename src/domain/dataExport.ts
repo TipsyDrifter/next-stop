@@ -17,6 +17,17 @@ import { KIND_LABEL, WORK_LOG_EVENT_LABEL } from "./node.ts";
 import type { NodeKind, WorkLogEvent } from "./node.ts";
 import { ACCOUNT_GROUPS, WISH_ACTION_LABEL } from "./ticket.ts";
 import type { WishAction } from "./ticket.ts";
+import {
+  AMORTIZATION_KIND_LABEL,
+  CONTRACT_KIND_LABEL,
+  CONTRACT_STATUS_LABEL,
+  DEPOSIT_RENEWAL_LABEL,
+  cycleMonthsLabel,
+  type AmortizationKind,
+  type ContractKind,
+  type ContractStatus,
+  type DepositRenewalMode,
+} from "./ticketContract.ts";
 import { describeRule, parseRule } from "./repeat.ts";
 import { periodLabel, periodOfKey, stationIdOfKey } from "./weekAims.ts";
 import { IDEAL_THEME_LABEL, WINDOW_CATEGORY_LABEL, isIdealTheme, isWindowCategory } from "./idealTecho.ts";
@@ -45,6 +56,7 @@ const TICKET_TABLES = [
   "wr_kinds",
   "tk_wishes",
   "tk_templates",
+  "tk_contracts",
 ] as const;
 
 /** 有意不匯出的同步表（裝置本地設定；相片附件內含壓縮圖片資料，由完整備份與雲端快照保護、不膨脹純文字匯出） */
@@ -800,6 +812,73 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
                 str(t.item),
                 str(t.note),
                 route(t),
+              ];
+            }),
+          ],
+        },
+        {
+          name: "合約.csv",
+          rows: [
+            [
+              "名稱",
+              "合約類型",
+              "狀態",
+              "幣別",
+              "本金",
+              "剩餘本金",
+              "每期金額",
+              "年利率",
+              "週期",
+              "續存／攤還方式",
+              "起算日",
+              "到期日",
+              "下次到期／扣款日",
+              "已繳／總期數",
+              "上次入帳日",
+              "合約帳戶",
+              "連動收付帳戶",
+              "分類",
+              "路線",
+              "備註",
+            ],
+            ...[...tb("tk_contracts")].sort(cmpPos).map((c): CsvCell[] => {
+              const cur = str(c.currency) || "TWD";
+              const dec = decOf(cur);
+              const kind = str(c.kind) as ContractKind;
+              const modeLabel =
+                kind === "deposit"
+                  ? (DEPOSIT_RENEWAL_LABEL[c.renewal_mode as DepositRenewalMode] ?? str(c.renewal_mode))
+                  : kind === "loan"
+                    ? (AMORTIZATION_KIND_LABEL[c.amortization_kind as AmortizationKind] ?? str(c.amortization_kind))
+                    : "";
+              const periodsLabel =
+                c.total_periods != null
+                  ? `${num(c.paid_periods) ?? 0}/${num(c.total_periods)}`
+                  : num(c.paid_periods)
+                    ? `${num(c.paid_periods)}`
+                    : "";
+              const rateStr = str(c.rate_text).trim();
+              return [
+                str(c.name),
+                CONTRACT_KIND_LABEL[kind] ?? str(c.kind),
+                CONTRACT_STATUS_LABEL[c.status as ContractStatus] ?? str(c.status),
+                cur,
+                minorToNumber(c.principal_minor, dec),
+                minorToNumber(c.remaining_principal_minor, dec),
+                minorToNumber(c.payment_minor, dec),
+                rateStr ? `${rateStr}%` : "",
+                num(c.cycle_months) != null ? cycleMonthsLabel(num(c.cycle_months) as number) : "",
+                modeLabel,
+                str(c.start_on),
+                str(c.maturity_on),
+                str(c.next_on),
+                periodsLabel,
+                str(c.last_settled_on),
+                accName(c.contract_account_id),
+                accName(c.linked_account_id),
+                catName(c.category_id),
+                route(c),
+                str(c.note),
               ];
             }),
           ],

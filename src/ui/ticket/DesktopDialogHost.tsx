@@ -14,6 +14,8 @@ import { TicketManagePanel } from "./dialogs/TicketManagePanel";
 import { RepeatEditor } from "./plan/RepeatEditor";
 import { SaveTemplateDialog } from "./dialogs/SaveTemplate";
 import { LegacySplitBody } from "./dialogs/LegacySplitModal";
+import { ContractEditor } from "./contracts/ContractEditor";
+import { ContractSettleModal } from "./contracts/ContractSettleModal";
 
 const TITLE: Record<TicketDialog["kind"], string> = {
   manage: "管帳",
@@ -24,6 +26,9 @@ const TITLE: Record<TicketDialog["kind"], string> = {
   budgets: "管帳",
   repeats: "管帳",
   repeat: "定期帳",
+  contracts: "管帳",
+  contract: "金融合約",
+  contractSettle: "合約入帳試算",
   templates: "管帳",
   saveTemplate: "存成常用",
   legacySplit: "舊帳隨筆分流小幫手",
@@ -33,6 +38,8 @@ export function DesktopDialogHost() {
   const dialog = useTicketStore((s) => s.dialog);
   const closeDialog = useTicketStore((s) => s.closeDialog);
   const closeAccountDialog = useTicketStore((s) => s.closeAccountDialog);
+  const closeContractEditor = useTicketStore((s) => s.closeContractEditor);
+  const closeContractSettle = useTicketStore((s) => s.closeContractSettle);
   const repeatDraft = useTicketStore((s) => s.repeatDraft);
   // 規則編輯器打開那一刻的草稿（dialog 物件換了＝重新打開，重拍一次）
   const base = useRef<{ dialog: TicketDialog; json: string } | null>(null);
@@ -44,10 +51,20 @@ export function DesktopDialogHost() {
   const isRepeat = dialog.kind === "repeat";
   const isNewAccount = dialog.kind === "newAccount";
   const isLegacySplit = dialog.kind === "legacySplit";
-  // 規則編輯器與新增帳戶的 Esc／×／暗幕＝「取消」：從「管帳」開的退回原分籤
+  const isContract = dialog.kind === "contract";
+  const isContractSettle = dialog.kind === "contractSettle";
+  // 規則編輯器、合約編輯器與新增帳戶的 Esc／×／暗幕＝「取消」：從「管帳」開的退回原分籤
   const onClose = () => {
     if (isNewAccount) {
       closeAccountDialog();
+      return;
+    }
+    if (isContract) {
+      closeContractEditor();
+      return;
+    }
+    if (isContractSettle) {
+      closeContractSettle();
       return;
     }
     if (!isRepeat) {
@@ -69,11 +86,17 @@ export function DesktopDialogHost() {
       onConfirm: () => useTicketStore.getState().closeRepeatEditor(),
     });
   };
-  const wide = isManage || isRepeat || isLegacySplit;
-  const hasFoot = isNewAccount || isRepeat || isLegacySplit;
+  const wide = isManage || isRepeat || isLegacySplit || isContract;
+  const hasFoot = isNewAccount || isRepeat || isLegacySplit || isContract || isContractSettle;
+  const dialogTitle =
+    dialog.kind === "contract"
+      ? dialog.id
+        ? "編輯金融合約"
+        : "新增金融合約"
+      : TITLE[dialog.kind];
   return (
     <DialogShell
-      title={TITLE[dialog.kind]}
+      title={dialogTitle}
       overline={{ zh: "售票口", latin: "Ticket Office" }}
       onClose={onClose}
       size={wide ? "L" : "M"}
@@ -86,6 +109,8 @@ export function DesktopDialogHost() {
         {isRepeat && <RepeatEditor onDone={onClose} />}
         {dialog.kind === "saveTemplate" && <SaveTemplateDialog onDone={closeDialog} />}
         {isLegacySplit && <LegacySplitBody onClose={closeDialog} />}
+        {isContract && <ContractEditor onDone={closeContractEditor} />}
+        {isContractSettle && <ContractSettleModal onDone={closeContractSettle} />}
       </DialogFootTarget>
     </DialogShell>
   );

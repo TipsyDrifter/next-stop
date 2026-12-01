@@ -104,7 +104,18 @@ export interface LostFoundDeps {
   notes: Pick<NoteRepository, "restore">;
   tags: Pick<TagRepository, "restoreDeleted" | "writeBodyAndSyncTags">;
   timetable: Pick<TimetableRepository, "restore" | "restoreCategory" | "restoreGoal" | "restoreRoutine" | "previewCover">;
-  ticket: Pick<TicketRepository, "restoreEntry" | "pickUpRepeat" | "repeatPickUpCols" | "restoreWish" | "restoreTemplate" | "restoreBudget" | "restoreCategory" | "restoreAccount">;
+  ticket: Pick<
+    TicketRepository,
+    | "restoreEntry"
+    | "pickUpRepeat"
+    | "repeatPickUpCols"
+    | "restoreWish"
+    | "restoreTemplate"
+    | "restoreBudget"
+    | "restoreCategory"
+    | "restoreAccount"
+    | "restoreContract"
+  >;
   aims: Pick<WeekAimRepository, "restoreAim">;
   ideal?: Pick<IdealRepository, "restoreCard" | "restoreReflection">;
   readSnapshot(key: string): Promise<CloudSnapshot>;
@@ -215,6 +226,9 @@ export class SqliteLostFoundRepository implements LostFoundRepository {
         return {};
       case "tk_accounts":
         await ticket.restoreAccount(item.id);
+        return {};
+      case "tk_contracts":
+        await ticket.restoreContract(item.id);
         return {};
       case "week_aims":
         await aims.restoreAim(item.id);

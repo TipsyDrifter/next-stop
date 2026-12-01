@@ -61,10 +61,12 @@ test("countNoun：量詞＋名詞；「一＋量詞」開頭的名詞剝掉那�
   assert.equal(countNoun("tags", 4), "4 枚荷札");
 });
 
-test("TBL_NOUN 收齊核心三表與三線九張表", () => {
-  for (const t of ["nodes", "work_logs", "occurrences", "notes", "tags", "taggings", "time_categories", "time_blocks", "tk_currencies", "tk_accounts", "tk_categories", "tk_entries"]) {
+test("TBL_NOUN 收齊核心三表與三線各同步表（含金融合約 tk_contracts）", () => {
+  for (const t of ["nodes", "work_logs", "occurrences", "notes", "tags", "taggings", "time_categories", "time_blocks", "tk_currencies", "tk_accounts", "tk_categories", "tk_entries", "tk_contracts"]) {
     assert.ok(TBL_NOUN[t], t);
   }
+  assert.equal(nounOf("tk_contracts"), "金融合約");
+  assert.equal(countNoun("tk_contracts", 2), "2 份金融合約");
 });
 
 test("settings 表有名詞：Rust 對每張表都記通知，核心 settings（day_start_hour）不能掉成「一筆資料（hour）」", () => {

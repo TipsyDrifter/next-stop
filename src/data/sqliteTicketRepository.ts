@@ -110,6 +110,23 @@ import { todayKey } from "../lib/date";
 import { matchesQuery } from "../domain/ticketView";
 import { planInstallmentSlices } from "../domain/ticketInstallment";
 import { clampCardDay } from "../domain/ticketCardCycle";
+import {
+  applyContractPatch,
+  buildContractRow,
+  contractOrder,
+  diffContractCols,
+  planContractSettle,
+  planReorderContracts,
+  type AmortizationKind,
+  type ContractKind,
+  type ContractPatch,
+  type ContractRow,
+  type ContractSettleExecution,
+  type ContractSettleReceipt,
+  type ContractStatus,
+  type DepositRenewalMode,
+  type NewContractInput,
+} from "../domain/ticketContract";
 import type {
   AccountPatch,
   CurrencyPatch,
@@ -229,7 +246,47 @@ const TPL_COLS = [
   "deleted_at",
 ] as const;
 
-type TkTable = "tk_currencies" | "tk_accounts" | "tk_categories" | "tk_entries" | "tk_budgets" | "tk_repeats" | "tk_wishes" | "tk_templates" | "wr_kinds";
+const CON_COLS = [
+  "kind",
+  "name",
+  "status",
+  "currency",
+  "contract_account_id",
+  "linked_account_id",
+  "category_id",
+  "route_id",
+  "principal_minor",
+  "remaining_principal_minor",
+  "payment_minor",
+  "rate_text",
+  "cycle_months",
+  "amortization_kind",
+  "renewal_mode",
+  "start_on",
+  "maturity_on",
+  "next_on",
+  "payment_day",
+  "total_periods",
+  "paid_periods",
+  "last_settled_on",
+  "note",
+  "position",
+  "created_at",
+  "updated_at",
+  "deleted_at",
+] as const;
+
+type TkTable =
+  | "tk_currencies"
+  | "tk_accounts"
+  | "tk_categories"
+  | "tk_entries"
+  | "tk_budgets"
+  | "tk_repeats"
+  | "tk_wishes"
+  | "tk_templates"
+  | "wr_kinds"
+  | "tk_contracts";
 
 const COLS_OF: Record<TkTable, readonly string[]> = {
   tk_currencies: CUR_COLS,
@@ -241,12 +298,14 @@ const COLS_OF: Record<TkTable, readonly string[]> = {
   tk_wishes: WISH_COLS,
   tk_templates: TPL_COLS,
   wr_kinds: WR_KIND_COLS,
+  tk_contracts: CON_COLS,
 };
 /** 預算的 upsert（③契約 §3.5-2）：重設同一個預算＝同一列、復活墓碑 */
 const BUDGET_UPSERT = "DO UPDATE SET amount_minor = excluded.amount_minor, deleted_at = NULL, updated_at = excluded.updated_at";
 const REPEAT_GONE = "這筆定期帳已經刪除了";
 const WISH_GONE = AIDS_TEXT.wishGone;
 const TEMPLATE_GONE = AIDS_TEXT.templateGone;
+const CONTRACT_GONE = "這份金融合約已經刪除了";
 
 /** 陣列切段（`IN (…)` 不超過 `IN_LIMIT` 個參數、寫入每 `IMPORT_CHUNK` 筆一批） */
 function chunks<T>(list: readonly T[], size: number): T[][] {
@@ -319,6 +378,33 @@ const truthy = (v: unknown): boolean => v === 1 || v === true || v === "1";
 const normEntry = (r: EntryRow): EntryRow => (r.item === null || r.item === undefined ? { ...r, item: "" } : r);
 const normRepeat = (r: RepeatRow): RepeatRow => (r.item === null || r.item === undefined ? { ...r, item: "" } : r);
 const normTemplate = (r: TemplateRow): TemplateRow => (r.item === null || r.item === undefined ? { ...r, item: "" } : r);
+const normContract = (r: ContractRow): ContractRow => ({
+  ...r,
+  kind: (r.kind as ContractKind) ?? "deposit",
+  status: (r.status as ContractStatus) ?? "active",
+  contract_account_id: r.contract_account_id ?? null,
+  linked_account_id: r.linked_account_id ?? null,
+  category_id: r.category_id ?? null,
+  route_id: r.route_id ?? null,
+  principal_minor: Number(r.principal_minor ?? 0),
+  remaining_principal_minor: Number(r.remaining_principal_minor ?? 0),
+  payment_minor: Number(r.payment_minor ?? 0),
+  rate_text: r.rate_text ?? "",
+  cycle_months: Number(r.cycle_months ?? 12),
+  amortization_kind: (r.amortization_kind as AmortizationKind) ?? "equal_payment",
+  renewal_mode: (r.renewal_mode as DepositRenewalMode) ?? "return",
+  maturity_on: r.maturity_on ?? null,
+  next_on: r.next_on ?? null,
+  payment_day: r.payment_day === null || r.payment_day === undefined ? null : Number(r.payment_day),
+  total_periods: r.total_periods === null || r.total_periods === undefined ? null : Number(r.total_periods),
+  paid_periods: Number(r.paid_periods ?? 0),
+  last_settled_on: r.last_settled_on ?? null,
+  note: r.note ?? "",
+  position: Number(r.position ?? 0),
+  device_id: r.device_id ?? null,
+  synced_at: r.synced_at ?? null,
+  deleted_at: r.deleted_at ?? null,
+});
 
 export class SqliteTicketRepository implements TicketRepository {
   private itemBackfilled = false;
@@ -1778,9 +1864,152 @@ export class SqliteTicketRepository implements TicketRepository {
     await this.writePositions(db, "tk_templates", planMoveTo(all, id, index));
   }
 
+  /* ── 長線金融合約匣（tk_contracts；v1.43 · 4A，0030） ── */
+
+  async listContracts(): Promise<ContractRow[]> {
+    const db = await getDb();
+    const rows = await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE ${ALIVE}`);
+    return rows.map(normContract).sort(contractOrder);
+  }
+
+  async getContract(id: string): Promise<ContractRow | null> {
+    const db = await getDb();
+    const rows = await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE id = $1 AND ${ALIVE}`, [id]);
+    return rows[0] ? normContract(rows[0]) : null;
+  }
+
+  private async contractOrThrow(db: Database, id: string): Promise<ContractRow> {
+    const rows = await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE id = $1 AND ${ALIVE}`, [id]);
+    if (!rows[0]) throw new RangeError(CONTRACT_GONE);
+    return normContract(rows[0]);
+  }
+
+  private async checkContractRefs(db: Database, p: ContractPatch): Promise<void> {
+    if (p.contractAccountId) await this.accountOrThrow(db, p.contractAccountId);
+    if (p.linkedAccountId) await this.accountOrThrow(db, p.linkedAccountId);
+    if (p.categoryId && !isUncat(p.categoryId)) await this.categoryOrThrow(db, p.categoryId);
+    if (p.currency !== undefined) {
+      const code = currencyCode(p.currency);
+      const cur = await db.select<{ id: string }[]>(`SELECT id FROM tk_currencies WHERE code = $1 AND ${ALIVE}`, [code]);
+      if (!cur[0]) throw new RangeError(`沒有這個幣別：${code}`);
+    }
+  }
+
+  async createContract(input: NewContractInput): Promise<ContractRow> {
+    const db = await getDb();
+    await this.ensureItemBackfill(db);
+    await this.checkContractRefs(db, input);
+    const max = await db.select<{ m: number | null }[]>(`SELECT MAX(position) AS m FROM tk_contracts WHERE ${ALIVE}`);
+    const row = buildContractRow(input, {
+      id: uuid(),
+      position: (max[0]?.m ?? -1) + 1,
+      nowIso: nowUtcIso(),
+    });
+    const b = newWriteBatch();
+    pushInsert(b, "tk_contracts", row);
+    await this.commit(db, b);
+    return row;
+  }
+
+  async updateContract(id: string, patch: ContractPatch): Promise<ContractRow> {
+    const db = await getDb();
+    const c = await this.contractOrThrow(db, id);
+    await this.checkContractRefs(db, patch);
+    const res = applyContractPatch(c, patch, nowUtcIso());
+    if (!Object.keys(res.cols).length) return c;
+    const b = newWriteBatch();
+    pushUpdate(b, "tk_contracts", id, res.cols, ` AND ${ALIVE}`);
+    await this.commit(db, b);
+    return res.row;
+  }
+
+  async reorderContracts(orderedIds: readonly string[]): Promise<void> {
+    const db = await getDb();
+    const all = (await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE ${ALIVE}`)).map(normContract);
+    const moves = planReorderContracts(all, orderedIds);
+    await this.writePositions(db, "tk_contracts", moves);
+  }
+
+  async moveContractTo(id: string, index: number): Promise<void> {
+    const db = await getDb();
+    const target = await this.contractOrThrow(db, id);
+    const sibs = (
+      await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE ${ALIVE} AND status = $1`, [target.status])
+    )
+      .map(normContract)
+      .sort(contractOrder);
+    await this.writePositions(db, "tk_contracts", planMoveTo(sibs, id, index));
+  }
+
+  async softDeleteContract(id: string): Promise<void> {
+    await this.softDeleteIn("tk_contracts", id);
+  }
+
+  async restoreContract(id: string): Promise<void> {
+    await this.restoreIn("tk_contracts", id);
+  }
+
+  async settleContract(input: ContractSettleExecution): Promise<ContractSettleReceipt> {
+    const db = await getDb();
+    await this.ensureItemBackfill(db);
+    const prev = await this.contractOrThrow(db, input.contractId);
+    const ctx = await this.ctx(db);
+    const nowIso = nowUtcIso();
+    const res = planContractSettle(prev, input, ctx, { nextId: uuid, nowIso });
+    const b = newWriteBatch();
+    for (const entry of res.entries) {
+      pushInsert(b, "tk_entries", entry, "DO NOTHING");
+    }
+    if (Object.keys(res.contractCols).length > 0) {
+      pushUpdate(b, "tk_contracts", prev.id, res.contractCols, ` AND ${ALIVE}`);
+    }
+    await this.commit(db, b);
+    return {
+      contractId: prev.id,
+      previousContract: prev,
+      updatedContract: res.updatedContract,
+      createdEntries: res.entries,
+      createdEntryIds: res.entries.map((e) => e.id),
+    };
+  }
+
+  async undoContractSettle(receipt: ContractSettleReceipt): Promise<void> {
+    const db = await getDb();
+    const now = nowUtcIso();
+    const b = newWriteBatch();
+    if (receipt.createdEntryIds.length > 0) {
+      for (const part of chunks(receipt.createdEntryIds, IN_LIMIT)) {
+        const ph = part.map((_, i) => `$${i + 1}`).join(", ");
+        const aliveRows = await db.select<{ id: string }[]>(
+          `SELECT id FROM tk_entries WHERE ${ALIVE} AND id IN (${ph})`,
+          part as unknown[],
+        );
+        for (const r of aliveRows) {
+          b.stmts.push({
+            sql: `UPDATE tk_entries SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND ${ALIVE}`,
+            args: [now, r.id],
+          });
+          addOp(b, "tk_entries", r.id, "delete", { deleted_at: now, updated_at: now });
+        }
+      }
+    }
+    const curRows = await db.select<ContractRow[]>(`SELECT * FROM tk_contracts WHERE id = $1`, [receipt.contractId]);
+    if (curRows[0]) {
+      const cur = normContract(curRows[0]);
+      const diff = diffContractCols(cur, receipt.previousContract, now);
+      const restoreCols: Record<string, unknown> = { ...diff.cols };
+      if (cur.deleted_at !== null) restoreCols.deleted_at = null;
+      if (Object.keys(restoreCols).length > 0) {
+        restoreCols.updated_at = now;
+        pushUpdate(b, "tk_contracts", receipt.contractId, restoreCols);
+      }
+    }
+    await this.commit(db, b);
+  }
+
   /** 軟刪（delete op）；已刪或不存在＝不寫 */
   private async softDeleteIn(
-    tbl: "tk_wishes" | "tk_templates" | "wr_kinds" | "tk_categories" | "tk_accounts",
+    tbl: "tk_wishes" | "tk_templates" | "wr_kinds" | "tk_categories" | "tk_accounts" | "tk_contracts",
     id: string,
   ): Promise<void> {
     const db = await getDb();
@@ -1795,7 +2024,7 @@ export class SqliteTicketRepository implements TicketRepository {
 
   /** 復原（upsert op { deleted_at: null, updated_at }）；沒刪或不存在＝不寫 */
   private async restoreIn(
-    tbl: "tk_wishes" | "tk_templates" | "wr_kinds" | "tk_categories" | "tk_accounts",
+    tbl: "tk_wishes" | "tk_templates" | "wr_kinds" | "tk_categories" | "tk_accounts" | "tk_contracts",
     id: string,
   ): Promise<void> {
     const db = await getDb();

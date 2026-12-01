@@ -148,6 +148,23 @@ function buildOpenAction(
       });
   }
 
+  if (item.tbl === "tk_contracts") {
+    return () =>
+      runAtomicNav(async () => {
+        const ui = useUiStore.getState();
+        if (shell === "desktop") {
+          ui.setSettingsOpen(false);
+          ui.setPage("ticket");
+        } else {
+          ui.setMobileTab("ticket");
+        }
+        const tk = useTicketStore.getState();
+        await tk.init(shell);
+        await tk.setView("accounts");
+        tk.focusContract(item.row_id);
+      });
+  }
+
   if (item.tbl === "tk_budgets" || item.tbl === "tk_categories" || item.tbl === "tk_repeats" || item.tbl === "tk_templates") {
     return () =>
       runAtomicNav(async () => {

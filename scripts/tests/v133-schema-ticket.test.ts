@@ -212,5 +212,115 @@ for (const [name, make] of makers) {
       // 不存在的幣別 ⇒ RangeError
       await assert.rejects(() => repo.setMainCurrency("EUR"), RangeError);
     });
+
+    test("v1.43 金融合約匣：單一 WriteBatch 原子 settleContract 與 undoContractSettle、#101 整組排序", async () => {
+      const { repo, db } = make();
+      await repo.ensureStarterRows();
+      const bank = await repo.createAccount({
+        name: "薪轉活存",
+        group: "bank",
+        currency: "TWD",
+        openingMinor: 10_000_000,
+        occurredOn: "2026-11-01",
+      });
+      const loanAcc = await repo.createAccount({
+        name: "信貸負債戶",
+        group: "loan",
+        currency: "TWD",
+        openingMinor: -12_000_000,
+        occurredOn: "2026-11-01",
+      });
+
+      const cLoan = await repo.createContract({
+        kind: "loan",
+        name: "青年信貸",
+        currency: "TWD",
+        contractAccountId: loanAcc.id,
+        linkedAccountId: bank.id,
+        categoryId: UNCAT_EXPENSE_ID,
+        principalMinor: 12_000_000,
+        remainingPrincipalMinor: 12_000_000,
+        rateText: "2.4",
+        amortizationKind: "equal_principal",
+        startOn: "2026-11-10",
+        nextOn: "2026-12-10",
+        paymentDay: 10,
+        totalPeriods: 12,
+        paidPeriods: 0,
+      });
+      const cIns = await repo.createContract({
+        kind: "insurance",
+        name: "年繳醫療險",
+        currency: "TWD",
+        linkedAccountId: bank.id,
+        categoryId: UNCAT_EXPENSE_ID,
+        paymentMinor: 1_800_000,
+        cycleMonths: 12,
+        startOn: "2025-12-15",
+        nextOn: "2026-12-15",
+        paymentDay: 15,
+        totalPeriods: 20,
+        paidPeriods: 1,
+      });
+
+      // #101 整組重寫 position
+      await repo.reorderContracts([cIns.id, cLoan.id]);
+      const reordered = await repo.listContracts();
+      assert.deepEqual(
+        reordered.map((c: { id: string; position: number }) => [c.id, c.position]),
+        [
+          [cIns.id, 0],
+          [cLoan.id, 1],
+        ],
+      );
+
+      // 單一 WriteBatch 原子本息攤還入帳（微調尾差：本金 10,001 元、利息 239 元）
+      const batchBeforeSettle = db?.batches.length ?? 0;
+      const receipt = await repo.settleContract({
+        contractId: cLoan.id,
+        occurredOn: "2026-12-10",
+        principalMinor: 1_000_100,
+        interestMinor: 23_900,
+      });
+      assert.equal(receipt.createdEntryIds.length, 2);
+      if (db) {
+        assert.equal(db.batches.length, batchBeforeSettle + 1, "settleContract 必須在單一 WriteBatch 寫入");
+        const ops = db.batches[db.batches.length - 1];
+        assert.equal(ops.filter((o) => o.tbl === "tk_entries" && o.op === "upsert").length, 2);
+        assert.equal(ops.filter((o) => o.tbl === "tk_contracts" && o.op === "upsert").length, 1);
+      }
+
+      const balsAfter = await repo.balances();
+      assert.equal(balsAfter[bank.id], 10_000_000 - 1_000_100 - 23_900);
+      assert.equal(balsAfter[loanAcc.id], -12_000_000 + 1_000_100);
+      const afterLoan = await repo.getContract(cLoan.id);
+      assert.equal(afterLoan.remaining_principal_minor, 12_000_000 - 1_000_100);
+      assert.equal(afterLoan.paid_periods, 1);
+      assert.equal(afterLoan.next_on, "2027-01-10");
+
+      // 6 秒復原：單一 WriteBatch 軟刪剛產生的兩筆帳並還原合約快照
+      const batchBeforeUndo = db?.batches.length ?? 0;
+      await repo.undoContractSettle(receipt);
+      if (db) {
+        assert.equal(db.batches.length, batchBeforeUndo + 1, "undoContractSettle 必須在單一 WriteBatch 寫入");
+      }
+      const balsRestored = await repo.balances();
+      assert.equal(balsRestored[bank.id], 10_000_000);
+      assert.equal(balsRestored[loanAcc.id], -12_000_000);
+      const restoredLoan = await repo.getContract(cLoan.id);
+      assert.equal(restoredLoan.remaining_principal_minor, 12_000_000);
+      assert.equal(restoredLoan.paid_periods, 0);
+      assert.equal(restoredLoan.next_on, "2026-12-10");
+    });
   });
 }
+
+test("MemoryTicketRepository(seedDemo: true) 預設內建 3 筆代表性金融合約（定存／保單／貸款）", async () => {
+  const demo = new MemoryTicketRepository({ seedDemo: true });
+  const contracts = await demo.listContracts();
+  assert.equal(contracts.length, 3);
+  assert.deepEqual(
+    contracts.map((c: { kind: string }) => c.kind).sort(),
+    ["deposit", "insurance", "loan"],
+  );
+});

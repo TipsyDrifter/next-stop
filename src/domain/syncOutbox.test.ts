@@ -114,6 +114,36 @@ describe("groupOutboxRows & formatOutboxLine", () => {
     assert.equal(formatOutboxLine(grouped[0], { label: "筆記「週記」" }).full, "筆記「週記」 · 已復原");
   });
 
+  it("translates tk_contracts columns and preserves kind-aware fallback label on delete", () => {
+    const rows: OutboxRow[] = [
+      mkRow(3, "tk_contracts", "c-dep", "delete", {
+        deleted_at: "2026-12-01T08:03:00.000Z",
+        updated_at: "2026-12-01T08:03:00.000Z",
+      }),
+      mkRow(2, "tk_contracts", "c-loan", "upsert", {
+        remaining_principal_minor: 9_000_000,
+        paid_periods: 3,
+        next_on: "2027-01-10",
+        updated_at: "2026-12-01T08:02:00.000Z",
+      }),
+      mkRow(1, "tk_contracts", "c-dep", "upsert", {
+        kind: "deposit",
+        name: "台銀一年期定存",
+        principal_minor: 10_000_000,
+        created_at: "2026-12-01T08:01:00.000Z",
+        updated_at: "2026-12-01T08:01:00.000Z",
+        deleted_at: null,
+      }),
+    ];
+    const grouped = groupOutboxRows(rows);
+    assert.equal(grouped.length, 2);
+    assert.equal(formatOutboxLine(grouped[0], null).full, "定存「台銀一年期定存」 · 已刪除");
+    assert.equal(
+      formatOutboxLine(grouped[1], { label: "貸款「青年信貸」" }).full,
+      "貸款「青年信貸」 · 修改了剩餘本金、已繳期數、下次到期／扣款日",
+    );
+  });
+
   it("normalizes entity_tags alias to taggings", () => {
     const rows: OutboxRow[] = [
       mkRow(1, "entity_tags", "tg-1", "upsert", {

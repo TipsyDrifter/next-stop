@@ -24,6 +24,7 @@ import {
 import { MAX_CARD_DAY, MIN_CARD_DAY } from "../../../domain/ticketCardCycle";
 import { MFullPage } from "../../common/MFullPage";
 import { shortDayKey } from "../../common/DatePicker";
+import { AccountContractsCard } from "../contracts/AccountContractsCard";
 import { useImeGuard } from "./mobileBits";
 
 const CARD_DAYS = Array.from({ length: MAX_CARD_DAY - MIN_CARD_DAY + 1 }, (_, i) => i + MIN_CARD_DAY);
@@ -338,6 +339,8 @@ export function MobileAccountPage({ id }: { id: string }) {
             </div>
           )}
         </div>
+
+        <AccountContractsCard accountId={acc.id} shell="mobile" />
 
         <div className="ns-tk-macct-links">
           <button

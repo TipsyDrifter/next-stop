@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CARD_DUE_DAYS_OPTIONS,
+  CONTRACT_DUE_DAYS_OPTIONS,
   LATE_DAYS_OPTIONS,
   TIMED_BEFORE_OPTIONS,
   activeGentleReviews,
@@ -54,6 +55,7 @@ export function useReminderOnCount(): number {
     "routine",
     "repeat",
     "ticketCardDueOn",
+    "ticketContractDueOn",
     "sync",
     "backup",
   ];
@@ -474,6 +476,29 @@ export function ReminderSettingsBody({ shell }: { shell: Shell }) {
             on={settings.ticketCardDueOn}
             onFlip={() => void update({ ticketCardDueOn: !settings.ticketCardDueOn })}
             label="信用卡繳款提醒"
+          />
+        </Row>
+        <Row
+          title={
+            <>
+              長線合約到期／扣款：提前
+              <NumSelect
+                label="長線合約到期或扣款提前幾天提醒"
+                value={settings.ticketContractDueDays}
+                options={CONTRACT_DUE_DAYS_OPTIONS}
+                disabled={!settings.ticketContractDueOn}
+                format={String}
+                onChange={(ticketContractDueDays) => void update({ ticketContractDueDays })}
+              />
+              天
+            </>
+          }
+          when="定存到期、保單與貸款扣款前與當日早上"
+        >
+          <Toggle
+            on={settings.ticketContractDueOn}
+            onFlip={() => void update({ ticketContractDueOn: !settings.ticketContractDueOn })}
+            label="長線合約到期與扣款提醒"
           />
         </Row>
       </Group>

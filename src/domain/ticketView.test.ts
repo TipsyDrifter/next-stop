@@ -148,12 +148,13 @@ const entries: EntryRow[] = [
   makeEntry({ id: "e_dec_future", occurred_on: "2026-12-01", main_minor: 500, category_id: "cat_food" }),
 ];
 
-test("2B-1a — TICKET_MANAGE_TABS 涵蓋全套六籤且順序固定", () => {
+test("2B-1a — TICKET_MANAGE_TABS 涵蓋全套七籤（含合約）且順序固定", () => {
   assert.deepEqual(
     TICKET_MANAGE_TABS.map((t) => t.key),
-    ["categories", "accountOrder", "budgets", "repeats", "templates", "currencies"],
+    ["categories", "accountOrder", "budgets", "repeats", "contracts", "templates", "currencies"],
   );
   assert.equal(isTicketManageTab("repeats"), true);
+  assert.equal(isTicketManageTab("contracts"), true);
   assert.equal(isTicketManageTab("newAccount"), false);
 });
 

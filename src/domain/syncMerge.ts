@@ -45,6 +45,7 @@ export const TBL_NOUN: Readonly<Record<string, { noun: string; unit: string }>> 
   tk_budgets: { noun: "預算", unit: "個" }, // 售票口④ 順手：③的另一張表也一直印成「一筆資料」
   tk_wishes: { noun: "願望", unit: "件" }, // 售票口④
   tk_templates: { noun: "常用票種", unit: "個" }, // 售票口④
+  tk_contracts: { noun: "金融合約", unit: "份" }, // 第九本第四梯 v1.43 4A
   node_time_overrides: { noun: "班次時刻", unit: "筆" }, // 同步引擎班 D-主-120：逐班時刻覆寫列
   stamps: { noun: "駅スタンプ", unit: "枚" }, // 車庫與回顧 D-主-214
   week_aims: { noun: "方針", unit: "句" }, // 戊 D-主-263

@@ -34,6 +34,7 @@ import { IconDots, IconPlus } from "../../common/icons";
 import { Money } from "../parts/Money";
 import { acctLabel } from "../TicketLedger";
 import { switchView } from "./ViewSwitch";
+import { ContractsSection } from "../contracts/ContractsSection";
 import "../ticket-4.css";
 import "../ticket-4b.css";
 
@@ -47,12 +48,13 @@ function openAdjust(id: string): void {
 
 export function AccountsView() {
   const accounts = useTicketStore((s) => s.accounts);
+  const hasContracts = useTicketStore((s) => s.contracts.some((c) => c.deleted_at === null));
   const [archOpen, setArchOpen] = useState(false);
   const groups = groupAccounts(accounts);
   const archived = archivedAccounts(accounts);
   const store = useTicketStore.getState;
 
-  if (!groups.length && !archived.length) {
+  if (!groups.length && !archived.length && !hasContracts) {
     return (
       <div className="ns-tk-book is-empty">
         <EmptyState
@@ -72,6 +74,7 @@ export function AccountsView() {
           <GroupList groupKey={group.key} list={list} />
         </section>
       ))}
+      <ContractsSection shell="desktop" />
       {archived.length > 0 && (
         <section className="ns-tk-ac-arch" aria-label="已封存的帳戶">
           <button type="button" className="tog" aria-expanded={archOpen} onClick={() => setArchOpen(!archOpen)}>

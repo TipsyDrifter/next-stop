@@ -32,6 +32,7 @@ const OPENABLE: ReadonlySet<LostKindKey> = new Set<LostKindKey>([
   "note",
   "diary",
   "tk_entry",
+  "tk_contract",
 ]);
 
 const gone = () => useUiStore.getState().showToast({ message: "找不到這一筆，可能又被刪了" });
@@ -62,6 +63,15 @@ async function open(item: Pick<LostItem, "kind" | "table" | "id">, mobile: boole
       if (mobile) ui.setMobileTab("ticket");
       else ui.setPage("ticket");
       await useTicketStore.getState().jumpToEntry(item.id);
+      return;
+    }
+    if (item.kind === "tk_contract") {
+      if (mobile) ui.setMobileTab("ticket");
+      else ui.setPage("ticket");
+      const tk = useTicketStore.getState();
+      await tk.init(mobile ? "mobile" : "desktop");
+      await tk.setView("accounts");
+      tk.focusContract(item.id);
     }
   });
 }

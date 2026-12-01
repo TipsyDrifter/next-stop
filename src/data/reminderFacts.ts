@@ -6,7 +6,7 @@
  * 設定關掉的種類不讀。某一段讀失敗只丟那一段（記一行、給空），不拖累別段：寧可少響一種，不要全部不響。
  * `dayStartHour` 一律明傳：`listToday`、`listCalendar` 的參數預設是 3，App 預設是 6。
  */
-import { nodeRepo } from "./index";
+import { nodeRepo, settingsRepo } from "./index";
 import { timetableRepo } from "./timetableRepository";
 import { ticketRepo } from "./ticketRepository";
 import { weekAimRepo } from "./weekAimRepository";
@@ -14,10 +14,12 @@ import { addDays, todayKey } from "../lib/date";
 import type { NodeRow } from "../domain";
 import {
   REMINDER_HORIZON_DAYS,
+  daysBetween,
   type AimWeekFact,
   type CardDueFact,
   type DueFact,
   type LateFact,
+  type ReminderContractDueFact,
   type ReminderFacts,
   type ReminderSettings,
   type RepeatFact,
@@ -26,8 +28,10 @@ import {
   type TimedFact,
 } from "../domain/reminders";
 import { projectFixed } from "../domain/repeat";
-import { moneyText } from "../domain/ticket";
+import { currencySymbol, maskedMoneyText, moneyText } from "../domain/ticket";
 import { creditCardCycleOf, isCardDueForReminder } from "../domain/ticketCardCycle";
+import { estimateContractHeadlineMinor } from "../domain/ticketContract";
+import { KEY_LOCK_PIN_HASH, KEY_PRIVACY_MASKED, hasPinRecord, parsePrivacyMasked } from "../domain/ticketLock";
 import { parseFixedRule, parseSkipped } from "../domain/ticketPlan";
 import { dayRoutineOf, segName } from "../domain/timetableRoutine";
 import { weekEndOf, weekOnOf } from "../domain/weekAims";
@@ -196,6 +200,40 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
           return out;
         });
 
+  const contractDues: ReminderContractDueFact[] =
+    !s.ticketContractDueOn || !o.open.ticket
+      ? []
+      : await part("金融合約到期與扣款", async () => {
+          const [contracts, curs, rawMasked, rawPinHash] = await Promise.all([
+            ticketRepo.listContracts(),
+            ticketRepo.listCurrencies(),
+            settingsRepo.get(KEY_PRIVACY_MASKED).catch(() => null),
+            settingsRepo.get(KEY_LOCK_PIN_HASH).catch(() => null),
+          ]);
+          // 開啟金額隱私遮罩，或設有 4 位數帳本密碼鎖時，系統通知與設定頁近期提醒一律遮罩真實金額
+          const masked = parsePrivacyMasked(rawMasked) || hasPinRecord(rawPinHash);
+          const decimals = new Map(curs.map((c) => [c.code, c.decimals] as const));
+          const out: ReminderContractDueFact[] = [];
+          for (const c of contracts) {
+            if (c.deleted_at !== null || c.status !== "active" || !c.next_on) continue;
+            const daysUntil = daysBetween(c.next_on, today);
+            if (daysUntil < 0 || daysUntil > s.ticketContractDueDays) continue;
+            const headline = estimateContractHeadlineMinor(c, today);
+            const amountText = masked
+              ? maskedMoneyText(c.currency)
+              : `${currencySymbol(c.currency)} ${moneyText(headline.minor, decimals.get(c.currency) ?? 2)}`;
+            out.push({
+              contractId: c.id,
+              contractKind: c.kind,
+              name: c.name,
+              status: c.status,
+              eventOn: c.next_on,
+              amountText,
+            });
+          }
+          return out;
+        });
+
   const routines: RoutineFact[] =
     !s.routine || !o.open.timetable
       ? []
@@ -233,5 +271,17 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
     }
   }
 
-  return { today, dayStartHour: h, dues, lates, timed, aimWeeks, repeats, routines, stationSoon, cardDues };
+  return {
+    today,
+    dayStartHour: h,
+    dues,
+    lates,
+    timed,
+    aimWeeks,
+    repeats,
+    routines,
+    stationSoon,
+    cardDues,
+    contractDues,
+  };
 }

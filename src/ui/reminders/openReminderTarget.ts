@@ -82,6 +82,20 @@ export async function openReminderTarget(t: ReminderTarget, shell: "desktop" | "
         }
         return;
       }
+      case "ticketContract": {
+        if (!isLineOpen("ticket", shell)) return;
+        if (shell === "desktop") ui.setPage("ticket");
+        else ui.setMobileTab("ticket");
+        try {
+          await useTicketStore.getState().init(shell);
+        } catch {
+          return;
+        }
+        const st = useTicketStore.getState();
+        if (st.view !== "accounts") await st.setView("accounts");
+        useTicketStore.getState().focusContract(t.contractId);
+        return;
+      }
       case "routine":
         lineReportJump("timetable", { day: t.day }, shell)?.();
         return;

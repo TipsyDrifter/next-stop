@@ -78,6 +78,7 @@ export const useAttachmentStore = mk({
   bumpCount() {},
 });
 `;
+const FAKE_REMINDER_STORE = `export function notifyReminderFactsChanged() {}`;
 
 const dataUrl = (src: string) => "data:text/javascript," + encodeURIComponent(src);
 
@@ -88,15 +89,16 @@ registerHooks({
       if (specifier === "../lib/db") return { url: dataUrl(FAKE_DB), shortCircuit: true };
       if (specifier === "./syncRepository") return { url: dataUrl(FAKE_SYNC), shortCircuit: true };
       if (specifier === "@tauri-apps/api/core") return { url: dataUrl(FAKE_CORE), shortCircuit: true };
+      if (specifier === "../data") return { url: dataUrl(FAKE_DATA), shortCircuit: true };
       if (parent.includes("/src/store/ticketStore")) {
         if (specifier === "../data/ticketRepository") return { url: dataUrl(FAKE_REPO), shortCircuit: true };
-        if (specifier === "../data") return { url: dataUrl(FAKE_DATA), shortCircuit: true };
         if (specifier === "./uiStore") return { url: dataUrl(FAKE_UI), shortCircuit: true };
         if (specifier === "./nodeStore") return { url: dataUrl(FAKE_NODE), shortCircuit: true };
         if (specifier === "../data/tagRepo") return { url: dataUrl(FAKE_TAG_REPO), shortCircuit: true };
         if (specifier === "./tagStore") return { url: dataUrl(FAKE_TAG_STORE), shortCircuit: true };
         if (specifier === "../data/attachmentRepo") return { url: dataUrl(FAKE_ATTACHMENT_REPO), shortCircuit: true };
         if (specifier === "./attachmentStore") return { url: dataUrl(FAKE_ATTACHMENT_STORE), shortCircuit: true };
+        if (specifier === "./reminderStore") return { url: dataUrl(FAKE_REMINDER_STORE), shortCircuit: true };
       }
       if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) return nextResolve(specifier + ".ts", context);
     }
@@ -179,6 +181,7 @@ const repo = {
   },
   async listBudgets() { return []; },
   async listRepeats() { return []; },
+  async listContracts() { return []; },
   async materializeRepeats() { return { created: 0 }; },
   async listWishes() { return []; },
   async listWishKinds() { return []; },
@@ -223,6 +226,16 @@ describe("ticketStore v1.32（2B-1a & 2B-2）", async () => {
     assert.equal(st().dialog?.kind, "repeat");
     st().closeRepeatEditor();
     assert.deepEqual(st().dialog, { kind: "manage", tab: "repeats" });
+
+    st().openDialog({ kind: "manage", tab: "contracts" });
+    st().openContractEditor(null, "loan");
+    assert.deepEqual(st().dialog, { kind: "contract", id: null, presetKind: "loan" });
+    st().closeContractEditor();
+    assert.deepEqual(st().dialog, { kind: "manage", tab: "contracts" });
+    st().openContractSettle("con-1");
+    assert.deepEqual(st().dialog, { kind: "contractSettle", contractId: "con-1" });
+    st().closeContractSettle();
+    assert.deepEqual(st().dialog, { kind: "manage", tab: "contracts" });
     st().closeDialog();
     assert.equal(st().dialog, null);
   });
