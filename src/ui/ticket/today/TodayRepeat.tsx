@@ -23,6 +23,7 @@ import { categoryLabel, mainCurrencyOf, maskedMoneyText, moneyText, type EntryRo
 import { describeRule } from "../../../domain/repeat";
 import { parseFixedRule, quickOfRule, quickRepeatLabel, repeatDaySum } from "../../../domain/ticketPlan";
 import { shortDay } from "../../../domain/ticketView";
+import { runAtomicNav } from "../../../store/navHistoryStore";
 import { isTicketAmountMasked, useTicketStore } from "../../../store/ticketStore";
 import { useUiStore } from "../../../store/uiStore";
 import "../ticket-4-extras.css";
@@ -76,16 +77,18 @@ function lineOf(e: EntryRow): { name: string; amount: string; sub: string } {
 
 /** 點了：分殼切到售票口 → 等 init → 跳到那天第一筆定期帳 */
 async function goDay(shell: "desktop" | "mobile", dayKey: string): Promise<void> {
-  const ui = useUiStore.getState();
-  if (shell === "mobile") ui.setMobileTab("ticket");
-  else ui.setPage("ticket");
-  try {
-    // 從沒開過售票口：頁面的 init 會把月份設成本月、清掉選取——先等它跑完再跳（同 jumpToEntry）
-    await useTicketStore.getState().init(shell);
-  } catch {
-    return; // 初始化失敗：頁面自己會顯示錯誤
-  }
-  await useTicketStore.getState().jumpToRepeatDay(dayKey);
+  await runAtomicNav(async () => {
+    const ui = useUiStore.getState();
+    if (shell === "mobile") ui.setMobileTab("ticket");
+    else ui.setPage("ticket");
+    try {
+      // 從沒開過售票口：頁面的 init 會把月份設成本月、清掉選取——先等它跑完再跳（同 jumpToEntry）
+      await useTicketStore.getState().init(shell);
+    } catch {
+      return; // 初始化失敗：頁面自己會顯示錯誤
+    }
+    await useTicketStore.getState().jumpToRepeatDay(dayKey);
+  });
 }
 
 export function TodayRepeat({

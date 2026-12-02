@@ -14,7 +14,7 @@
  *   - 顯示端（WP2 `?` 疊層、WP3 設定「快捷鍵」籤）：用 `byScope()` 切片＋`formatChord()` 排鍵帽。
  *   - 防漂 probe：無重複 id／同 scope 無撞鍵／每個 wired id 在對應 hook 檔裡至少出現一次。
  *
- * 不接線的三組（daylist／common／edit，`wired: false`）只登錄給指引頁顯示：當日清單浮層與八個
+ * 不接線的三組（daylist／common／edit，`wired: false`）只登錄給指引頁顯示：一日行路日頁與八個
  * 覆蓋層各自的 Esc 語義有差異，統一反而風險大；它們的鍵是慣例、不會漂（草案 D-⑦-4）。
  *
  * ── 比對語義（讀 code 前先看這段，`ignoreMods` 是行為存底不是設計品味）──
@@ -658,7 +658,7 @@ export const HOTKEYS: Hotkey[] = [
     id: "calendar.open",
     scope: "calendar",
     chords: [{ key: "Enter" }, { key: " " }],
-    label: "開當日清單",
+    label: "開一日行路",
     wired: true,
     ignoreMods: SHIFT_LOOSE,
   },
@@ -666,7 +666,7 @@ export const HOTKEYS: Hotkey[] = [
     id: "calendar.escape",
     scope: "calendar",
     chords: [{ key: "Escape" }],
-    // label 照 useCalendarController.escape()：當日清單→月年跳轉卡→格上的提示，開著哪個收哪個
+    // label 照 useCalendarController.escape()：一日行路→月年跳轉卡→格上的提示，開著哪個收哪個
     label: "關閉彈出視窗",
     wired: true,
     ignoreMods: ALL_LOOSE,
@@ -712,7 +712,7 @@ export const HOTKEYS: Hotkey[] = [
     ignoreMods: ALL_LOOSE,
   },
 
-  /* ── 日曆・當日清單浮層（DayPopover 自帶一張表；只登錄不接線） ── */
+  /* ── 行程表・一日行路與串流（CalendarDayPanel／StreamView 自帶一張表；只登錄不接線） ── */
   {
     id: "daylist.move.up",
     scope: "daylist",
@@ -1039,7 +1039,7 @@ export function isEditableTarget(t: EventTarget | null): boolean {
 
 /**
  * 這一下是不是「叫快捷鍵指引」：單鍵那條只在導航模式算（輸入框裡是打字），帶修飾鍵的連輸入框裡都算。
- * 自己開浮層的元件（當日清單、跳轉卡、推遲小卡）要一起擋，不然指引卡會疊上來（Esc 互搶）。
+ * 自己開浮層的元件（一日行路、跳轉卡、推遲小卡）要一起擋，不然指引卡會疊上來（Esc 互搶）。
  */
 export function isGuideKey(e: KeyLike & { target: EventTarget | null }): boolean {
   if (!matches(e, "global.guide")) return false;

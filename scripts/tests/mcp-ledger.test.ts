@@ -457,3 +457,45 @@ test("支出填負數＝退款：回應說破（沙盒 F3）", async () => {
   assert.match(reply.text, /1 筆是退款/);
   assert.match(reply.text, /"refund":true/);
 });
+
+test("牌 2：售票口設有 4 碼密碼鎖且未解鎖時，MCP 全部帳目讀寫工具一律溫和拒絕", async () => {
+  const { runMcpCall } = await load<typeof import("../../src/mcp/run.ts")>("../../src/mcp/run.ts");
+  const { LEDGER_LOCKED_MCP_MSG } = await load<typeof import("../../src/mcp/tools/ledger.ts")>("../../src/mcp/tools/ledger.ts");
+  const { ctx, wallet, lunch } = await setup();
+  const sym = Symbol.for("ns.ticketStore");
+  const g = globalThis as Record<symbol, unknown>;
+  const prev = g[sym];
+  let locked = true;
+  g[sym] = {
+    getState: () => ({
+      hasLockPin: true,
+      lockUnlocked: !locked,
+    }),
+  };
+  try {
+    const calls: readonly [string, Record<string, unknown>][] = [
+      ["find-accounts", {}],
+      ["find-ledger-categories", {}],
+      ["find-ledger-entries", { from: "2026-12-01", to: "2026-12-02" }],
+      ["get-spending-summary", { month: "2026-12" }],
+      ["add-ledger-entries", { entries: [{ amount: 100, accountId: wallet.id, categoryId: lunch.id }] }],
+      ["update-ledger-entries", { entries: [{ id: "any-id", note: "改" }] }],
+      ["delete-ledger-entries", { ids: ["any-id"] }],
+    ];
+    for (const [tool, args] of calls) {
+      const { reply, outcome } = await runMcpCall("lock-check", tool, args, ctx);
+      assert.equal(reply.isError, true, `${tool} 在鎖定態必須擋下`);
+      assert.equal(reply.ok, true, `${tool} 應視為溫和使用者提示而非內部崩潰`);
+      assert.equal(reply.text, LEDGER_LOCKED_MCP_MSG);
+      assert.equal(outcome, null);
+    }
+
+    // 解鎖後即可正常讀取與寫入
+    locked = false;
+    const unlockedRes = await runMcpCall("unlock-ok", "find-accounts", {}, ctx);
+    assert.equal(unlockedRes.reply.isError, false);
+  } finally {
+    if (prev === undefined) delete g[sym];
+    else g[sym] = prev;
+  }
+});

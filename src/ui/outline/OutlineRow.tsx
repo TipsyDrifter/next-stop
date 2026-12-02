@@ -471,9 +471,9 @@ export function OutlineRow({
   /**
    * 定期券 chip 的前綴（M3 ④ 評審 should-2）：本班已交代（occurrence 非 null＝済／運休）時
    * `scheduled_on` 已被引擎推到**下一班**，前綴就得跟著說「下一班」——沿用 QuickJump 的同一個字，
-   * 否則「執行 9/12」與旁邊的済章並排會讀成「9/12 已済」。誤點＝「原定」（講這一班）、未交代＝「執行」。
+   * 否則「乘車 9/12」與旁邊的済章並排會讀成「9/12 已済」。誤點＝「原定」（講這一班）、未交代＝「乘車」。
    */
-  const railPrefix = schedLate ? "原定" : occurrence ? "下一班" : "執行";
+  const railPrefix = schedLate ? "原定" : occurrence ? "下一班" : "乘車";
   const fare = fareClass(node, parentKind);
   const status = STATUS_LABEL[node.status];
   /**
@@ -541,9 +541,9 @@ export function OutlineRow({
           onFocusBack={actions.focusContainer}
         />
       ) : (
-        // 延着那一張（含今天才補済的）印「原定」＋赭；多日票直接印「10/2–10/4」、自由券由 DateChip 印「期間 10/2–10/4」；其餘印「執行」＋補記旗
+        // 延着那一張（含今天才補済的）印「原定」＋赭；多日票直接印「10/2–10/4」、自由券由 DateChip 印「期間 10/2–10/4」；其餘印「乘車」＋補記旗
         <RowDate
-          prefix={lateSeal ? "原定" : hasSpan ? undefined : "執行"}
+          prefix={lateSeal ? "原定" : hasSpan ? undefined : "乘車"}
           date={chipDate}
           endDate={node.scheduled_end}
           isMultiDay={isMulti}

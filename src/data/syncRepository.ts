@@ -53,6 +53,7 @@
 import type Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "../lib/db";
+import { todayKey } from "../lib/date";
 import { onIOS } from "../lib/platform";
 import { SYNC_TABLE_NAMES, type SyncTable } from "./syncTables";
 import { mergeCellKey, mergeObjectKey } from "../domain/syncMerge";
@@ -187,6 +188,10 @@ export interface SyncStatus {
    * 舊版 Rust 沒有這一欄（混用期）——讀的人一律寫 `status?.notices ?? []`。
    */
   notices: MergeNotice[];
+  /** 是否為官方雲端帳號模式（`credstore.endpoint === "official://cloud-sync"`） */
+  official_cloud?: boolean;
+  /** 官方雲端帳號單一增量游標（`sync_meta.cloud_last_seq`） */
+  cloud_last_seq?: number;
 }
 
 /**
@@ -368,6 +373,79 @@ export interface WizardEnv {
   secret_access_key: string;
 }
 
+/* ── 官方雲端帳號同步橋接型別（與 Rust `cloud_bridge.rs` 同名同形） ── */
+
+export type CloudActivateMode = "seed_or_merge" | "adopt_remote";
+
+export interface CloudInspectReport {
+  local_alive: number;
+  pending_ops: number;
+  had_legacy_r2: boolean;
+  current_epoch: string | null;
+  cloud_last_seq: number;
+}
+
+export interface CloudActivateReport {
+  epoch: string;
+  device_id: string;
+  local_alive: number;
+  snapshot_ops: number;
+  cloud_last_seq: number;
+  export_path: string | null;
+}
+
+export interface CloudPreparedItem {
+  client_key: string;
+  hlc_from: string;
+  hlc_to: string;
+  schema_version: number;
+  ciphertext_b64: string;
+}
+
+export interface CloudPreparedPush {
+  epoch: string;
+  items: CloudPreparedItem[];
+  max_seq: number;
+  total_ops: number;
+  has_more: boolean;
+}
+
+export interface CloudPullItemInput {
+  server_seq: number;
+  epoch: string;
+  device_id: string;
+  client_key: string;
+  hlc_from: string;
+  hlc_to: string;
+  schema_version: number;
+  ciphertext_b64: string;
+}
+
+export interface CloudSealedSnapshot {
+  key: string;
+  at: string;
+  device_id: string;
+  kind: SnapshotKind;
+  size: number;
+  ciphertext_b64: string;
+}
+
+export interface OfficialSnapshotBridge {
+  isActive(): boolean;
+  snapshotNow(kind: SnapshotKind): Promise<SnapshotEntry>;
+  snapshotAuto(): Promise<SnapshotEntry | null>;
+  snapshotList(): Promise<SnapshotEntry[]>;
+  snapshotRead(key: string): Promise<CloudSnapshot>;
+  snapshotRestore(key: string, choice: RestoreChoice, label?: string): Promise<never>;
+}
+
+let officialSnapshotBridge: OfficialSnapshotBridge | null = null;
+
+/** 由 `cloudAccountStore` 註冊官方雲端快照橋接，讓 `BackupTab`／`MobileSync`／`lostFoundRepo` 無縫讀寫 `/v1/blobs/snapshot/<key>` 且不觸犯分層引用 */
+export function registerOfficialSnapshotBridge(bridge: OfficialSnapshotBridge | null): void {
+  officialSnapshotBridge = bridge;
+}
+
 /** invoke 名稱（Rust `#[tauri::command]` 函式名）——store／UI 不得手抄字串（契約 §4.1） */
 export const SYNC_COMMANDS = {
   status: "sync_status",
@@ -398,6 +476,17 @@ export const SYNC_COMMANDS = {
   startOver: "sync_start_over",
   // 主線③（契約 §3.2）
   ackMerges: "sync_ack_merges",
+  // 官方雲端帳號同步橋接
+  cloudInspectLocal: "sync_cloud_inspect_local",
+  cloudActivate: "sync_cloud_activate",
+  cloudPreparePush: "sync_cloud_prepare_push",
+  cloudAckPush: "sync_cloud_ack_push",
+  cloudApplyPull: "sync_cloud_apply_pull",
+  cloudRecordError: "sync_cloud_record_error",
+  cloudSealSnapshot: "sync_cloud_seal_snapshot",
+  cloudMarkSnapshot: "sync_cloud_mark_snapshot",
+  cloudOpenSnapshot: "sync_cloud_open_snapshot",
+  cloudRestoreSnapshot: "sync_cloud_restore_snapshot",
 } as const;
 
 export interface SyncRepository {
@@ -477,6 +566,22 @@ export interface SyncRepository {
   listOutbox(limit?: number): Promise<OutboxRow[]>;
   /** 第九本 2B（B4）：唯讀查一筆荷札掛載（含已軟刪列），查不到或讀取失敗回 null，**永不 throw**。 */
   getTaggingRow(id: string): Promise<SyncTaggingRef | null>;
+  /* ── 官方雲端帳號同步橋接 ── */
+  cloudInspectLocal(): Promise<CloudInspectReport>;
+  cloudActivate(
+    epoch: string,
+    deviceId: string,
+    dataKeyB64: string,
+    mode: CloudActivateMode,
+  ): Promise<CloudActivateReport>;
+  cloudPreparePush(maxBatches?: number): Promise<CloudPreparedPush>;
+  cloudAckPush(maxSeq: number, syncedAt?: string): Promise<void>;
+  cloudApplyPull(items: CloudPullItemInput[], latestSeq: number, syncedAt?: string): Promise<PullReport>;
+  cloudRecordError(message: string): Promise<void>;
+  cloudSealSnapshot(kind?: SnapshotKind, autoOnly?: boolean): Promise<CloudSealedSnapshot | null>;
+  cloudMarkSnapshot(atIso: string): Promise<void>;
+  cloudOpenSnapshot(key: string, ciphertextB64: string): Promise<CloudSnapshot>;
+  cloudRestoreSnapshot(key: string, ciphertextB64: string, choice: RestoreChoice, label?: string): Promise<never>;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -537,23 +642,32 @@ export class TauriSyncRepository implements SyncRepository {
     return invoke<WizardEnv>(SYNC_COMMANDS.readWizardEnv, {});
   }
   /* ── v1.1.4 ── */
-  cloudSnapshotNow(kind: SnapshotKind = "manual"): Promise<SnapshotEntry> {
-    return invoke<SnapshotEntry>(SYNC_COMMANDS.cloudSnapshotNow, { kind });
+  async cloudSnapshotNow(kind: SnapshotKind = "manual"): Promise<SnapshotEntry> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotNow(kind);
+    const st = await this.status().catch(() => null);
+    if (!st?.official_cloud) throw new Error("請先登入私鐵手帳雲端帳號，再建立雲端備份。");
+    throw new Error("雲端帳號登入狀態已過期，請到「同步」重新登入後再備份。");
   }
-  cloudSnapshotAuto(): Promise<SnapshotEntry | null> {
-    return invoke<SnapshotEntry | null>(SYNC_COMMANDS.cloudSnapshotAuto, {});
+  async cloudSnapshotAuto(): Promise<SnapshotEntry | null> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotAuto();
+    return null;
   }
-  cloudSnapshotList(): Promise<SnapshotEntry[]> {
-    return invoke<SnapshotEntry[]>(SYNC_COMMANDS.cloudSnapshotList, {});
+  async cloudSnapshotList(): Promise<SnapshotEntry[]> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotList();
+    const st = await this.status().catch(() => null);
+    if (!st?.official_cloud) return [];
+    throw new Error("雲端帳號登入狀態已過期，請到「同步」重新登入後再讀取雲端備份。");
   }
-  cloudSnapshotRead(key: string): Promise<CloudSnapshot> {
-    return invoke<CloudSnapshot>(SYNC_COMMANDS.cloudSnapshotRead, { key });
+  async cloudSnapshotRead(key: string): Promise<CloudSnapshot> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotRead(key);
+    throw new Error("請先登入私鐵手帳雲端帳號後再讀取這份雲端備份。");
   }
   /** 桌機／Android 不會回來；iOS 走主 WebView 軟重載後回 Ok，保持 pending 等頁面刷新 */
   async cloudRestore(key: string, choice: RestoreChoice, label?: string): Promise<never> {
-    await invoke<void>(SYNC_COMMANDS.cloudRestore, { input: { key, choice, label: label ?? null } });
-    if (onIOS()) return new Promise<never>(() => undefined);
-    throw new Error("還原指令回來了但 App 沒有重新啟動，請手動重開私鐵手帳確認資料。");
+    if (officialSnapshotBridge?.isActive()) {
+      return officialSnapshotBridge.snapshotRestore(key, choice, label);
+    }
+    throw new Error("請先登入私鐵手帳雲端帳號後再執行雲端還原。");
   }
   finishRotation(): Promise<RotationReport> {
     return invoke<RotationReport>(SYNC_COMMANDS.finishRotation, {});
@@ -657,6 +771,74 @@ export class TauriSyncRepository implements SyncRepository {
     } catch {
       return null;
     }
+  }
+  /* ── 官方雲端帳號同步橋接 ── */
+  cloudInspectLocal(): Promise<CloudInspectReport> {
+    return invoke<CloudInspectReport>(SYNC_COMMANDS.cloudInspectLocal, {});
+  }
+  cloudActivate(
+    epoch: string,
+    deviceId: string,
+    dataKeyB64: string,
+    mode: CloudActivateMode,
+  ): Promise<CloudActivateReport> {
+    return invoke<CloudActivateReport>(SYNC_COMMANDS.cloudActivate, {
+      epoch,
+      device_id: deviceId,
+      data_key_b64: dataKeyB64,
+      mode,
+    });
+  }
+  cloudPreparePush(maxBatches = 25): Promise<CloudPreparedPush> {
+    return invoke<CloudPreparedPush>(SYNC_COMMANDS.cloudPreparePush, { max_batches: maxBatches });
+  }
+  cloudAckPush(maxSeq: number, syncedAt?: string): Promise<void> {
+    return invoke<void>(SYNC_COMMANDS.cloudAckPush, {
+      max_seq: maxSeq,
+      synced_at: syncedAt ?? null,
+    });
+  }
+  async cloudApplyPull(items: CloudPullItemInput[], latestSeq: number, syncedAt?: string): Promise<PullReport> {
+    const report = await invoke<PullReport>(SYNC_COMMANDS.cloudApplyPull, {
+      items,
+      latest_seq: latestSeq,
+      synced_at: syncedAt ?? null,
+    });
+    seedHlc(report.max_hlc);
+    return report;
+  }
+  cloudRecordError(message: string): Promise<void> {
+    return invoke<void>(SYNC_COMMANDS.cloudRecordError, { message });
+  }
+  cloudSealSnapshot(kind: SnapshotKind = "manual", autoOnly = false): Promise<CloudSealedSnapshot | null> {
+    return invoke<CloudSealedSnapshot | null>(SYNC_COMMANDS.cloudSealSnapshot, {
+      kind,
+      auto_only: autoOnly,
+    });
+  }
+  cloudMarkSnapshot(atIso: string): Promise<void> {
+    return invoke<void>(SYNC_COMMANDS.cloudMarkSnapshot, { at: atIso });
+  }
+  cloudOpenSnapshot(key: string, ciphertextB64: string): Promise<CloudSnapshot> {
+    return invoke<CloudSnapshot>(SYNC_COMMANDS.cloudOpenSnapshot, {
+      key,
+      ciphertext_b64: ciphertextB64,
+    });
+  }
+  async cloudRestoreSnapshot(
+    key: string,
+    ciphertextB64: string,
+    choice: RestoreChoice,
+    label?: string,
+  ): Promise<never> {
+    await invoke<void>(SYNC_COMMANDS.cloudRestoreSnapshot, {
+      key,
+      ciphertext_b64: ciphertextB64,
+      choice,
+      label: label ?? null,
+    });
+    if (onIOS()) return new Promise<never>(() => undefined);
+    throw new Error("還原指令回來了但 App 沒有重新啟動，請手動重開私鐵手帳確認資料。");
   }
 }
 
@@ -797,6 +979,8 @@ const OFF_STATE: SyncStatus = {
   needs_passphrase: false,
   notif_asked: false,
   notices: [],
+  official_cloud: false,
+  cloud_last_seq: 0,
 };
 
 /** 主線③ mock：一筆示範通知（`minutesAgo` 決定 at；hlc 跟著 at 走，與真機同形） */
@@ -838,6 +1022,8 @@ function seedState(mode: SyncMockMode): SyncStatus {
     last_cloud_snapshot_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
     // v1.1.5（契約 §9-9）：已加入的示範狀態都「問過通知權限了」——mock 本來就不碰外掛，這只是讓狀態與真機同形
     notif_asked: true,
+    official_cloud: true,
+    cloud_last_seq: 1,
   };
   // v1.1.4
   if (mode === "locked_rotated") {
@@ -1086,6 +1272,8 @@ export class MemorySyncRepository implements SyncRepository {
     return report;
   }
   async resetLocal(): Promise<SyncStatus> {
+    this.mockDataKey = null;
+    this.mockOutboxQueue = [];
     this.state = { ...OFF_STATE };
     return this.status();
   }
@@ -1129,6 +1317,7 @@ export class MemorySyncRepository implements SyncRepository {
   }
   /* ── v1.1.4 雲端備份（記憶體：拍一份＝陣列多一列；還原＝同備份 mock，瀏覽器做不到重啟） ── */
   async cloudSnapshotNow(kind: SnapshotKind = "manual"): Promise<SnapshotEntry> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotNow(kind);
     if (!this.state.configured) throw new Error("這台還沒加入同步。");
     const entry = mockSnapshot(0, MOCK_DEVICE_ID, kind, 38_912 + Math.floor(Math.random() * 500));
     this.snapshots = [entry, ...this.snapshots];
@@ -1136,21 +1325,27 @@ export class MemorySyncRepository implements SyncRepository {
     return entry;
   }
   async cloudSnapshotAuto(): Promise<SnapshotEntry | null> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotAuto();
     if (!this.state.configured || this.state.phase !== "running") return null;
     const today = new Date().toDateString();
     const done = this.snapshots.some((s) => s.device_id === MOCK_DEVICE_ID && s.kind === "auto" && new Date(s.at).toDateString() === today);
     return done ? null : this.cloudSnapshotNow("auto");
   }
   async cloudSnapshotList(): Promise<SnapshotEntry[]> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotList();
     if (!this.state.configured) throw new Error("這台還沒加入同步。");
     return [...this.snapshots].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
-  async cloudSnapshotRead(_key: string): Promise<CloudSnapshot> {
+  async cloudSnapshotRead(key: string): Promise<CloudSnapshot> {
+    if (officialSnapshotBridge?.isActive()) return officialSnapshotBridge.snapshotRead(key);
     // 記憶體版沒有雲端；假資料模式的撿回畫面走 MemoryLostFoundRepository 自己的假快照，不經這支
     if (!this.state.configured) throw new Error("這台還沒加入同步。");
     return { exported_at: new Date().toISOString(), schema: 0, tables: {}, columns: {} };
   }
-  async cloudRestore(_key: string, _choice: RestoreChoice, _label?: string): Promise<never> {
+  async cloudRestore(key: string, choice: RestoreChoice, label?: string): Promise<never> {
+    if (officialSnapshotBridge?.isActive()) {
+      return officialSnapshotBridge.snapshotRestore(key, choice, label);
+    }
     throw new Error("（預覽模式）雲端還原需要覆蓋本機資料庫並重新啟動 App，請在實體 App 中操作。");
   }
   async finishRotation(): Promise<RotationReport> {
@@ -1238,7 +1433,7 @@ export class MemorySyncRepository implements SyncRepository {
     const templates: ((seq: number) => OutboxRow)[] = [
       // 連續兩筆對同一張車票的修改（展示 groupOutboxRows 自動合併欄位為「修改了乘車日、預定時刻」）
       (seq) => mk(seq, 2, "nodes", MOCK_FIRST_TICKET, "upsert", { scheduled_time: "14:30", updated_at: new Date(now - 2 * 60_000).toISOString() }),
-      (seq) => mk(seq, 3, "nodes", MOCK_FIRST_TICKET, "upsert", { scheduled_on: new Date(now).toISOString().slice(0, 10), updated_at: new Date(now - 3 * 60_000).toISOString() }),
+      (seq) => mk(seq, 3, "nodes", MOCK_FIRST_TICKET, "upsert", { scheduled_on: todayKey(0), updated_at: new Date(now - 3 * 60_000).toISOString() }),
       // 存活筆記修改（點擊可直達該則筆記）
       (seq) => mk(seq, 6, "notes", MOCK_FIRST_NOTE, "upsert", { body: "整理實驗架構與系統流程 #靈感", updated_at: new Date(now - 6 * 60_000).toISOString() }),
       // 新增帳目
@@ -1248,7 +1443,7 @@ export class MemorySyncRepository implements SyncRepository {
           item: "午餐",
           amount_minor: 12000,
           currency: "TWD",
-          occurred_on: new Date(now).toISOString().slice(0, 10),
+          occurred_on: todayKey(0),
           created_at: new Date(now - 11 * 60_000).toISOString(),
           updated_at: new Date(now - 11 * 60_000).toISOString(),
           deleted_at: null,
@@ -1290,6 +1485,370 @@ export class MemorySyncRepository implements SyncRepository {
   }
   async getTaggingRow(): Promise<SyncTaggingRef | null> {
     return null;
+  }
+
+  /* ── 官方雲端帳號同步橋接（記憶體真實 AES-GCM 加解密＋欄位級 LWW 模擬，供 `?mock=1` 與整合測試共用） ── */
+
+  private mockDataKey: Uint8Array | null = null;
+  private mockNextSeq = 1;
+  private mockRecords = new Map<
+    string,
+    { tbl: string; row_id: string; cols: Record<string, unknown>; cellHlcs: Record<string, string> }
+  >();
+  private mockOutboxQueue: Array<{
+    seq: number;
+    hlc: string;
+    tbl: string;
+    row_id: string;
+    op: "upsert" | "delete";
+    cols: Record<string, unknown>;
+  }> = [];
+
+  /** 測試或示範注入本機現有資料列（模擬舊資料庫已有歷史路線／車票／筆記／帳目） */
+  seedLocalRecord(tbl: string, rowId: string, cols: Record<string, unknown>, hlc?: string): void {
+    const key = `${tbl}:${rowId}`;
+    const stamp = hlc ?? `${nextHlc()}-${(this.state.device_id || MOCK_DEVICE_ID).slice(0, 8)}`;
+    const prev = this.mockRecords.get(key) ?? { tbl, row_id: rowId, cols: {}, cellHlcs: {} };
+    for (const [k, v] of Object.entries(cols)) {
+      prev.cols[k] = v;
+      prev.cellHlcs[k] = stamp;
+    }
+    this.mockRecords.set(key, prev);
+    if (this.state.joined) {
+      const seq = this.mockNextSeq++;
+      this.mockOutboxQueue.push({ seq, hlc: stamp, tbl, row_id: rowId, op: "upsert", cols: { ...cols } });
+      this.state = { ...this.state, pending_ops: this.mockOutboxQueue.length };
+    }
+  }
+
+  getLocalRecordsSnapshot(): Array<{ tbl: string; row_id: string; cols: Record<string, unknown> }> {
+    return Array.from(this.mockRecords.values()).map((r) => ({
+      tbl: r.tbl,
+      row_id: r.row_id,
+      cols: { ...r.cols },
+    }));
+  }
+
+  async cloudInspectLocal(): Promise<CloudInspectReport> {
+    return {
+      local_alive: this.mockRecords.size,
+      pending_ops: this.mockOutboxQueue.length,
+      had_legacy_r2: Boolean(this.state.configured && !this.state.official_cloud),
+      current_epoch: this.state.epoch,
+      cloud_last_seq: this.state.cloud_last_seq ?? 0,
+    };
+  }
+
+  async cloudActivate(
+    epoch: string,
+    deviceId: string,
+    dataKeyB64: string,
+    mode: CloudActivateMode,
+  ): Promise<CloudActivateReport> {
+    const rawKey = base64UrlDecode(dataKeyB64.trim());
+    if (rawKey.byteLength !== 32) {
+      throw new Error("雲端資料加密金鑰長度不正確。");
+    }
+    this.mockDataKey = rawKey;
+    const localAlive = this.mockRecords.size;
+    const wasSameOfficialEpoch =
+      Boolean(this.state.official_cloud) && this.state.joined && this.state.epoch === epoch;
+
+    if (mode === "adopt_remote") {
+      this.mockRecords.clear();
+      this.mockOutboxQueue = [];
+      this.state = {
+        ...this.state,
+        enabled: true,
+        configured: true,
+        joined: true,
+        official_cloud: true,
+        phase: "running",
+        root: "v1",
+        epoch,
+        device_id: deviceId,
+        cloud_last_seq: 0,
+        pending_ops: 0,
+        pending_span: null,
+        last_error: null,
+        fail_streak: 0,
+      };
+      return {
+        epoch,
+        device_id: deviceId,
+        local_alive: localAlive,
+        snapshot_ops: 0,
+        cloud_last_seq: 0,
+        export_path: null,
+      };
+    }
+
+    let snapshotOps = 0;
+    if (!wasSameOfficialEpoch) {
+      this.mockOutboxQueue = [];
+      for (const rec of this.mockRecords.values()) {
+        const stamp = `${nextHlc()}-${deviceId.slice(0, 8)}`;
+        for (const col of Object.keys(rec.cols)) {
+          if (!rec.cellHlcs[col]) rec.cellHlcs[col] = stamp;
+        }
+        const maxColHlc = Object.values(rec.cellHlcs).sort().pop() ?? stamp;
+        this.mockOutboxQueue.push({
+          seq: this.mockNextSeq++,
+          hlc: maxColHlc,
+          tbl: rec.tbl,
+          row_id: rec.row_id,
+          op: "upsert",
+          cols: { ...rec.cols },
+        });
+        snapshotOps += 1;
+      }
+    }
+
+    const nextSeq = wasSameOfficialEpoch ? (this.state.cloud_last_seq ?? 0) : 0;
+    this.state = {
+      ...this.state,
+      enabled: true,
+      configured: true,
+      joined: true,
+      official_cloud: true,
+      phase: "running",
+      root: "v1",
+      epoch,
+      device_id: deviceId,
+      cloud_last_seq: nextSeq,
+      pending_ops: this.mockOutboxQueue.length,
+      last_error: null,
+      fail_streak: 0,
+    };
+    return {
+      epoch,
+      device_id: deviceId,
+      local_alive: localAlive,
+      snapshot_ops: snapshotOps,
+      cloud_last_seq: nextSeq,
+      export_path: null,
+    };
+  }
+
+  async cloudPreparePush(maxBatches = 25): Promise<CloudPreparedPush> {
+    if (!this.mockDataKey || !this.state.epoch) {
+      throw new Error("尚未登入私鐵手帳雲端帳號。");
+    }
+    const cap = Math.max(1, maxBatches) * 200;
+    const slice = this.mockOutboxQueue.slice(0, cap);
+    if (slice.length === 0) {
+      return { epoch: this.state.epoch, items: [], max_seq: 0, total_ops: 0, has_more: false };
+    }
+    const minSeq = slice[0].seq;
+    const maxSeq = slice[slice.length - 1].seq;
+    const hlcs = slice.map((o) => o.hlc).sort();
+    const hlcFrom = hlcs[0] ?? "";
+    const hlcTo = hlcs[hlcs.length - 1] ?? "";
+    const clientKey = `v1/${this.state.epoch}/${this.state.device_id}/seq-${minSeq}-${maxSeq}.bin`;
+    const plain = new TextEncoder().encode(
+      JSON.stringify({
+        version: 1,
+        epoch: this.state.epoch,
+        device_id: this.state.device_id,
+        hlc_from: hlcFrom,
+        hlc_to: hlcTo,
+        schema: this.state.schema,
+        ops: slice.map((o) => ({ hlc: o.hlc, tbl: o.tbl, row_id: o.row_id, op: o.op, cols: o.cols })),
+      }),
+    );
+    const ciphertextB64 = await mockSealBytes(this.mockDataKey, clientKey, plain);
+    return {
+      epoch: this.state.epoch,
+      items: [
+        {
+          client_key: clientKey,
+          hlc_from: hlcFrom,
+          hlc_to: hlcTo,
+          schema_version: this.state.schema,
+          ciphertext_b64: ciphertextB64,
+        },
+      ],
+      max_seq: maxSeq,
+      total_ops: slice.length,
+      has_more: this.mockOutboxQueue.length > slice.length,
+    };
+  }
+
+  async cloudAckPush(maxSeq: number, syncedAt?: string): Promise<void> {
+    this.mockOutboxQueue = this.mockOutboxQueue.filter((o) => o.seq > maxSeq);
+    this.state = {
+      ...this.state,
+      pending_ops: this.mockOutboxQueue.length,
+      pending_span: this.mockOutboxQueue.length ? this.state.pending_span : null,
+      last_sync_at: syncedAt ?? new Date().toISOString(),
+      last_error: null,
+      fail_streak: 0,
+      phase: this.state.enabled ? "running" : "paused",
+    };
+  }
+
+  async cloudApplyPull(items: CloudPullItemInput[], latestSeq: number, syncedAt?: string): Promise<PullReport> {
+    if (!this.mockDataKey) throw new Error("尚未登入私鐵手帳雲端帳號。");
+    const sorted = [...items].sort((a, b) => a.server_seq - b.server_seq);
+    const changed = new Set<string>();
+    let objects = 0;
+    let appliedOps = 0;
+    let skippedOps = 0;
+    let maxHlc: string | null = null;
+    let safeSeq = this.state.cloud_last_seq ?? 0;
+
+    for (const item of sorted) {
+      if (item.device_id === this.state.device_id) {
+        safeSeq = Math.max(safeSeq, item.server_seq);
+        continue;
+      }
+      const plain = await mockOpenBytes(this.mockDataKey, item.client_key, item.ciphertext_b64);
+      const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+        hlc_to?: string;
+        ops?: Array<{ hlc: string; tbl: string; row_id: string; op: "upsert" | "delete"; cols: Record<string, unknown> }>;
+      };
+      objects += 1;
+      for (const op of parsed.ops ?? []) {
+        const key = `${op.tbl}:${op.row_id}`;
+        if (op.op === "delete") {
+          this.mockRecords.delete(key);
+          changed.add(op.tbl);
+          appliedOps += 1;
+          continue;
+        }
+        const cur = this.mockRecords.get(key) ?? { tbl: op.tbl, row_id: op.row_id, cols: {}, cellHlcs: {} };
+        let touched = false;
+        for (const [col, val] of Object.entries(op.cols)) {
+          const prevHlc = cur.cellHlcs[col] ?? "";
+          if (op.hlc > prevHlc) {
+            cur.cols[col] = val;
+            cur.cellHlcs[col] = op.hlc;
+            touched = true;
+          }
+        }
+        this.mockRecords.set(key, cur);
+        if (touched) {
+          changed.add(op.tbl);
+          appliedOps += 1;
+        } else {
+          skippedOps += 1;
+        }
+      }
+      if (parsed.hlc_to && (!maxHlc || parsed.hlc_to > maxHlc)) {
+        maxHlc = parsed.hlc_to;
+      }
+      safeSeq = Math.max(safeSeq, item.server_seq);
+    }
+
+    safeSeq = Math.max(safeSeq, latestSeq);
+    seedHlc(maxHlc);
+    this.state = {
+      ...this.state,
+      cloud_last_seq: safeSeq,
+      last_sync_at: syncedAt ?? new Date().toISOString(),
+      last_error: null,
+      fail_streak: 0,
+      phase: this.state.enabled ? "running" : "paused",
+    };
+    return {
+      ...EMPTY_PULL,
+      objects,
+      applied_ops: appliedOps,
+      skipped_ops: skippedOps,
+      changed_tables: Array.from(changed),
+      max_hlc: maxHlc,
+    };
+  }
+
+  async cloudRecordError(message: string): Promise<void> {
+    this.state = {
+      ...this.state,
+      phase: "stopped",
+      last_error: message,
+      fail_streak: this.state.fail_streak + 1,
+    };
+  }
+
+  async cloudSealSnapshot(kind: SnapshotKind = "manual", autoOnly = false): Promise<CloudSealedSnapshot | null> {
+    if (!this.mockDataKey) throw new Error("尚未登入私鐵手帳雲端帳號。");
+    if (autoOnly && this.state.last_cloud_snapshot_at) {
+      const lastDay = todayKey(0, new Date(this.state.last_cloud_snapshot_at));
+      if (lastDay === todayKey(0)) return null;
+    }
+    const at = new Date();
+    const stamp = at.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    const safeDev = (this.state.device_id || MOCK_DEVICE_ID).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64) || "dev";
+    const key = `${stamp}_${safeDev}_${kind}.bin`;
+    const tables: CloudSnapshot["tables"] = {};
+    for (const rec of this.mockRecords.values()) {
+      (tables[rec.tbl] ??= []).push({ ...rec.cols, id: rec.row_id });
+    }
+    const snapJson: CloudSnapshot = {
+      exported_at: at.toISOString(),
+      schema: this.state.schema,
+      tables,
+      columns: {},
+    };
+    const plain = new TextEncoder().encode(JSON.stringify(snapJson));
+    const ciphertextB64 = await mockSealBytes(this.mockDataKey, key, plain);
+    return {
+      key,
+      at: at.toISOString(),
+      device_id: this.state.device_id,
+      kind,
+      size: ciphertextB64.length,
+      ciphertext_b64: ciphertextB64,
+    };
+  }
+
+  async cloudMarkSnapshot(atIso: string): Promise<void> {
+    this.state = { ...this.state, last_cloud_snapshot_at: atIso };
+  }
+
+  async cloudOpenSnapshot(key: string, ciphertextB64: string): Promise<CloudSnapshot> {
+    if (!this.mockDataKey) throw new Error("尚未登入私鐵手帳雲端帳號。");
+    const cleanKey = key.split("/").pop() ?? key;
+    const plain = await mockOpenBytes(this.mockDataKey, cleanKey, ciphertextB64);
+    return JSON.parse(new TextDecoder().decode(plain)) as CloudSnapshot;
+  }
+
+  async cloudRestoreSnapshot(): Promise<never> {
+    throw new Error("（預覽模式）雲端還原需要覆蓋本機資料庫並重新啟動 App，請在實體 App 中操作。");
+  }
+}
+
+async function mockSealBytes(keyBytes: Uint8Array, aad: string, plain: Uint8Array): Promise<string> {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const key = await crypto.subtle.importKey("raw", keyBytes as BufferSource, "AES-GCM", false, ["encrypt"]);
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aad) },
+      key,
+      plain as BufferSource,
+    ),
+  );
+  const out = new Uint8Array(iv.byteLength + cipher.byteLength);
+  out.set(iv, 0);
+  out.set(cipher, iv.byteLength);
+  return base64UrlEncode(out);
+}
+
+async function mockOpenBytes(keyBytes: Uint8Array, aad: string, b64: string): Promise<Uint8Array> {
+  const raw = base64UrlDecode(b64.trim());
+  if (raw.byteLength <= 12) throw new Error("雲端加密資料格式不完整。");
+  const iv = raw.slice(0, 12);
+  const cipher = raw.slice(12);
+  const key = await crypto.subtle.importKey("raw", keyBytes as BufferSource, "AES-GCM", false, ["decrypt"]);
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aad) },
+      key,
+      cipher,
+    );
+    return new Uint8Array(plain);
+  } catch {
+    throw new Error("雲端加密資料無法用目前的帳號金鑰解開，請確認帳號密碼是否一致。");
   }
 }
 

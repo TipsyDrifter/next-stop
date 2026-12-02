@@ -13,6 +13,7 @@ import { fmtMD, fmtZhMD } from "../../domain/depot";
 import { dayKeyOf } from "../../lib/date";
 import { useDepotStore } from "../../store/depotStore";
 import { useNodeStore } from "../../store/nodeStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { EmptyState } from "../common/EmptyState";
 import { PageHeader } from "../common/PageHeader";
 import { jumpDiary, jumpNote } from "../notes/quickJumpNotes";
@@ -46,6 +47,7 @@ export function RideBook({ routeId, shell, onBack }: RideBookProps) {
   const stations = useNodeStore((s) => s.stations);
   const data = useDepotStore((s) => s.data);
   const stamps = useDepotStore((s) => s.stamps);
+  const amountMasked = useTicketStore(isTicketAmountMasked);
   const [facts, setFacts] = useState<BookFacts | null>(null);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export function RideBook({ routeId, shell, onBack }: RideBookProps) {
     return () => {
       alive = false;
     };
-  }, [routeId]);
+  }, [routeId, amountMasked]);
 
   const route = routes.find((r) => r.id === routeId) ?? null;
   const own = useMemo(() => stations.filter((s) => s.route_id === routeId), [stations, routeId]);
@@ -145,7 +147,7 @@ export function RideBook({ routeId, shell, onBack }: RideBookProps) {
         <button type="button" className="ns-depot-fact" onClick={() => jump("spend")} title="到售票口看這條路線的帳">
           <span className="k">花費</span>
           <span className={"v" + (facts?.spend == null ? " is-pending" : "")}>
-            {facts?.spend ?? "—"}
+            {facts?.spend != null ? (amountMasked ? "****" : facts.spend) : "—"}
             <small>元</small>
           </span>
         </button>

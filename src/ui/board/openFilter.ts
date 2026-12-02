@@ -4,20 +4,28 @@
  */
 import { DEFAULT_TASK_FILTER } from "../../domain/taskFilter";
 import { useBoardStore } from "../../store/boardStore";
+import { runAtomicNav } from "../../store/navHistoryStore";
 import { useUiStore } from "../../store/uiStore";
 
 export function openFilterTab(): void {
-  useUiStore.getState().openRouteMap();
-  useBoardStore.getState().setOverviewTab("filter");
+  void runAtomicNav(() => {
+    useUiStore.getState().openRouteMap();
+    useBoardStore.getState().setOverviewTab("filter");
+  });
 }
 
 /** 路線卡的「誤點 N」：這條路線＋誤點 */
 export function openLateOfRoute(routeId: string): void {
-  useUiStore.getState().openRouteMap();
-  useBoardStore.getState().openFiltered({ ...DEFAULT_TASK_FILTER, routes: [routeId], late: true });
+  void runAtomicNav(() => {
+    useUiStore.getState().openRouteMap();
+    useBoardStore.getState().openFiltered({ ...DEFAULT_TASK_FILTER, routes: [routeId], late: true });
+  });
 }
 
 export function openSavedFilter(id: string): void {
-  openFilterTab();
-  useBoardStore.getState().applySaved(id);
+  void runAtomicNav(() => {
+    useUiStore.getState().openRouteMap();
+    useBoardStore.getState().setOverviewTab("filter");
+    useBoardStore.getState().applySaved(id);
+  });
 }

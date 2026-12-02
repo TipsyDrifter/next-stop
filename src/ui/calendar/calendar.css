@@ -68,14 +68,46 @@
 
 /* 頁首不跳（庚 D-主-392）：四個分頁大標長短不一，主欄窄時（1280 寬）週的 DateNav 會折兩行、補述折到下一行，底線跟著跳。
  *   大標一律一行；補述放不下就折到第二行、整段藏起來（看內容不看門檻）；統計單行、放不下省略（同售票口）。
- *   週的大標最長：頁首 <960 收掉換年的 « »（換年還有點大標開的月年跳轉與 Ctrl+↑↓）。 */
+ *   週的大標最長（如「‹ 11月30日 – 12月6日 › 本週」）：給 .is-week-head 獨立保留寬度、彈性字級 clamp() 與日付印縮放避讓，
+ *   確保 1440px 開啟右側 340px 一日行路日頁（頁首實寬 720px）時單列完整顯示零重疊、零截斷；更窄時工具列自動換至下一列靠右。 */
 .ns-calendar .ns-cal-head { container: cal-head / inline-size; }
 .ns-cal-head .ns-pagehead-title { white-space: nowrap; }
 .ns-cal-head .ns-datenav { flex-wrap: nowrap; }
 .ns-cal-head .ns-pagehead-titleline { height: 40px; overflow: hidden; } /* 字面值：一行大標的高（--fs-date 34 的行高） */
+.ns-calendar .ns-cal-head.is-week-head .ns-pagehead-main { flex-basis: 22.5em; }
+.ns-calendar .ns-cal-head.is-week-head .ns-pagehead-titleline {
+  height: auto;
+  min-height: 40px;
+  overflow: visible;
+  flex-wrap: nowrap;
+}
+.ns-calendar .ns-cal-head.is-week-head .ns-pagehead-title {
+  font-size: clamp(20px, 3.15cqi, var(--fs-date)); /* 週區間長標題自適應縮字防遮蓋 */
+  letter-spacing: .03em;
+}
+.ns-calendar .ns-cal-head.is-week-head .ns-datenav .t {
+  padding: 0 2px;
+}
+.ns-calendar .ns-cal-head.is-week-head .ns-datenav .chip.ns-chip {
+  margin-left: 6px;
+}
 .ns-cal-head .ns-pagehead-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container cal-head (max-width: 1020px) {
+  .ns-calendar .ns-cal-head.is-week-head .ns-pagehead-aside { display: none; }
+}
 @container cal-head (max-width: 959px) {
   .ns-cal-head .ns-datenav-year { display: none; }
+}
+@container cal-head (max-width: 860px) {
+  .ns-calendar .ns-cal-head.is-week-head { column-gap: 10px; }
+  .ns-calendar .ns-cal-head.is-week-head .ns-pagehead-stamp > svg { width: 72px; height: 72px; }
+  .ns-calendar .ns-cal-head.is-week-head .ns-toolbar { gap: 6px; }
+  .ns-calendar .ns-cal-head.is-week-head .ns-toolbar > .ns-tabs { margin-right: 0; }
+  .ns-calendar .ns-cal-head.is-week-head .ns-tabs > [role="tab"] {
+    padding: 0 10px;
+    letter-spacing: .16em;
+    text-indent: .16em;
+  }
 }
 /* 串流沒有統計、只留空行（庚 D-主-392）：銀河手寫字的統計段是 inline-block，比空行高 3px，這裡補齊才不跳 */
 [data-theme="dark"] .ns-calendar .ns-cal-head .ns-pagehead-stats { min-height: 28px; } /* 字面值：銀河統計列實測高 */
@@ -352,4 +384,32 @@
 .ns-calendar .ns-cal-jump-tt:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* ─── 週見開き第 8 格「本週總覽」標頭單行防斷字（窄格自動隱藏裝飾英文 WEEKLY） ─── */
+.ns-calendar .wk-summary {
+  container: wk-sum / inline-size;
+}
+.ns-calendar .wk-sum-head {
+  gap: var(--sp-1);
+  overflow: hidden;
+}
+.ns-calendar .wk-sum-title {
+  flex: none;
+  white-space: nowrap;
+}
+.ns-calendar .wk-sum-latin {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-calendar .wk-sum-planbtn {
+  flex: none;
+  white-space: nowrap;
+}
+@container wk-sum (max-width: 224px) {
+  .ns-calendar .wk-sum-latin {
+    display: none;
+  }
 }

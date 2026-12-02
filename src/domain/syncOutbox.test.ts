@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { OutboxRow } from "../data/syncRepository.ts";
 import {
+  OUTBOX_FALLBACK_COLS,
   diffNoteBodyLines,
   formatOutboxLine,
   groupOutboxRows,
@@ -232,6 +233,52 @@ describe("external note update helpers (mergeExternalNoteTexts / isTagOnlyNoteCh
       { kind: "local", line: "行二（這台）" },
       { kind: "remote", line: "行二（另一台）" },
       { kind: "same", lines: ["行三"] },
+    ]);
+  });
+});
+
+describe("牌 3：後期新資料表與欄位字典（time_stat_topics / time_routines / stamps / settings）對齊", () => {
+  it("maps real columns for time_stat_topics, time_routines, stamps, and synced settings keys", () => {
+    assert.equal("pinned" in OUTBOX_FALLBACK_COLS.time_stat_topics, false);
+    assert.equal(OUTBOX_FALLBACK_COLS.time_stat_topics.archived_at, "封存狀態");
+    assert.equal(OUTBOX_FALLBACK_COLS.time_routines.start_day, "生效起日");
+    assert.equal(OUTBOX_FALLBACK_COLS.time_routines.end_day, "生效訖日");
+    assert.deepEqual(OUTBOX_FALLBACK_COLS.stamps, {
+      kind: "印章類型",
+      subject_id: "蓋章對象",
+      value: "里程數值",
+      label: "印面字樣",
+      stamped_on: "蓋章日期",
+    });
+
+    const rows = [
+      mkRow(1, "stamps", "st-1", "upsert", {
+        kind: "station",
+        subject_id: "node-st",
+        label: "鎌倉駅",
+        stamped_on: "2026-12-02",
+        updated_at: "2026-12-02T08:00:00.000Z",
+      }),
+      mkRow(2, "settings", "timetable_long_run_max_min", "upsert", {
+        value: "720",
+        updated_at: "2026-12-02T08:01:00.000Z",
+      }),
+      mkRow(3, "settings", "timetable_notice_pins", "upsert", {
+        value: '["c1"]',
+        updated_at: "2026-12-02T08:02:00.000Z",
+      }),
+      mkRow(4, "settings", "ticket_month_start_day", "upsert", {
+        value: "5",
+        updated_at: "2026-12-02T08:03:00.000Z",
+      }),
+    ];
+    const grouped = groupOutboxRows(rows);
+    const texts = grouped.map((g) => formatOutboxLine(g).full);
+    assert.deepEqual(texts, [
+      "帳務月起算日 · 修改了設定",
+      "通知欄釘選分類 · 修改了設定",
+      "計時超時確認門檻 · 修改了設定",
+      "駅スタンプ「鎌倉駅」 · 修改了印章類型、蓋章對象、印面字樣等 4 處",
     ]);
   });
 });

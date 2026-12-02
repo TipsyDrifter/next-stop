@@ -9,6 +9,7 @@ import {
   LOST_FOUND_DAYS,
   LOST_KINDS,
   LOST_NO_BACKFILL,
+  RESCUE_TABLES,
   aimPeriodText,
   groupDeleted,
   lostAlreadyHereToast,
@@ -18,6 +19,7 @@ import {
   lostParentConfirm,
   lostRestoredToast,
   lostSubline,
+  maskLostItemDetail,
   mergeSnapshotDiff,
   namesFromTables,
   placementFor,
@@ -164,15 +166,55 @@ describe("groupDeleted：一刀一列", () => {
     assert.equal(b.detail, "臨時車票");
   });
 
-  test("登記表涵蓋 §2.1 全部種類（含金融合約 tk_contract）", () => {
+  test("登記表涵蓋 §2.1 全部種類（含金融合約 tk_contract、統計專題、行為鏈、相片附件）", () => {
     assert.deepEqual(
       LOST_KINDS.map((k) => k.key).sort(),
       [
-        "branch", "car", "diary", "ideal_card", "ideal_reflection", "line", "note", "route", "station",
+        "attachment", "branch", "car", "diary", "ideal_card", "ideal_reflection", "line", "note", "route", "station",
         "tag", "ticket", "tk_account", "tk_budget", "tk_category", "tk_contract", "tk_entry", "tk_repeat", "tk_template", "tk_wish",
-        "time_block", "time_category", "time_goal", "time_routine", "train", "week_aim",
+        "time_block", "time_category", "time_chain", "time_goal", "time_routine", "time_stat_topic", "train", "week_aim",
       ].sort(),
     );
+    assert.ok(RESCUE_TABLES.includes("time_stat_topics"));
+    assert.ok(RESCUE_TABLES.includes("time_chains"));
+    assert.ok(RESCUE_TABLES.includes("attachments"));
+  });
+
+  test("牌 2：開啟金額遮罩或密碼鎖定時，最近刪除與快照預覽的帳務摘要金額一律遮罩為 ****", () => {
+    const maskedNames = namesFromTables(
+      { tk_currencies: [{ id: "cur-twd", code: "TWD", decimals: 2, is_main: 1 }] },
+      { ticketMasked: true },
+    );
+    const items = groupDeleted(
+      {
+        tk_entries: [{ id: "e1", kind: "expense", item: "午餐", occurred_on: "2026-12-02", amount_minor: 15000, currency: "TWD", deleted_at: T1 }],
+        tk_repeats: [{ id: "r1", kind: "expense", item: "房租", amount_minor: 1500000, currency: "TWD", deleted_at: T1 }],
+        tk_wishes: [{ id: "w1", name: "耳機", amount_minor: 800000, deleted_at: T1 }],
+        tk_templates: [{ id: "tp1", name: "便當", amount_minor: 12000, currency: "TWD", deleted_at: T1 }],
+        tk_budgets: [{ id: "b1", kind: "total", month: "2026-12", amount_minor: 3000000, deleted_at: T1 }],
+        tk_contracts: [{ id: "c1", kind: "deposit", name: "台銀定存", currency: "TWD", principal_minor: 10000000, deleted_at: T1 }],
+        tk_accounts: [{ id: "a1", name: "錢包", currency: "TWD", deleted_at: T1 }],
+      },
+      NOW,
+      maskedNames,
+    );
+    const byId = new Map(items.map((x) => [x.id, x]));
+    assert.equal(byId.get("e1")?.detail, "12/2・****");
+    assert.equal(byId.get("r1")?.detail, "****");
+    assert.equal(byId.get("w1")?.detail, "****");
+    assert.equal(byId.get("tp1")?.detail, "****");
+    assert.equal(byId.get("b1")?.detail, "2026-12・****");
+    assert.equal(byId.get("c1")?.detail, "定存・****");
+    assert.equal(byId.get("a1")?.detail, "TWD");
+
+    // 針對已載入記憶體的未遮罩項目，LostSub 的 maskLostItemDetail 也能即時動態遮罩
+    assert.equal(maskLostItemDetail("tk_entry", "12/2・150", true), "12/2・****");
+    assert.equal(maskLostItemDetail("tk_repeat", "15,000", true), "****");
+    assert.equal(maskLostItemDetail("tk_wish", "8,000", true), "****");
+    assert.equal(maskLostItemDetail("tk_template", "120 USD", true), "****");
+    assert.equal(maskLostItemDetail("tk_budget", "每月・30,000", true), "每月・****");
+    assert.equal(maskLostItemDetail("tk_contract", "貸款・90,000", true), "貸款・****");
+    assert.equal(maskLostItemDetail("tk_account", "TWD", true), "TWD");
   });
 
   test("金融合約 tk_contracts 進入最近刪除並顯示類型與金額", () => {

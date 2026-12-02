@@ -14,9 +14,9 @@
  *
  * 一列（`HotkeyRow`）的 `chords: Chord[][]`：
  *   外層＝顯示槽（成對合併的列有兩槽，先後照 registry 登錄順序：↑ 在 ↓ 前、Tab 在 Shift+Tab 前；單筆一槽），
- *   內層＝該槽的可替代鍵位（registry 一筆的 `chords`，如「開當日清單」的 Enter／Space、「快捷鍵指引」的 ?／Ctrl+/）。
+ *   內層＝該槽的可替代鍵位（registry 一筆的 `chords`，如「開一日行路」的 Enter／Space、「快捷鍵指引」的 ?／Ctrl+/）。
  *   顯示端一律 `rowPaths(row)` 攤平成一串 Chord，每條用 `formatChord()` 排鍵帽，條與條之間放「／」——
- *   「移動選取 ↑ ／ ↓」「換月 Ctrl+← ／ Ctrl+→」「開當日清單 Enter ／ Space」都是這一種寫法，不需要分辨槽與替代。
+ *   「移動選取 ↑ ／ ↓」「換月 Ctrl+← ／ Ctrl+→」「開一日行路 Enter ／ Space」都是這一種寫法，不需要分辨槽與替代。
  */
 
 import type { PageId } from "../../store/uiStore.ts";
@@ -64,8 +64,8 @@ export const SCENES: readonly Scene[] = [
   },
   {
     scope: "daylist",
-    title: "行程表・當日清單與串流",
-    note: "在行程表點開單日清單，或切到「串流」檢視時。",
+    title: "行程表・一日行路與串流",
+    note: "在行程表點開一日行路，或切到「串流」檢視時。",
   },
   {
     scope: "search",

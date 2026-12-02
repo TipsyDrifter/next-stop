@@ -36,10 +36,13 @@ export type LostKindKey =
   | "note"
   | "diary"
   | "tag"
+  | "attachment"
   | "time_block"
   | "time_category"
   | "time_goal"
   | "time_routine"
+  | "time_stat_topic"
+  | "time_chain"
   | "tk_entry"
   | "tk_repeat"
   | "tk_wish"
@@ -64,6 +67,8 @@ export interface LostNames {
   decimals: Record<string, number>;
   mainCode: string | null;
   mainDecimals: number;
+  /** 售票口開啟金額隱私遮罩或設有密碼鎖時為 true，不輸出明文金額 */
+  ticketMasked?: boolean;
 }
 
 /** 外鍵（或幣別代碼）依賴：現在沒有這一列就從快照一起帶回 */
@@ -194,8 +199,16 @@ export function lostWindowFloor(now: LostNow): number {
 export const EMPTY_LOST_NAMES: LostNames = { nodes: {}, timeCategories: {}, tkCategories: {}, decimals: {}, mainCode: null, mainDecimals: 2 };
 
 /** 從資料列組名字表：真機讀窄欄、快照用它自己那幾張表，走同一支 */
-export function namesFromTables(tables: LostTables): LostNames {
-  const out: LostNames = { nodes: {}, timeCategories: {}, tkCategories: {}, decimals: {}, mainCode: null, mainDecimals: 2 };
+export function namesFromTables(tables: LostTables, opts?: { ticketMasked?: boolean }): LostNames {
+  const out: LostNames = {
+    nodes: {},
+    timeCategories: {},
+    tkCategories: {},
+    decimals: {},
+    mainCode: null,
+    mainDecimals: 2,
+    ...(opts?.ticketMasked !== undefined ? { ticketMasked: opts.ticketMasked } : {}),
+  };
   for (const n of tables.nodes ?? []) {
     out.nodes[n.id] = { name: text(n.name) ?? "", kind: text(n.kind) ?? "", parent_id: text(n.parent_id) };
   }
@@ -216,9 +229,36 @@ export function namesFromTables(tables: LostTables): LostNames {
 
 function amountText(minor: unknown, code: unknown, names: LostNames): string | null {
   if (typeof minor !== "number") return null;
+  if (names.ticketMasked) return "****";
   const cur = text(code);
   if (!cur || cur === names.mainCode) return moneyText(minor, cur ? (names.decimals[cur] ?? names.mainDecimals) : names.mainDecimals);
   return `${moneyText(minor, names.decimals[cur] ?? 2)} ${cur}`;
+}
+
+/**
+ * 最近刪除與雲端快照撿回列表的金額遮罩：
+ * 開啟金額遮罩或帳本鎖定時，將帳目、定期帳、預算、願望、常用票種、金融合約中的金額替換為 `****`，保留日期／週期／合約類型等非敏感結構。
+ */
+export function maskLostItemDetail(kind: LostKindKey, detail: string | null, masked: boolean): string | null {
+  if (!masked || !detail) return detail;
+  switch (kind) {
+    case "tk_repeat":
+    case "tk_wish":
+    case "tk_template":
+      return "****";
+    case "tk_entry": {
+      const parts = detail.split("・");
+      if (parts.length >= 2) return `${parts[0]}・****`;
+      return /^\d{1,2}\/\d{1,2}$/.test(parts[0]) ? parts[0] : "****";
+    }
+    case "tk_budget":
+    case "tk_contract": {
+      const parts = detail.split("・");
+      return parts.length >= 2 ? `${parts[0]}・****` : detail;
+    }
+    default:
+      return detail;
+  }
 }
 const joinParts = (...parts: (string | null | undefined)[]): string | null => parts.filter(Boolean).join("・") || null;
 
@@ -369,6 +409,24 @@ export const LOST_KINDS: readonly LostKindDef[] = [
     requires: [],
   },
   {
+    key: "attachment",
+    table: "attachments",
+    category: "notes",
+    label: "相片附件",
+    title: (r) => text(r.caption) ?? "相片附件",
+    detail: (r) => {
+      const et = text(r.entity_type);
+      if (et === "ticket:entry") return "單據相片";
+      if (et === "timetable:block") return "時間塊相片";
+      if (et === "notes:diary") return "日記相片";
+      if (et === "notes:note") return "筆記相片";
+      return null;
+    },
+    tagTypes: [],
+    children: [],
+    requires: [],
+  },
+  {
     key: "time_block",
     table: "time_blocks",
     category: "timetable",
@@ -411,6 +469,35 @@ export const LOST_KINDS: readonly LostKindDef[] = [
     label: "作息範本",
     title: (r) => text(r.name) ?? "（沒有名字）",
     detail: () => null,
+    tagTypes: [],
+    children: [],
+    requires: [],
+  },
+  {
+    key: "time_stat_topic",
+    table: "time_stat_topics",
+    category: "timetable",
+    label: "統計專題",
+    title: (r) => text(r.name) ?? "（沒有名字）",
+    detail: () => null,
+    tagTypes: [],
+    children: [],
+    requires: [],
+  },
+  {
+    key: "time_chain",
+    table: "time_chains",
+    category: "timetable",
+    label: "行為鏈",
+    title: (r) => text(r.name) ?? "（沒有名字）",
+    detail: (r) => {
+      try {
+        const arr = JSON.parse(String(r.steps ?? "[]")) as unknown;
+        return Array.isArray(arr) && arr.length > 0 ? `${arr.length} 步` : null;
+      } catch {
+        return null;
+      }
+    },
     tagTypes: [],
     children: [],
     requires: [],
@@ -532,12 +619,19 @@ export function lostKindOf(table: string, row: LostRow): LostKindDef | null {
   return hits[0] ?? null;
 }
 
+function attachmentCategoryOf(row: LostRow): LostCategory {
+  const et = text(row.entity_type ?? row.owner_type);
+  if (et === "ticket:entry" || et === "tk_entry") return "ticket";
+  if (et === "timetable:block" || et === "time_block") return "timetable";
+  return "notes";
+}
+
 function lostItem(def: LostKindDef, row: LostRow, names: LostNames, ids: string[], deletedAt: string): LostItem {
   return {
     key: `${def.table}:${row.id}`,
     kind: def.key,
     table: def.table,
-    category: def.category,
+    category: def.table === "attachments" ? attachmentCategoryOf(row) : def.category,
     kindLabel: def.label,
     id: row.id,
     ids,
@@ -591,6 +685,21 @@ export function groupDeleted(rows: LostTables, now: LostNow, names: LostNames = 
         if (parent && parent.deleted_at === r.deleted_at) continue;
         const def = lostKindOf(table, r);
         if (def) items.push(lostItem(def, r, names, cutIds(r, kids), r.deleted_at as string));
+      }
+    } else if (table === "notes") {
+      const noteList = list.filter((r) => r.kind === "note");
+      const byId = new Map(noteList.map((r) => [r.id, r] as const));
+      const kids = childrenIndex(noteList);
+      for (const r of list) {
+        if (r.kind === "note") {
+          const parent = typeof r.parent_id === "string" ? byId.get(r.parent_id) : undefined;
+          if (parent && parent.deleted_at === r.deleted_at) continue;
+          const def = lostKindOf(table, r);
+          if (def) items.push(lostItem(def, r, names, cutIds(r, kids), r.deleted_at as string));
+        } else {
+          const def = lostKindOf(table, r);
+          if (def) items.push(lostItem(def, r, names, [r.id], r.deleted_at as string));
+        }
       }
     } else if (table === "tags") {
       // 不修（對抗審查問題 15）：兩台同一毫秒各刪一枚才會併成一列，代價只是一起撿回
@@ -725,8 +834,9 @@ export function planNodeRestore(item: Pick<LostItem, "id" | "ids">, nodes: reado
  */
 export const CURRENT_COLUMNS: Record<string, string> = {
   nodes: "id, kind, name, description, parent_id, line_id, route_id, deleted_at",
-  notes: "id, kind, body, deleted_at",
+  notes: "id, kind, body, parent_id, deleted_at",
   tags: "id, name, name_key, renamed_to, deleted_at",
+  attachments: "id, entity_type, entity_id, deleted_at",
   occurrences: "id, node_id, due_on, deleted_at",
   tk_currencies: "id, code, is_main, deleted_at",
 };
@@ -797,6 +907,7 @@ export function snapshotDiff(snapshot: Pick<CloudSnapshot, "tables">, current: L
   const names = namesFromTables(snapshot.tables);
   const cur = indexTables(current);
   const nodeKids = childrenIndex(snapshot.tables.nodes ?? []);
+  const noteKids = childrenIndex((snapshot.tables.notes ?? []).filter((r) => r.kind === "note"));
   const missing: { item: SnapshotItem; at: number }[] = [];
   const changed: { item: ChangedItem; at: number }[] = [];
   for (const table of LOST_TABLES) {
@@ -832,7 +943,12 @@ export function snapshotDiff(snapshot: Pick<CloudSnapshot, "tables">, current: L
       }
       // 改名或併入的荷札不是刪除（§2.1）：快照裡的殼、或現在已改名的都不列
       if (table === "tags" && (row.renamed_to || now?.renamed_to)) continue;
-      const ids = table === "nodes" ? rescueSubtree(row.id, nodeKids, cur.get("nodes")) : [row.id];
+      const ids =
+        table === "nodes"
+          ? rescueSubtree(row.id, nodeKids, cur.get("nodes"))
+          : table === "notes" && shown.kind === "note"
+            ? rescueSubtree(row.id, noteKids, cur.get("notes"))
+            : [row.id];
       const deletedAt = typeof now?.deleted_at === "string" ? now.deleted_at : null;
       missing.push({
         at,
@@ -1023,6 +1139,31 @@ export function planRescue(
     }
   };
 
+  /* 相片附件：撿回筆記、日記、時間塊、帳目時，一併救回快照中屬於該實體的相片（防止 ns-att:// 與單據相片破圖） */
+  const ATTACHMENT_OWNER_TYPES: Readonly<Record<string, readonly string[]>> = {
+    notes: ["notes:note", "notes:diary", "note", "diary"],
+    time_blocks: ["timetable:block", "time_block"],
+    tk_entries: ["ticket:entry", "tk_entry"],
+  };
+  const attsByEntity = new Map<string, LostRow[]>();
+  for (const a of snapRows("attachments")) {
+    if (a.deleted_at) continue;
+    const et = String(a.entity_type ?? a.owner_type ?? "");
+    const eid = String(a.entity_id ?? a.owner_id ?? "");
+    if (et && eid) pushTo(attsByEntity, `${et}|${eid}`, a);
+  }
+  const bringAttachments = (ownerTable: string, id: string) => {
+    const types = ATTACHMENT_OWNER_TYPES[ownerTable];
+    if (!types) return;
+    for (const type of types) {
+      for (const a of attsByEntity.get(`${type}|${id}`) ?? []) {
+        if (!gone("attachments", a.id) || seen.has(`attachments:${a.id}`)) continue;
+        seen.add(`attachments:${a.id}`);
+        push("attachments", fresh("attachments", a));
+      }
+    }
+  };
+
   /* 子表 */
   const childIndex = new Map<string, Map<string, LostRow[]>>();
   const childrenOf = (c: LostChildTable, parentId: string): LostRow[] => {
@@ -1099,6 +1240,7 @@ export function planRescue(
     const def = defFor(table, src);
     if (def) bringChildren(def, row.id);
     bringTaggings(table, row.id, def?.tagTypes ?? DEP_ONLY[table]?.tagTypes ?? []);
+    bringAttachments(table, row.id);
     if (table === "tk_entries" && src.repeat_id) plan.entries.push(src);
   };
 
@@ -1185,6 +1327,25 @@ export function planRescue(
       const p = latest("nodes", r).parent_id;
       if (typeof p === "string" && !planned.has(p) && gone("nodes", p)) continue;
       emitNode(r);
+    }
+    return plan;
+  }
+
+  if (item.table === "notes" && root.kind === "note") {
+    const curNotes = cur.get("notes");
+    if (hereAlive) {
+      seen.add(`notes:${root.id}`);
+      bringAttachments("notes", root.id);
+    } else {
+      visit("notes", root);
+    }
+    const noteKids = childrenIndex(snapRows("notes").filter((r) => r.kind === "note"));
+    const ids = rescueSubtree(root.id, noteKids, curNotes);
+    const snapNotes = snap.get("notes");
+    for (const id of ids) {
+      if (id === root.id) continue;
+      const r = snapNotes?.get(id);
+      if (r) visit("notes", r);
     }
     return plan;
   }

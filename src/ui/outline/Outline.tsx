@@ -96,6 +96,7 @@ function stampName(name: string): string {
 
 /** 麵包屑第一段「路線圖」的 id（回路線一覽；丁 D-主-243） */
 const OVERVIEW_CRUMB = "#overview";
+const OVERVIEW_LINE_CRUMB = "#overview-line";
 
 /**
  * 單一路線內頁右上角「＋ 新增 ▾」選單（v1.40 D-1.40-1 收斂純淨化）：
@@ -622,10 +623,14 @@ export function Outline() {
             <Breadcrumb
               items={[
                 { id: OVERVIEW_CRUMB, label: "路線圖" },
-                ...(c.line ? [{ id: OVERVIEW_CRUMB, label: c.line.name }] : []),
+                ...(c.line ? [{ id: OVERVIEW_LINE_CRUMB, label: c.line.name }] : []),
                 ...(c.crumbs.length ? c.crumbs : [{ id: null, label: c.route?.name ?? "路線" }]),
               ]}
-              onJump={(id) => (id === OVERVIEW_CRUMB ? useUiStore.getState().openRouteMap() : c.zoomTo(id))}
+              onJump={(id) =>
+                id === OVERVIEW_CRUMB || id === OVERVIEW_LINE_CRUMB
+                  ? useUiStore.getState().openRouteMap()
+                  : c.zoomTo(id)
+              }
             />,
             crumbSlot,
           )}

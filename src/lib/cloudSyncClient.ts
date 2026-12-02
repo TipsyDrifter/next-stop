@@ -81,6 +81,14 @@ export interface CloudAccountOverview {
   devices: CloudDeviceSummary[];
 }
 
+export interface CloudBlobSummary {
+  blob_key: string;
+  kind: "attachment" | "snapshot";
+  size_bytes: number;
+  sha256: string | null;
+  created_at: number;
+}
+
 export type RealtimeChannelState = "disconnected" | "connecting" | "connected";
 
 export class CloudApiError extends Error {
@@ -156,6 +164,33 @@ export class CloudSyncClient {
       );
     }
     return data as T;
+  }
+
+  private async requestBinary(
+    path: string,
+    init: RequestInit = {},
+    requireAuth = true,
+    retried = false,
+  ): Promise<Uint8Array> {
+    const headers = new Headers(init.headers);
+    if (requireAuth && this.accessToken) {
+      headers.set("Authorization", `Bearer ${this.accessToken}`);
+    }
+    const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    if (res.status === 401 && requireAuth && !retried && this.refreshToken) {
+      const refreshed = await this.refreshAccessToken();
+      if (refreshed) return this.requestBinary(path, init, requireAuth, true);
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new CloudApiError(
+        String(data.error || "request_failed"),
+        String(data.message || "雲端同步服務暫時無法回應，請稍後再試。"),
+        res.status,
+        data.quota as CloudQuota | undefined,
+      );
+    }
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   async refreshAccessToken(): Promise<boolean> {
@@ -270,6 +305,10 @@ export class CloudSyncClient {
     );
   }
 
+  getVault(): Promise<{ vault: (CloudVaultPayload & { key_version: number; updated_at: number }) | null }> {
+    return this.requestJson("/v1/vault", { method: "GET" }, true);
+  }
+
   putVault(vault: CloudVaultPayload): Promise<{ ok: boolean; vault: CloudVaultPayload & { key_version: number } }> {
     return this.requestJson("/v1/vault", { method: "PUT", body: JSON.stringify(vault) }, true);
   }
@@ -320,6 +359,35 @@ export class CloudSyncClient {
       limit: String(limit),
     });
     return this.requestJson(`/v1/sync/pull?${q.toString()}`, { method: "GET" }, true);
+  }
+
+  listSnapshots(): Promise<{ blobs: CloudBlobSummary[]; quota: CloudQuota }> {
+    return this.requestJson("/v1/blobs?kind=snapshot", { method: "GET" }, true);
+  }
+
+  putSnapshotBlob(
+    blobKey: string,
+    bytes: Uint8Array,
+  ): Promise<{ meta: CloudBlobSummary; quota: CloudQuota }> {
+    return this.requestJson(
+      `/v1/blobs/snapshot/${encodeURIComponent(blobKey)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: bytes as BodyInit,
+      },
+      true,
+    );
+  }
+
+  getSnapshotBlob(blobKey: string): Promise<Uint8Array> {
+    return this.requestBinary(`/v1/blobs/snapshot/${encodeURIComponent(blobKey)}`, { method: "GET" }, true);
+  }
+
+  deleteSnapshotBlob(
+    blobKey: string,
+  ): Promise<{ ok: boolean; deleted: boolean; quota: CloudQuota }> {
+    return this.requestJson(`/v1/blobs/snapshot/${encodeURIComponent(blobKey)}`, { method: "DELETE" }, true);
   }
 }
 

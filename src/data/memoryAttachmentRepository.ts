@@ -18,36 +18,50 @@ import {
   type AttachmentRow,
 } from "../domain/attachments";
 
+/** 將完整明文 SVG 一次性轉為合法 Base64 DataURL（避免多段獨立 Base64 字串以 `+` 串接造成中段 padding 錯位） */
+function svgToBase64DataUrl(svg: string): string {
+  const bytes = new TextEncoder().encode(svg);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return `data:image/svg+xml;base64,${btoa(bin)}`;
+}
+
 /** 示範票根／收據小圖（輕量 SVG Base64 DataURL） */
-const DEMO_RECEIPT_SVG =
-  "data:image/svg+xml;base64," +
-  "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMjAgMjIwIj4" +
-  "8cmVjdCB3aWR0aD0iMzIwIiBoZWlnaHQ9IjIyMCIgZmlsbD0iI2YyZWRlNCIvP" +
-  "jxyZWN0IHg9IjIyIiB5PSIxOCIgd2lkdGg9IjI3NiIgaGVpZ2h0PSIxODQiIHJ4PSI2IiBmaWxsPSIjZmFmNmYwIiBzdHJva2U9IiM5YjhhNzYiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtZGFzaGFycmF5PSI0IDMiLz4" +
-  "8dGV4dCB4PSI0MiIgeT0iNTQiIGZpbGw9IiMyYTJiNDkiIGZvbnQtZmFtaWx5PSJzZXJpZiIgZm9udC1zaXplPSIxOCIgZm9udC13ZWlnaHQ9IjcwMCI+Q0FGRSBSRUNFSVBUPC90ZXh0Pg" +
-  "PGxpbmUgeDE9IjQyIiB5MT0iNzAiIHgyPSIyNzgiIHkyPSI3MCIgc3Ryb2tlPSIjYjhiMGMyIiBzdHJva2UtZGFzaGFycmF5PSIzIDMiLz4" +
-  "8dGV4dCB4PSI0MiIgeT0iMTAyIiBmaWxsPSIjNDc0NjY3IiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIxMyI+SGFuZC1EcmlwIENvZmZlZSAuLi4gTlQkIDE0MDwvdGV4dD4" +
-  "8dGV4dCB4PSI0MiIgeT0iMTI4IiBmaWxsPSIjNDc0NjY3IiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIxMyI+Q2lubmFtb24gUm9sbCAuLi4uLi4gTlQkIDg1PC90ZXh0Pg" +
-  "PGNpcmNsZSBjeD0iMjUwIiBjeT0iMTU4IiByPSIyMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYWQzZDJiIiBzdHJva2Utd2lkdGg9IjIiIG9wYWNpdHk9IjAuNzgiLz4" +
-  "PHRleHQgeD0iMjUwIiB5PSIxNjMiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNhZDNkMmIiIGZvbnQtZmFtaWx5PSJzZXJpZiIgZm9udC1zaXplPSIxMSI+UEFJRDwvdGV4dD4" +
-  "8L3N2Zz4=";
+const DEMO_RECEIPT_SVG = svgToBase64DataUrl(
+  [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">',
+    '<rect width="320" height="220" fill="#f2ede4"/>',
+    '<rect x="22" y="18" width="276" height="184" rx="6" fill="#faf6f0" stroke="#9b8a76" stroke-width="1.5" stroke-dasharray="4 3"/>',
+    '<text x="42" y="54" fill="#2a2b49" font-family="serif" font-size="18" font-weight="700">CAFE RECEIPT</text>',
+    '<line x1="42" y1="70" x2="278" y2="70" stroke="#b8b0c2" stroke-dasharray="3 3"/>',
+    '<text x="42" y="102" fill="#474667" font-family="sans-serif" font-size="13">Hand-Drip Coffee ... NT$ 140</text>',
+    '<text x="42" y="128" fill="#474667" font-family="sans-serif" font-size="13">Cinnamon Roll ...... NT$ 85</text>',
+    '<circle cx="250" cy="158" r="22" fill="none" stroke="#ad3d2b" stroke-width="2" opacity="0.78"/>',
+    '<text x="250" y="163" text-anchor="middle" fill="#ad3d2b" font-family="serif" font-size="11">PAID</text>',
+    "</svg>",
+  ].join(""),
+);
 
 /** 示範窗邊讀書風景小圖（輕量 SVG Base64 DataURL） */
-const DEMO_SCENERY_SVG =
-  "data:image/svg+xml;base64," +
-  "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMjAgMjIwIj4" +
-  "PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+" +
-  "PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzliYWNkMyIvPjxzdG9wIG9mZnNldD0iNTUlIiBzdG9wLWNvbG9yPSIjYzhiZmUxIi8+" +
-  "PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjZWJjZWRiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+" +
-  "PHJlY3Qgd2lkdGg9IjMyMCIgaGVpZ2h0PSIyMjAiIGZpbGw9InVybCgjcykiLz4" +
-  "PHBhdGggZD0iTTAgMTY1IFE5MCAxMzAgMTgwIDE1MCBUMzIwIDE0MCBMMzIwIDIyMCBMMCAyMjAgWiIgZmlsbD0iIzM4M2Q2MyIgb3BhY2l0eT0iMC43NSIvPg" +
-  "PGNpcmNsZSBjeD0iMjQ0IiBjeT0iNTYiIHI9IjE2IiBmaWxsPSIjZjdlNWM1IiBvcGFjaXR5PSIwLjkiLz4" +
-  "PHJlY3QgeD0iMzYiIHk9IjE1MCIgd2lkdGg9IjEyMCIgaGVpZ2h0PSIxOCIgZmlsbD0iIzJjMzA1OSIgcnk9IjIiLz4" +
-  "PHJlY3QgeD0iNDYiIHk9IjE1NSIgd2lkdGg9IjE2IiBoZWlnaHQ9IjgiIGZpbGw9IiNmN2U1YzUiLz4" +
-  "PHJlY3QgeD0iNzAiIHk9IjE1NSIgd2lkdGg9IjE2IiBoZWlnaHQ9IjgiIGZpbGw9IiNmN2U1YzUiLz4" +
-  "PHJlY3QgeD0iOTQiIHk9IjE1NSIgd2lkdGg9IjE2IiBoZWlnaHQ9IjgiIGZpbGw9IiNmN2U1YzUiLz4" +
-  "PHJlY3QgeD0iMTE4IiB5PSIxNTUiIHdpZHRoPSIxNiIgaGVpZ2h0PSI4IiBmaWxsPSIjZjdlNWM1Ii8+" +
-  "PC9zdmc+";
+const DEMO_SCENERY_SVG = svgToBase64DataUrl(
+  [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">',
+    '<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1">',
+    '<stop offset="0%" stop-color="#9bacd3"/><stop offset="55%" stop-color="#c8bfe1"/>',
+    '<stop offset="100%" stop-color="#ebcedb"/></linearGradient></defs>',
+    '<rect width="320" height="220" fill="url(#s)"/>',
+    '<path d="M0 165 Q90 130 180 150 T320 140 L320 220 L0 220 Z" fill="#383d63" opacity="0.75"/>',
+    '<circle cx="244" cy="56" r="16" fill="#f7e5c5" opacity="0.9"/>',
+    '<rect x="36" y="150" width="120" height="18" fill="#2c3059" ry="2"/>',
+    '<rect x="46" y="155" width="16" height="8" fill="#f7e5c5"/>',
+    '<rect x="70" y="155" width="16" height="8" fill="#f7e5c5"/>',
+    '<rect x="94" y="155" width="16" height="8" fill="#f7e5c5"/>',
+    '<rect x="118" y="155" width="16" height="8" fill="#f7e5c5"/>',
+    "</svg>",
+  ].join(""),
+);
 
 export interface DemoAttachmentTargets {
   ticketEntryId?: string | null;

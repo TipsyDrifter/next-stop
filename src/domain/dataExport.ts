@@ -32,6 +32,7 @@ import { describeRule, parseRule } from "./repeat.ts";
 import { periodLabel, periodOfKey, stationIdOfKey } from "./weekAims.ts";
 import { IDEAL_THEME_LABEL, WINDOW_CATEGORY_LABEL, isIdealTheme, isWindowCategory } from "./idealTecho.ts";
 import { decodeCategoryCustomHex } from "./timetable.ts";
+import { parseChainSteps } from "./timetableChain.ts";
 import { dayKeyOf } from "../lib/date.ts";
 
 /* ═══════════════════════ 範圍與表 ═══════════════════════ */
@@ -40,6 +41,16 @@ export type ExportScope = "all" | "tasks" | "notes" | "timetable" | "ticket";
 export type ExportFormat = "json" | "csv";
 export type ExportRow = Record<string, unknown>;
 export type ExportTables = Record<string, ExportRow[]>;
+
+export const TICKET_EXPORT_LOCKED_MSG =
+  "售票口已設定密碼鎖——請先到售票口輸入 4 碼密碼解鎖後，再匯出帳務資料";
+
+export function isExportScopeBlockedByTicketLock(
+  scope: ExportScope,
+  state: { hasLockPin: boolean; lockUnlocked: boolean },
+): boolean {
+  return (scope === "all" || scope === "ticket") && state.hasLockPin && !state.lockUnlocked;
+}
 
 /** 荷札兩張表跟著每個範圍走（各範圍的 CSV 有「荷札」欄、JSON 也要能對回名稱）；掛在哪些東西上則依範圍過濾 */
 const TAG_TABLES = ["tags", "taggings"] as const;
@@ -381,6 +392,18 @@ function repeatText(ruleJson: unknown): string {
   return r ? describeRule(r) : "";
 }
 
+function chainStepsText(stepsJson: unknown, catName: (id: string) => string): { count: number; summary: string } {
+  const steps = parseChainSteps(str(stepsJson));
+  const summary = steps
+    .map((st) => {
+      const title = st.label || catName(st.categoryId) || st.categoryId;
+      const loc = st.location ? `＠${st.location}` : "";
+      return `${title}${loc} ${st.estimateMin} 分`;
+    })
+    .join(" → ");
+  return { count: steps.length, summary };
+}
+
 /** 各範圍的 CSV 表。`tables` 是 `prepareExportTables` 的結果（沒帶的表當空） */
 function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ctx: CsvContext): Sheet[] {
   const tb = (n: string): ExportRow[] => tables[n] ?? [];
@@ -435,7 +458,7 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
         {
           name: "車票.csv",
           rows: [
-            ["幹線", "路線", "上層", "車站", "種類", "名稱", "概要", "優先順序", "狀態", "乘車日", "乘車訖日", "幾點", "長度（分）", "締切日", "完成時刻", "重複", "預留席", "荷札", "建立時刻"],
+            ["幹線", "路線", "上層", "車站", "種類", "名稱", "概要", "優先順序", "狀態", "乘車日", "乘車訖日", "多日連續乘車券", "幾點", "長度（分）", "締切日", "完成時刻", "重複", "預留席", "荷札", "建立時刻"],
             ...nodes
               .filter((n) => n.kind !== "line" && n.kind !== "route")
               .map((n): CsvCell[] => {
@@ -452,6 +475,7 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
                   STATUS_TEXT[str(n.status)] ?? str(n.status),
                   str(n.scheduled_on),
                   str(n.scheduled_end),
+                  n.is_multi_day ? "是" : "",
                   str(n.scheduled_time),
                   num(n.estimate_min),
                   str(n.due_on),
@@ -546,11 +570,18 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
         {
           name: "筆記.csv",
           rows: [
-            ["建立時刻", "標題", "內容", "荷札", "掛在"],
+            ["建立時刻", "標題", "內容", "荷札", "掛在", "上層筆記ID"],
             ...notes
               .filter((n) => n.kind !== "diary")
               .sort((a, b) => cmpStr(str(a.noted_at), str(b.noted_at)) || cmpStr(str(a.id), str(b.id)))
-              .map((n): CsvCell[] => [localStamp(n.noted_at), str(n.title), str(n.body), tagsOf("note", n.id), nodeName(n.node_id)]),
+              .map((n): CsvCell[] => [
+                localStamp(n.noted_at),
+                str(n.title),
+                str(n.body),
+                tagsOf("note", n.id),
+                nodeName(n.node_id),
+                str(n.parent_id),
+              ]),
           ],
         },
         {
@@ -574,7 +605,7 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
         {
           name: "時間塊.csv",
           rows: [
-            ["日期（日界線）", "開始", "結束", "分鐘", "分類", "組", "車票／路線", "荷札", "備註"],
+            ["日期（日界線）", "開始", "結束", "分鐘", "分類", "組", "車票／路線", "地點", "荷札", "備註"],
             ...[...tb("time_blocks")]
               .sort((a, b) => cmpStr(str(a.started_at), str(b.started_at)) || cmpStr(str(a.id), str(b.id)))
               .map((b): CsvCell[] => {
@@ -593,6 +624,7 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
                   catName(b.category_id),
                   parent ? str(parent.name) : "",
                   link,
+                  str(b.location),
                   tagsOf("timetable:block", b.id),
                   str(b.note),
                 ];
@@ -632,10 +664,12 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
         {
           name: "作息範本.csv",
           rows: [
-            ["名稱", "自動帶的星期", "內容", "已封存"],
+            ["名稱", "自動帶的星期", "生效起日", "生效訖日", "內容", "已封存"],
             ...[...tb("time_routines")].sort(cmpPos).map((r): CsvCell[] => [
               str(r.name),
               weekdaysText(r.weekdays),
+              str(r.start_day),
+              str(r.end_day),
               routineText(r.items, catName),
               yesNo(r.archived_at),
             ]),
@@ -651,6 +685,21 @@ function sheetsOf(section: Exclude<ExportScope, "all">, tables: ExportTables, ct
               num(t.day_start_hour),
               yesNo(t.archived_at),
             ]),
+          ],
+        },
+        {
+          name: "行為鏈.csv",
+          rows: [
+            ["名稱", "步驟數", "步驟內容", "已封存"],
+            ...[...tb("time_chains")].sort(cmpPos).map((c): CsvCell[] => {
+              const parsed = chainStepsText(c.steps, catName);
+              return [
+                str(c.name),
+                parsed.count,
+                parsed.summary,
+                yesNo(c.archived_at),
+              ];
+            }),
           ],
         },
       ];

@@ -114,6 +114,7 @@ import { completeNodeFlow, suspendNodeFlow } from "../outline/nodeFlows";
 import { makeScheduleActions } from "../schedule/scheduleActions";
 import { moveNodeTo } from "../common/moveTo";
 import { useUiStore } from "../../store/uiStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { todayKey } from "../../lib/date";
 import { SealDone, SealStopover } from "../stamps";
 import { EntityTagPills } from "../common/TagPills";
@@ -292,7 +293,8 @@ function RouteSummaryLines({
   /** 下一站與它的方針（整批載好，方針擴充 辛 §3 #7；v1.36 D-1.36-6 純唯讀總覽） */
   next: RouteNextAims | undefined;
 }) {
-  const parts = s ? summaryParts(s, decimals, OVERVIEW_DAYS) : [];
+  const amountMasked = useTicketStore(isTicketAmountMasked);
+  const parts = s ? summaryParts(s, decimals, OVERVIEW_DAYS, amountMasked) : [];
   return (
     <span className="m2-route-main">
       <span className="m2-route-name">{route.name}</span>
@@ -355,6 +357,7 @@ function RouteList({ onOpen }: { onOpen: (id: string) => void }) {
   const lines = useNodeStore((s) => s.liveLines);
   const routes = useNodeStore((s) => s.liveRoutes);
   const depotCount = useNodeStore((s) => s.routes.length - s.liveRoutes.length);
+  const amountMasked = useTicketStore(isTicketAmountMasked);
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const lineIds = new Set(lines.map((l) => l.id));
   // 攤平：幹線（depth 0）→ 它的路線（depth 1）；拖幹線時它的路線一起走
@@ -450,7 +453,7 @@ function RouteList({ onOpen }: { onOpen: (id: string) => void }) {
       {empty}
       {lines.length > 0 && liveRoutes.length > 0 && (
         <p className="m2-ov-head">
-          {headParts(liveRoutes.length, ov?.totalTimeMs ?? 0, ov?.totalSpendMinor ?? 0, decimals, OVERVIEW_DAYS, true).join("・")}
+          {headParts(liveRoutes.length, ov?.totalTimeMs ?? 0, ov?.totalSpendMinor ?? 0, decimals, OVERVIEW_DAYS, true, amountMasked).join("・")}
         </p>
       )}
       {lines.length > 0 && (

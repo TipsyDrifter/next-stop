@@ -13,11 +13,13 @@ import {
   lostChildLabel,
   lostDaySection,
   lostDaysAgo,
+  maskLostItemDetail,
   type LostCategory,
   type LostItem,
 } from "../../domain/lostFound";
 import { lostMatches, useLostFoundStore, type LostCat } from "../../store/lostFoundStore";
 import { useSyncStore } from "../../store/syncStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { EmptyState } from "../common/EmptyState";
 import { IconSearch } from "../common/icons";
 import { lostOpener } from "./lostFoundOpen";
@@ -45,18 +47,20 @@ export function Hl({ text, q }: { text: string; q: string }) {
 
 /** 列的補充字：時段走拉丁數字、金額走襯線數字（§0 法則 04：襯線給金額），其他照內文 */
 export function LostSub({ item, q }: { item: Pick<LostItem, "kind" | "childCount" | "detail">; q: string }) {
+  const amountMasked = useTicketStore(isTicketAmountMasked);
+  const shownDetail = maskLostItemDetail(item.kind, item.detail, amountMasked);
   const parts: ReactNode[] = [];
-  if (item.detail) {
+  if (shownDetail) {
     if (item.kind === "time_block") {
       parts.push(
         <span key="d" className="lf-time">
-          <Hl text={item.detail} q={q} />
+          <Hl text={shownDetail} q={q} />
         </span>,
       );
     } else if (item.kind.startsWith("tk_")) {
-      item.detail.split("・").forEach((p, i) => {
+      shownDetail.split("・").forEach((p, i) => {
         parts.push(
-          /\d/.test(p) ? (
+          /\d/.test(p) || p === "****" ? (
             <span key={i} className="lf-amt">
               <Hl text={p} q={q} />
             </span>
@@ -66,7 +70,7 @@ export function LostSub({ item, q }: { item: Pick<LostItem, "kind" | "childCount
         );
       });
     } else {
-      parts.push(<Hl key="d" text={item.detail} q={q} />);
+      parts.push(<Hl key="d" text={shownDetail} q={q} />);
     }
   }
   const child = lostChildLabel(item);
@@ -272,8 +276,19 @@ export function LostFoundList({ mobile = false }: { mobile?: boolean }) {
     void refreshStatus();
   }, [refreshStatus]);
 
+  const amountMasked = useTicketStore(isTicketAmountMasked);
   const now = Date.now();
-  const shown = useMemo(() => (items ?? []).filter((it) => lostMatches(it, q, cat)), [items, q, cat]);
+  const shown = useMemo(
+    () =>
+      (items ?? []).filter((it) =>
+        lostMatches(
+          amountMasked ? { ...it, detail: maskLostItemDetail(it.kind, it.detail, true) } : it,
+          q,
+          cat,
+        ),
+      ),
+    [items, q, cat, amountMasked],
+  );
   const sections = useMemo(() => {
     const out: { label: string; rows: LostItem[] }[] = [];
     for (const it of shown) {

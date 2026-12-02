@@ -13,15 +13,20 @@ import { weekAimRepo } from "../data/weekAimRepository";
 import { idealRepo } from "../data/idealRepository";
 import { attachmentRepo } from "../data/attachmentRepo";
 import { noteRepo } from "../data/noteRepo";
+import { timetableRepo } from "../data/timetableRepository";
+import { ticketRepo } from "../data/ticketRepository";
 import { followRename } from "../data/tagRepository";
 import { MOCK_FIRST_TICKET, type MergeCellNow, type MergeNotice } from "../data/syncRepository";
 import { CONFLICT_COL_LABEL, KIND_LABEL, ruleValueText, type NodeRow } from "../domain";
 import { firstLine, fmtShortDay, noteTitle } from "../domain/notes";
-import { clipLabel, mergeObjectKey } from "../domain/syncMerge";
-import { groupOutboxRows, type GroupedOutboxItem } from "../domain/syncOutbox";
+import { clipLabel, fallbackLabel, mergeObjectKey } from "../domain/syncMerge";
+import { OUTBOX_FALLBACK_COLS, groupOutboxRows, type GroupedOutboxItem } from "../domain/syncOutbox";
+import { entryLabel, isTicketAmountCol } from "../lines/ticketSyncLabel";
 import type { SyncRowLabel } from "../lines/types";
 import { lineSyncRowLabel } from "../lines/runtime";
 import { dayKeyOf, todayKey } from "../lib/date";
+import { runAtomicNav } from "./navHistoryStore";
+import { isTicketAmountMasked, useTicketStore } from "./ticketStore";
 import { useUiStore } from "./uiStore";
 
 /** 解出來的一列：`open` 由三線插槽給；核心 nodes 不給 open、改給 `node`，由 MergeNotices（UI 層）自己組 jumpToNode */
@@ -36,12 +41,15 @@ export interface ResolvedMergeLabel extends SyncRowLabel {
 /** 核心三表（主線自己解名字、欄名用 nodes 系的 `CONFLICT_COL_LABEL`） */
 const CORE_TABLES = new Set(["nodes", "work_logs", "occurrences"]);
 
-/** 核心 settings 表（目前只有 `day_start_hour`）：Rust 對每張表都記通知，KeyValue 也算，所以主線自己解名字 */
+/** 核心 settings 表：Rust 對每張表都記通知，KeyValue 也算，所以主線自己解名字 */
 const SETTINGS_COL_LABEL: Readonly<Record<string, string>> = { value: "設定" };
 const SETTINGS_LABEL: Readonly<Record<string, string>> = {
   day_start_hour: "一天從幾點開始",
   week_start: "每週從星期幾開始",
   saved_filters: "常用篩選",
+  timetable_long_run_max_min: "計時超時確認門檻",
+  timetable_notice_pins: "通知欄釘選分類",
+  ticket_month_start_day: "帳務月起算日",
 };
 
 /**
@@ -198,12 +206,14 @@ export async function resolveMergeLabel(
       const att = await attachmentRepo.getAttachment(n.row_id, { withDeleted: true });
       if (!att) return null;
       const cap = att.caption.trim();
-      if (att.entity_type === "notes:note") {
+      const entityType: string = att.entity_type;
+      const attFmt: SyncRowLabel["fmt"] = (col, v) => (col === "photo_data" ? (v ? "相片" : "（無）") : null);
+      if (entityType === "notes:note" || entityType === "notes:diary") {
         const note = await noteRepo.getNote(att.entity_id, { withDeleted: true }).catch(() => null);
         if (note) {
           let owner: string;
           let day: string | undefined;
-          if (note.kind === "diary") {
+          if (note.kind === "diary" || entityType === "notes:diary") {
             const dsh = useUiStore.getState().dayStartHour;
             day = note.entry_date || dayKeyOf(note.noted_at, dsh);
             const short = fmtShortDay(day);
@@ -230,13 +240,13 @@ export async function resolveMergeLabel(
             label: `${owner}的相片`,
             generic: false,
             cols: ATTACHMENT_COL_LABEL,
-            fmt: (col, v) => (col === "photo_data" ? (v ? "相片" : "（無）") : null),
+            fmt: attFmt,
             ...(open ? { open } : {}),
             ...(note.deleted_at === null
               ? {
                   noteTarget: {
                     id: note.id,
-                    kind: note.kind,
+                    kind: note.kind === "diary" || entityType === "notes:diary" ? "diary" : "note",
                     inbox: note.inbox,
                     ...(day ? { day } : {}),
                   },
@@ -245,11 +255,102 @@ export async function resolveMergeLabel(
           };
         }
       }
+      if (entityType === "timetable:block") {
+        const block = await timetableRepo.getBlock(att.entity_id, { withDeleted: true }).catch(() => null);
+        if (block) {
+          const blockFn = lineSyncRowLabel("time_blocks", shell);
+          const blockResolved = blockFn
+            ? await Promise.resolve()
+                .then(() => blockFn("time_blocks", block.id, shell))
+                .catch(() => null)
+            : null;
+          let owner: string;
+          if (blockResolved && blockResolved !== SYNC_LABEL_FALLBACK && blockResolved.label) {
+            owner = clipLabel(`時間塊「${blockResolved.label}」`, 14);
+          } else {
+            const cats = await timetableRepo.listCategories().catch(() => []);
+            const catName = cats.find((c) => c.id === block.category_id)?.name ?? "時間塊";
+            owner = clipLabel(`時間塊「${catName}」`, 14);
+          }
+          const open: SyncRowLabel["open"] =
+            block.deleted_at === null
+              ? (blockResolved && blockResolved !== SYNC_LABEL_FALLBACK && blockResolved.open
+                  ? blockResolved.open
+                  : () =>
+                      runAtomicNav(async () => {
+                        const ui = useUiStore.getState();
+                        if (shell === "desktop") {
+                          ui.setSettingsOpen(false);
+                          ui.setPage("timetable");
+                        } else {
+                          ui.setMobileTab("timetable");
+                        }
+                      }))
+              : undefined;
+          return {
+            label: `${owner}的相片`,
+            generic: false,
+            cols: ATTACHMENT_COL_LABEL,
+            fmt: attFmt,
+            ...(open ? { open } : {}),
+          };
+        }
+      }
+      if (entityType === "ticket:entry") {
+        const entry = await ticketRepo.getEntry(att.entity_id).catch(() => null);
+        if (entry) {
+          const entryFn = lineSyncRowLabel("tk_entries", shell);
+          const entryResolved = entryFn
+            ? await Promise.resolve()
+                .then(() => entryFn("tk_entries", entry.id, shell))
+                .catch(() => null)
+            : null;
+          let owner: string;
+          if (entryResolved && entryResolved !== SYNC_LABEL_FALLBACK && entryResolved.label) {
+            owner = clipLabel(entryResolved.label, 14);
+          } else {
+            const [accs, cats] = await Promise.all([
+              ticketRepo.listAccounts().catch(() => []),
+              ticketRepo.listCategories().catch(() => []),
+            ]);
+            const accMap = new Map(accs.map((a) => [a.id, a.name] as const));
+            const catMap = new Map(cats.map((c) => [c.id, c.name] as const));
+            owner = clipLabel(
+              entryLabel(entry, {
+                accountName: (id) => accMap.get(id) ?? null,
+                categoryName: (id) => catMap.get(id) ?? null,
+              }),
+              14,
+            );
+          }
+          const open: SyncRowLabel["open"] =
+            entryResolved && entryResolved !== SYNC_LABEL_FALLBACK && entryResolved.open
+              ? entryResolved.open
+              : () =>
+                  runAtomicNav(async () => {
+                    const ui = useUiStore.getState();
+                    if (shell === "desktop") {
+                      ui.setSettingsOpen(false);
+                      ui.setPage("ticket");
+                    } else {
+                      ui.setMobileTab("ticket");
+                    }
+                    await useTicketStore.getState().jumpToEntry(entry.id);
+                  });
+          return {
+            label: `${owner}的相片`,
+            generic: false,
+            cols: ATTACHMENT_COL_LABEL,
+            fmt: attFmt,
+            open,
+          };
+        }
+      }
       return {
         label: cap ? clipLabel(`相片「${cap}」`, 20) : "一張相片附件",
         generic: !cap,
         cols: ATTACHMENT_COL_LABEL,
-        fmt: (col, v) => (col === "photo_data" ? (v ? "相片" : "（無）") : null),
+        fmt: attFmt,
       };
     }
     if (n.tbl === "settings") {
@@ -257,13 +358,31 @@ export async function resolveMergeLabel(
       return { label: known ? SETTINGS_LABEL[n.row_id] : "一項設定", cols: SETTINGS_COL_LABEL, generic: !known };
     }
     const tbl = n.tbl === "entity_tags" ? "taggings" : n.tbl;
+    const tkMasked = tbl.startsWith("tk_") && isTicketAmountMasked(useTicketStore.getState());
+    const maskTkResult = (res: ResolvedMergeLabel): ResolvedMergeLabel => {
+      if (!tkMasked) return res;
+      const baseFmt = res.fmt;
+      return {
+        ...res,
+        fmt: (col, v) => (isTicketAmountCol(col) ? "****" : baseFmt ? baseFmt(col, v) : null),
+      };
+    };
+    const maskTkFallback = (): ResolvedMergeLabel | "fallback" =>
+      tkMasked
+        ? {
+            label: fallbackLabel(n),
+            cols: OUTBOX_FALLBACK_COLS[tbl],
+            generic: true,
+            fmt: (col) => (isTicketAmountCol(col) ? "****" : null),
+          }
+        : "fallback";
     const fn = lineSyncRowLabel(tbl, shell);
-    if (!fn) return tbl === "tags" ? tagLabel(n.row_id) : "fallback";
+    if (!fn) return tbl === "tags" ? tagLabel(n.row_id) : maskTkFallback();
     // 一條線丟錯（同步丟或 reject）都當作 null（契約 §3.3）
     const r = await Promise.resolve()
       .then(() => fn(tbl, n.row_id, shell))
       .catch(() => null);
-    if (r === SYNC_LABEL_FALLBACK) return "fallback";
+    if (r === SYNC_LABEL_FALLBACK) return maskTkFallback();
     if (r && tbl === "notes" && n.col === "parent_id") {
       const extraTitles = new Map<string, string>();
       for (const candidate of [n.mine, n.theirs]) {
@@ -284,7 +403,7 @@ export async function resolveMergeLabel(
         },
       };
     }
-    return r;
+    return r ? maskTkResult(r) : r;
   } catch (e) {
     // 本機 SQL 一時讀不到 ≠ 那筆不在了：印泛稱，不說「找不到了」
     console.warn("[next-stop] 同步清單列名解不出來：", e);

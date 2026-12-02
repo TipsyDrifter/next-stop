@@ -15,6 +15,7 @@ import { useEffect } from "react";
 import type { NodeRow } from "../../../domain/node";
 import { mainCurrencyOf } from "../../../domain/ticket";
 import { VIEW_TEXT, spendText } from "../../../domain/ticketView";
+import { runAtomicNav } from "../../../store/navHistoryStore";
 import { isTicketAmountMasked, useTicketStore } from "../../../store/ticketStore";
 import { useUiStore } from "../../../store/uiStore";
 import { useRouteSpendFresh } from "../resume";
@@ -52,8 +53,10 @@ export function RouteSpendField({ node }: { node: NodeRow }) {
         className="ns-tk-spend-go"
         title="到售票口看這條路線的帳"
         onClick={() => {
-          useUiStore.getState().setPage("ticket");
-          void useTicketStore.getState().drillToList({ routeId: node.id, from: null, toExcl: null, kinds: [], accountId: null });
+          void runAtomicNav(async () => {
+            useUiStore.getState().setPage("ticket");
+            await useTicketStore.getState().drillToList({ routeId: node.id, from: null, toExcl: null, kinds: [], accountId: null });
+          });
         }}
       >
         {VIEW_TEXT.spendDetail} ›

@@ -201,6 +201,8 @@ export interface CardDueFact {
   dueMinor: number;
   paymentDueOn: string;
   daysUntilDue: number;
+  /** 開啟金額隱私遮罩或設有帳本密碼鎖時為 true，不輸出明文應繳金額 */
+  masked?: boolean;
 }
 
 export interface ReminderContractDueFact {
@@ -228,6 +230,8 @@ export interface ReminderFacts {
   cardDues?: readonly CardDueFact[];
   /** 售票口 v1.43：進行中且設有下次到期／扣款日之長線金融合約（省略＝[]） */
   contractDues?: readonly ReminderContractDueFact[];
+  /** 售票口開啟金額隱私遮罩或設有 4 碼密碼鎖時為 true，所有帳務提醒一律遮罩金額 */
+  ticketAmountMasked?: boolean;
 }
 
 /* ───────── 通知 ───────── */
@@ -581,6 +585,7 @@ export function buildReminderPlan(
       const fireAt = at(day, morning);
       if (!fresh.length || fireAt === null) continue;
       const memberKeys = fresh.map((r) => `repeat:${r.repeatId}:${r.day}`);
+      const masked = Boolean(facts.ticketAmountMasked);
       push({
         key: fresh.length === 1 ? memberKeys[0] : groupKey(`repeat:${day}`, memberKeys),
         kind: "repeat",
@@ -590,10 +595,10 @@ export function buildReminderPlan(
         title: fresh.length === 1 ? `今天定期帳：${clip(fresh[0].label)}` : `今天定期帳 ${fresh.length} 筆`,
         body:
           fresh.length === 1
-            ? fresh[0].amountText
+            ? (masked ? "****" : fresh[0].amountText)
             : fresh
                 .slice(0, 3)
-                .map((r) => `${clip(r.label)} ${r.amountText}`)
+                .map((r) => `${clip(r.label)} ${masked ? "****" : r.amountText}`)
                 .join("、") + (fresh.length > 3 ? "…" : ""),
         target: { kind: "ticketDay", day },
       });
@@ -608,7 +613,8 @@ export function buildReminderPlan(
       const fireAt = at(today, morning);
       if (fireAt === null) continue;
       const [, m, d] = c.paymentDueOn.split("-").map(Number);
-      const dueAmt = formatCardMoney(c.dueMinor, c.currency, c.decimals);
+      const sym = CARD_CUR_SYMBOL[c.currency] ?? c.currency;
+      const dueAmt = c.masked || facts.ticketAmountMasked ? `${sym} ****` : formatCardMoney(c.dueMinor, c.currency, c.decimals);
       const dueStatus =
         c.daysUntilDue === 0
           ? "今日繳款截止"
@@ -642,6 +648,7 @@ export function buildReminderPlan(
       if (fireAt === null) continue;
       const expireAt =
         daysUntil === 0 ? dayStartAt(addDays(c.eventOn, 1), h) : dayStartAt(c.eventOn, h);
+      const amtText = facts.ticketAmountMasked && !c.amountText.includes("****") ? "****" : c.amountText;
 
       let title: string;
       let body: string;
@@ -649,20 +656,20 @@ export function buildReminderPlan(
         title = daysUntil === 0 ? `今日定存到期：${clip(c.name)}` : `定存即將到期：${clip(c.name)}`;
         body =
           daysUntil === 0
-            ? `本金 ${c.amountText} · 今日到期可入帳`
-            : `本金 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+            ? `本金 ${amtText} · 今日到期可入帳`
+            : `本金 ${amtText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
       } else if (c.contractKind === "insurance") {
         title = daysUntil === 0 ? `今日保費扣款：${clip(c.name)}` : `保單即將扣款：${clip(c.name)}`;
         body =
           daysUntil === 0
-            ? `本期保費 ${c.amountText} · 今日扣款日`
-            : `本期保費 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+            ? `本期保費 ${amtText} · 今日扣款日`
+            : `本期保費 ${amtText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
       } else {
         title = daysUntil === 0 ? `今日貸款繳款：${clip(c.name)}` : `貸款即將扣款：${clip(c.name)}`;
         body =
           daysUntil === 0
-            ? `預計應繳 ${c.amountText} · 今日繳款日`
-            : `預計應繳 ${c.amountText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
+            ? `預計應繳 ${amtText} · 今日繳款日`
+            : `預計應繳 ${amtText} · ${reminderDayText(c.eventOn)}（還有 ${daysUntil} 天）`;
       }
 
       push({

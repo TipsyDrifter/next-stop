@@ -20,8 +20,6 @@ import { shortDay } from "../domain/ticketView";
 import { runAtomicNav } from "../store/navHistoryStore";
 import { useTicketStore } from "../store/ticketStore";
 import { useUiStore } from "../store/uiStore";
-import type { MobileTabKey } from "../ui/mobile/tabs";
-import type { PageId } from "../ui/shell/pages";
 import { entryJumpLabel } from "../ui/ticket/quickJump";
 import { TK_TAG_ENTRY, TK_TAG_REPEAT, TK_TAG_TEMPLATE, TK_TAG_WISH } from "../domain/ticketTags";
 
@@ -37,12 +35,13 @@ function shellNow(): "desktop" | "mobile" {
 
 /** 先去候車室頁（壬 D-主-513：願望搬到候車室，售票口不再有願望籤；桌機關掉設定面板再換頁；手機換 tab） */
 function gotoWaitroom(): void {
-  const ui = useUiStore.getState();
-  // TODO(壬 整合)：候車室頁進 PageId／MobileTabKey 之後，拿掉這兩個 `as string as`（同 ui/depot/Yearbook.tsx 的做法）
-  if (shellNow() === "desktop") {
-    ui.setSettingsOpen(false);
-    ui.setPage("waitroom" as string as PageId);
-  } else ui.setMobileTab("waitroom" as string as MobileTabKey);
+  void runAtomicNav(() => {
+    const ui = useUiStore.getState();
+    if (shellNow() === "desktop") {
+      ui.setSettingsOpen(false);
+      ui.setPage("waitroom");
+    } else ui.setMobileTab("waitroom");
+  });
 }
 
 /** 先回售票口頁（桌機關掉設定面板再換頁；手機換 tab） */

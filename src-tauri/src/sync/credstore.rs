@@ -27,6 +27,13 @@ use tauri::AppHandle;
 /// 桶內根前綴的預設值（契約 §2）；沙盒用 `v1-sb-<run>`
 pub const DEFAULT_ROOT: &str = "v1";
 
+/// 官方雲端帳號同步模式的憑證端點標識（不連 S3 R2，由前端 CloudSyncClient 經 HTTP/WS 轉運密文）
+pub const OFFICIAL_CLOUD_ENDPOINT: &str = "official://cloud-sync";
+
+pub fn is_official_cloud(creds: &SyncCredentials) -> bool {
+    creds.endpoint == OFFICIAL_CLOUD_ENDPOINT
+}
+
 fn default_root() -> String {
     DEFAULT_ROOT.to_string()
 }

@@ -140,6 +140,15 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
         return [...weeks].map((weekOn) => ({ weekOn, lastDay: weekEndOf(weekOn) })).filter((w) => w.lastDay >= today);
       });
 
+  // 售票口開啟金額隱私遮罩或設有 4 碼密碼鎖時，系統推播與「最近的提醒」一律遮罩金額（定期帳／信用卡帳單／金融合約共用）
+  const ticketMasked: boolean =
+    !o.open.ticket || (!s.repeat && !s.ticketCardDueOn && !s.ticketContractDueOn)
+      ? false
+      : await Promise.all([
+          settingsRepo.get(KEY_PRIVACY_MASKED).catch(() => null),
+          settingsRepo.get(KEY_LOCK_PIN_HASH).catch(() => null),
+        ]).then(([rawMasked, rawPinHash]) => parsePrivacyMasked(rawMasked) || hasPinRecord(rawPinHash));
+
   const repeats: RepeatFact[] =
     !s.repeat || !o.open.ticket
       ? []
@@ -154,7 +163,7 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
             if (!rule) continue;
             const skipped = new Set(parseSkipped(r.skipped_days));
             const minor = r.kind === "expense" ? -Math.abs(r.amount_minor) : r.amount_minor;
-            const amountText = moneyText(minor, decimals.get(r.currency) ?? 2);
+            const amountText = ticketMasked ? "****" : moneyText(minor, decimals.get(r.currency) ?? 2);
             const label = r.note.trim() || (r.category_id ? catName.get(r.category_id) : null) || "定期帳";
             for (const day of projectFixed(rule, today, to)) {
               if (!skipped.has(day)) out.push({ repeatId: r.id, day, label, amountText });
@@ -195,6 +204,7 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
               dueMinor: sum.dueMinor,
               paymentDueOn: sum.paymentDueOn,
               daysUntilDue: sum.daysUntilDue,
+              masked: ticketMasked,
             });
           }
           return out;
@@ -204,14 +214,10 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
     !s.ticketContractDueOn || !o.open.ticket
       ? []
       : await part("金融合約到期與扣款", async () => {
-          const [contracts, curs, rawMasked, rawPinHash] = await Promise.all([
+          const [contracts, curs] = await Promise.all([
             ticketRepo.listContracts(),
             ticketRepo.listCurrencies(),
-            settingsRepo.get(KEY_PRIVACY_MASKED).catch(() => null),
-            settingsRepo.get(KEY_LOCK_PIN_HASH).catch(() => null),
           ]);
-          // 開啟金額隱私遮罩，或設有 4 位數帳本密碼鎖時，系統通知與設定頁近期提醒一律遮罩真實金額
-          const masked = parsePrivacyMasked(rawMasked) || hasPinRecord(rawPinHash);
           const decimals = new Map(curs.map((c) => [c.code, c.decimals] as const));
           const out: ReminderContractDueFact[] = [];
           for (const c of contracts) {
@@ -219,7 +225,7 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
             const daysUntil = daysBetween(c.next_on, today);
             if (daysUntil < 0 || daysUntil > s.ticketContractDueDays) continue;
             const headline = estimateContractHeadlineMinor(c, today);
-            const amountText = masked
+            const amountText = ticketMasked
               ? maskedMoneyText(c.currency)
               : `${currencySymbol(c.currency)} ${moneyText(headline.minor, decimals.get(c.currency) ?? 2)}`;
             out.push({
@@ -283,5 +289,6 @@ export async function loadReminderFacts(o: LoadReminderOpts): Promise<ReminderFa
     stationSoon,
     cardDues,
     contractDues,
+    ticketAmountMasked: ticketMasked,
   };
 }

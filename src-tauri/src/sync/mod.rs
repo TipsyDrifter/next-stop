@@ -33,6 +33,7 @@
 //!   ＋沙盒**桶內根** `v1-sb-<run>/`，與正本的 `v1/` 平級、互相 list 不到）。
 #![allow(dead_code)]
 
+pub mod cloud_bridge;
 pub mod commands;
 pub mod credstore;
 pub mod crypto;

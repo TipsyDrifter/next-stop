@@ -257,3 +257,63 @@ describe("v1.43 售票口長線金融合約提醒（雙去重鍵 soon / day、�
     assert.equal(plan4.length, 0);
   });
 });
+
+describe("牌 2：帳本隱私遮罩與 4 碼密碼鎖對 cardDues 與 repeats 提醒全面封口", () => {
+  test("開啟金額遮罩或設有密碼鎖時，信用卡繳款（cardDues）與定期帳（repeats）單筆／多筆一律遮罩為 ****／NT$ ****", () => {
+    const now = clockInstant("2026-12-02", "09:00")!;
+    const settingsOn = { ...ALL_OFF, repeat: true, ticketCardDueOn: true, ticketCardDueDays: 7 };
+
+    // 1) 未遮罩時：顯示正常金額
+    const unmaskedFacts: ReminderFacts = {
+      ...makeFacts("2026-12-02"),
+      repeats: [
+        { repeatId: "rp-1", day: "2026-12-02", label: "房租", amountText: "−15,000" },
+        { repeatId: "rp-2", day: "2026-12-02", label: "訂閱", amountText: "−390" },
+      ],
+      cardDues: [
+        {
+          accountId: "card-1",
+          accountName: "星辰卡",
+          currency: "TWD",
+          decimals: 2,
+          dueMinor: 1_280_000,
+          paymentDueOn: "2026-12-05",
+          daysUntilDue: 3,
+          masked: false,
+        },
+      ],
+    };
+    const planOpen = buildReminderPlan(unmaskedFacts, settingsOn, {}, now);
+    const openRepeat = planOpen.find((x) => x.kind === "repeat")!;
+    const openCard = planOpen.find((x) => x.kind === "ticketCardDue")!;
+    assert.ok(openRepeat.body.includes("−15,000"));
+    assert.ok(openCard.body.includes("NT$ 12,800"));
+
+    // 2) 開啟遮罩或設有密碼鎖（ticketAmountMasked = true 或 cardDues.masked = true）：絕不洩漏明文金額
+    const maskedFacts: ReminderFacts = {
+      ...unmaskedFacts,
+      ticketAmountMasked: true,
+      cardDues: [{ ...unmaskedFacts.cardDues![0], masked: true }],
+    };
+    const planMasked = buildReminderPlan(maskedFacts, settingsOn, {}, now);
+    const maskedRepeat = planMasked.find((x) => x.kind === "repeat")!;
+    const maskedCard = planMasked.find((x) => x.kind === "ticketCardDue")!;
+    assert.equal(maskedRepeat.body, "房租 ****、訂閱 ****");
+    assert.ok(!maskedRepeat.body.includes("15,000") && !maskedRepeat.body.includes("390"));
+    assert.equal(maskedCard.body, "本期應繳 NT$ **** · 12/5 截止");
+    assert.ok(!maskedCard.body.includes("12,800"));
+
+    // 3) 單筆定期帳遮罩時 body 直接為 ****
+    const singleMasked = buildReminderPlan(
+      {
+        ...makeFacts("2026-12-02"),
+        ticketAmountMasked: true,
+        repeats: [{ repeatId: "rp-1", day: "2026-12-02", label: "房租", amountText: "****" }],
+      },
+      settingsOn,
+      {},
+      now,
+    );
+    assert.equal(singleMasked[0].body, "****");
+  });
+});

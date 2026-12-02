@@ -149,7 +149,16 @@ export class SqliteLostFoundRepository implements LostFoundRepository {
     const db = await getDb();
     const floor = new Date(lostWindowFloor(now)).toISOString();
     const [tables, nodes, timeCategories, tkCategories, tkCurrencies] = await Promise.all([
-      Promise.all(LOST_TABLES.map((t) => db.select<LostRow[]>(`SELECT * FROM ${t} WHERE deleted_at IS NOT NULL AND deleted_at >= $1`, [floor]))),
+      Promise.all(
+        LOST_TABLES.map((t) =>
+          db.select<LostRow[]>(
+            t === "attachments"
+              ? `SELECT id, entity_type, entity_id, caption, mime, width, height, byte_size, position, created_at, updated_at, deleted_at FROM attachments WHERE deleted_at IS NOT NULL AND deleted_at >= $1`
+              : `SELECT * FROM ${t} WHERE deleted_at IS NOT NULL AND deleted_at >= $1`,
+            [floor],
+          ),
+        ),
+      ),
       db.select<LostRow[]>(`SELECT id, name, kind, parent_id FROM nodes`),
       db.select<LostRow[]>(`SELECT id, name FROM time_categories`),
       db.select<LostRow[]>(`SELECT id, name FROM tk_categories`),
@@ -190,7 +199,7 @@ export class SqliteLostFoundRepository implements LostFoundRepository {
         return {};
       }
       case "notes":
-        await notes.restore([item.id]);
+        await notes.restore(item.ids);
         return {};
       case "tags":
         await tags.restoreDeleted(item.ids);
@@ -206,6 +215,32 @@ export class SqliteLostFoundRepository implements LostFoundRepository {
       case "time_routines":
         await timetable.restoreRoutine(item.id);
         return {};
+      case "time_stat_topics":
+      case "time_chains":
+      case "attachments": {
+        const db = await getDb();
+        const cur = (
+          await db.select<{ id: string; deleted_at: string | null }[]>(
+            `SELECT id, deleted_at FROM ${item.table} WHERE id = $1`,
+            [item.id],
+          )
+        )[0];
+        if (!cur || cur.deleted_at === null) throw new RangeError("找不到這一筆");
+        const now = nowUtcIso();
+        const b = newWriteBatch();
+        b.stmts.push({
+          sql: `UPDATE ${item.table} SET deleted_at = NULL, updated_at = $1 WHERE id = $2`,
+          args: [now, item.id],
+        });
+        b.ops.push({
+          tbl: item.table as SyncTable,
+          row_id: item.id,
+          op: "upsert",
+          cols: { deleted_at: null, updated_at: now },
+        });
+        await runWriteBatch(db, b.stmts, b.ops);
+        return {};
+      }
       case "tk_entries":
         await ticket.restoreEntry(item.id);
         return {};

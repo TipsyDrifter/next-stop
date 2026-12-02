@@ -243,12 +243,13 @@ export function CalendarView() {
         <div className="sheet">
           <PageHeader
             variant="identity"
-            className="ns-cal-head"
+            className={week ? "ns-cal-head is-week-head" : "ns-cal-head"}
             overline={{ zh: "行程表", latin: "Schedule" }}
             title={
               <DateNav
                 unit={c.view === "month" ? "month" : "week"}
                 label={c.view === "month" ? "翻月份" : "翻週"}
+                todayLabel={week ? "本週" : "今天"}
                 // 標題＝月／週快速跳轉入口（v1.40 D-1.40-3：週／時段視圖直接開精準選週面板，不再強制回月初 1 日）
                 title={
                   <span

@@ -231,6 +231,17 @@ pub fn run() {
             sync::commands::sync_start_over,
             // 主線③ 同步復活提示契約 §3.2：同步頁「知道了」清掉兩台撞到的通知清單
             sync::commands::sync_ack_merges,
+            // 官方雲端帳號同步橋接十支（兩殼都掛）
+            sync::commands::sync_cloud_inspect_local,
+            sync::commands::sync_cloud_activate,
+            sync::commands::sync_cloud_prepare_push,
+            sync::commands::sync_cloud_ack_push,
+            sync::commands::sync_cloud_apply_pull,
+            sync::commands::sync_cloud_record_error,
+            sync::commands::sync_cloud_seal_snapshot,
+            sync::commands::sync_cloud_mark_snapshot,
+            sync::commands::sync_cloud_open_snapshot,
+            sync::commands::sync_cloud_restore_snapshot,
             // 主線④ 降版閘門（接縫 #80）：前端每次開庫前先驗（兩殼都掛）
             db_gate::db_gate_check,
             // ── 旅客筆記線插槽（只有旅客筆記線在這一行下面加；桌機與手機兩份都要加）──
@@ -307,6 +318,17 @@ pub fn run() {
         sync::commands::sync_recovery_clear,
         sync::commands::sync_start_over,
         sync::commands::sync_ack_merges,
+        // 官方雲端帳號同步橋接十支（與桌機那份逐字相同）
+        sync::commands::sync_cloud_inspect_local,
+        sync::commands::sync_cloud_activate,
+        sync::commands::sync_cloud_prepare_push,
+        sync::commands::sync_cloud_ack_push,
+        sync::commands::sync_cloud_apply_pull,
+        sync::commands::sync_cloud_record_error,
+        sync::commands::sync_cloud_seal_snapshot,
+        sync::commands::sync_cloud_mark_snapshot,
+        sync::commands::sync_cloud_open_snapshot,
+        sync::commands::sync_cloud_restore_snapshot,
         // 主線④ 降版閘門（接縫 #80）
         db_gate::db_gate_check,
         // ── 旅客筆記線插槽（只有旅客筆記線在這一行下面加；桌機與手機兩份都要加）──

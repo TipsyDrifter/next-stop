@@ -11,7 +11,7 @@ import { MAIN_CURRENCY, moneyText } from "../../domain/ticket";
 import { toLinkedSpan, unionMs } from "../../domain/timetableLink";
 import { useNodeStore } from "../../store/nodeStore";
 import { useNotesStore } from "../../store/notesStore";
-import { useTicketStore } from "../../store/ticketStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { useTimetableStore } from "../../store/timetableStore";
 import { useUiStore } from "../../store/uiStore";
 import { runAtomicNav } from "../../store/navHistoryStore";
@@ -41,9 +41,12 @@ export async function loadBookFacts(routeId: string): Promise<BookFacts> {
       const t = useTicketStore.getState();
       await t.warm();
       await t.loadRouteSpend(routeId);
-      const v = useTicketStore.getState().routeSpend[routeId];
-      const dec = useTicketStore.getState().curByCode[MAIN_CURRENCY]?.decimals ?? 2;
-      return v ? moneyText(v.total, dec, { whole: true }) : null;
+      const cur = useTicketStore.getState();
+      const v = cur.routeSpend[routeId];
+      if (!v) return null;
+      if (isTicketAmountMasked(cur)) return "****";
+      const dec = cur.curByCode[MAIN_CURRENCY]?.decimals ?? 2;
+      return moneyText(v.total, dec, { whole: true });
     })().catch(() => null),
     noteRepo.countByNodes(ids).catch(() => 0),
     noteRepo.listByNodes(ids, routeId, 5).catch(() => []),

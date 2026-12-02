@@ -655,6 +655,27 @@ export interface SyncStore {
    ═══════════════════════════════════════════════════════════════════════ */
 
 let shell: SyncShell = "desktop";
+
+export interface OfficialSyncDriver {
+  isReady(): boolean;
+  runSyncCycle(): Promise<{ pushed: PushReport; pulled: PullReport }>;
+  clearAccountStorage(): void;
+  uploadSafetySnapshot(): Promise<void>;
+}
+
+let officialSyncDriver: OfficialSyncDriver | null = null;
+
+export function registerOfficialSyncDriver(driver: OfficialSyncDriver | null): void {
+  officialSyncDriver = driver;
+}
+
+export function currentSyncShell(): SyncShell {
+  return shell;
+}
+
+export function reattachSyncSchedule(): void {
+  attachSchedule();
+}
 let timer: number | null = null;
 let debounceTimer: number | null = null;
 let writeHandler: (() => void) | null = null;
@@ -988,12 +1009,28 @@ async function runCycle(
     return null;
   }
 
+  const useOfficial = Boolean(status.official_cloud || officialSyncDriver?.isReady());
+  if (useOfficial && !officialSyncDriver?.isReady()) {
+    if (manual) {
+      useUiStore.getState().showToast({ message: "請先登入私鐵手帳雲端帳號，即可恢復自動同步。" });
+    }
+    return null;
+  }
+
   inflight = true;
   useSyncStore.setState({ working: true });
   const watched = startActivityWatch(trigger);
   try {
-    const pushed = await syncRepo.push();
-    const pulled = await syncRepo.pull();
+    let pushed: PushReport;
+    let pulled: PullReport;
+    if (useOfficial && officialSyncDriver) {
+      const res = await officialSyncDriver.runSyncCycle();
+      pushed = res.pushed;
+      pulled = res.pulled;
+    } else {
+      pushed = await syncRepo.push();
+      pulled = await syncRepo.pull();
+    }
     cycleRanThisProcess = true;
     lastFailAt = 0;
     lastCycleCompletedAt = Date.now();
@@ -1019,6 +1056,9 @@ async function runCycle(
     lastFailAt = Date.now();
     resetSyncTablesProbe();
     finishActivityWatch(watched, false, 0);
+    if (useOfficial) {
+      await syncRepo.cloudRecordError(message).catch(() => undefined);
+    }
     useSyncStore.setState((s) => ({
       status: s.status ? { ...s.status, last_error: message, phase: "stopped" } : s.status,
     }));
@@ -1243,7 +1283,7 @@ export function onAfterPull(fn: () => void): () => void {
  * 所以：三張資料表無條件重載，再把指著已不存在節點的畫面狀態收掉（沿 RouteDialog 刪路線的收法：
  * 換到剩下的第一條路線、zoom 與選取清空）。
  */
-async function refreshAfterWipe(pulled: Pick<PullReport, "changed_tables"> | null): Promise<void> {
+export async function refreshAfterWipe(pulled: Pick<PullReport, "changed_tables"> | null): Promise<void> {
   // 三線的表也一併當成「有變動」（並行地基 T-5；地基階段三線沒有表 ⇒ 與之前相同）
   const tables = new Set([
     ...(pulled?.changed_tables ?? []),
@@ -1566,7 +1606,11 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
       if (report.outcome === "renewed") {
         // 回到過去：快照已在 outbox 裡，當下就推上去（別台下一趟會看到新紀元 ⇒ 改正待ち）
         attachSchedule();
-        await syncRepo.push();
+        if (get().status?.official_cloud && officialSyncDriver?.isReady()) {
+          await officialSyncDriver.runSyncCycle();
+        } else {
+          await syncRepo.push();
+        }
         await refreshStatusInner();
       } else if (report.outcome === "resumed") {
         attachSchedule();
@@ -1666,13 +1710,12 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
           pendingJoinInput = null;
           pendingRejoinPass = null;
           try {
+            officialSyncDriver?.clearAccountStorage();
             const status = await syncRepo.resetLocal();
             set({ status, pairingCode: null, bridgeError: null });
             evaluateAlerts(status); // v1.1.5：拿掉同步＝沒鑰匙圈＝不告警，橫幅當場收掉
             detachSchedule();
-            // 鈕上寫的是「重新加入同步」，但按下去只做「拿掉」那一半——表單當場長回來，
-            // 主人接著自己填。toast 因此講「已拿掉」而不是「已重新加入」，免得看起來已經接回去了。
-            useUiStore.getState().showToast({ message: "已清除同步設定——在下方可重新加入" });
+            useUiStore.getState().showToast({ message: "已清除同步設定——可隨時在上方重新登入雲端帳號" });
           } catch (e) {
             useUiStore.getState().showToast({ message: `無法清除同步設定：${messageOf(e)}` });
             await refreshStatusInner();
@@ -1911,6 +1954,14 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
               return;
             }
             // ② Rust：雲端 Safety 快照（已加入）／手機匯出（未加入）→ 清 → 重啟。成功不會回來。
+            if (scope === "all_devices" && get().status?.official_cloud && officialSyncDriver?.isReady()) {
+              await officialSyncDriver.uploadSafetySnapshot().catch((err) => {
+                console.warn("[sync:startOver] official safety snapshot failed:", messageOf(err));
+              });
+            }
+            if (scope === "this_device") {
+              officialSyncDriver?.clearAccountStorage();
+            }
             await syncRepo.startOver(scope);
           } catch (e) {
             // Rust 的人話已含「這台一個字都沒動」，這裡不再包第二層解釋（契約 §7 末句）

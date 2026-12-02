@@ -19,7 +19,7 @@ import { Select } from "../common/Select";
  * 進頁：bootWaitroom（warm＋refresh：別處刪了開出的記錄，這裡回到等候）。
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { useTicketStore } from "../../store/ticketStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { readLastNav, writeLastNav } from "../../store/uiStore";
 import { useTagStore } from "../../store/tagStore";
 import { WISH_ACTION_LABEL, moneyText, type WishRow } from "../../domain/ticket";
@@ -81,6 +81,7 @@ type Open = { id: string; mode: "edit" | "realize" } | null;
 
 export function WaitroomView() {
   const wish = useTicketStore((s) => s.wish);
+  const masked = useTicketStore(isTicketAmountMasked);
   const draftWishId = useTicketStore((s) => (s.panel.kind === "new" ? (s.draft?.wishId ?? null) : null));
   const dec = useMainDec();
   const [filter, setFilterState] = useState<WaitFilter>(() => (readLastNav().waitroomFilter as WaitFilter) || "all");
@@ -226,7 +227,7 @@ export function WaitroomView() {
               <button type="button" className="tog" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
                 實現了 {wish.bought.length} 件
                 <IconChevron size={12} open={doneOpen} />
-                {wish.spent > 0 && <span className="r">其中買的花了 {moneyText(wish.spent, dec)}</span>}
+                {wish.spent > 0 && <span className="r">其中買的花了 {masked ? "****" : moneyText(wish.spent, dec)}</span>}
               </button>
               {doneOpen && (
                 <ul aria-label="實現了">
@@ -391,6 +392,7 @@ function WaitItem(props: {
 }) {
   const { w, dec, on, picked, order, open, first, last, filtered, onOpen, onMove } = props;
   const rowRef = useRef<HTMLLIElement>(null);
+  const masked = useTicketStore(isTicketAmountMasked);
   const { kindById, actionOf } = useKinds();
   const action = actionOf(w);
   const label = WISH_ACTION_LABEL[action];
@@ -475,7 +477,7 @@ function WaitItem(props: {
           (w.amount_minor !== null ? (
             <>
               <small>約</small>
-              {moneyText(w.amount_minor, dec, { whole: true })}
+              {masked ? "****" : moneyText(w.amount_minor, dec, { whole: true })}
             </>
           ) : (
             <small className="none">沒估</small>

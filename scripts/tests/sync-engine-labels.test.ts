@@ -17,6 +17,20 @@ registerHooks({
     if (parent !== undefined && parent.includes("/src/")) {
       if (specifier === "@tauri-apps/api/core") return { url: dataUrl(`export async function invoke() { throw new Error("測試不呼叫 Rust"); }`), shortCircuit: true };
       if (specifier === "../lib/db") return { url: dataUrl(`export function getDb() { throw new Error("測試不開庫"); } export function nowUtcIso() { return new Date().toISOString(); }`), shortCircuit: true };
+      if (parent.includes("/src/store/syncMergeLabels")) {
+        if (specifier === "../data") return { url: dataUrl(`export const nodeRepo = { async getNode() { return null; } }; export const syncRepo = {};`), shortCircuit: true };
+        if (specifier === "../data/tagRepo") return { url: dataUrl(`export const tagRepo = { async getTagRow() { return null; } };`), shortCircuit: true };
+        if (specifier === "../data/weekAimRepository") return { url: dataUrl(`export const weekAimRepo = { async getAim() { return null; } };`), shortCircuit: true };
+        if (specifier === "../data/idealRepository") return { url: dataUrl(`export const idealRepo = { async getCard() { return null; }, async getReflection() { return null; } };`), shortCircuit: true };
+        if (specifier === "../data/attachmentRepo") return { url: dataUrl(`export const attachmentRepo = { async getAttachment(id) { return globalThis.__testAtts?.get(id) ?? null; } };`), shortCircuit: true };
+        if (specifier === "../data/noteRepo") return { url: dataUrl(`export const noteRepo = { async getNote(id) { return globalThis.__testNotes?.get(id) ?? null; } };`), shortCircuit: true };
+        if (specifier === "../data/timetableRepository") return { url: dataUrl(`export const timetableRepo = { async getBlock(id) { return globalThis.__testBlocks?.get(id) ?? null; }, async listCategories() { return [{ id: "tc1", name: "專注閱讀" }]; } };`), shortCircuit: true };
+        if (specifier === "../data/ticketRepository") return { url: dataUrl(`export const ticketRepo = { async getEntry(id) { return globalThis.__testEntries?.get(id) ?? null; }, async listAccounts() { return [{ id: "a1", name: "現金" }]; }, async listCategories() { return [{ id: "c1", name: "餐飲" }]; } };`), shortCircuit: true };
+        if (specifier === "../lines/runtime") return { url: dataUrl(`export function lineSyncRowLabel() { return null; }`), shortCircuit: true };
+        if (specifier === "./navHistoryStore") return { url: dataUrl(`export async function runAtomicNav(fn) { globalThis.__atomicRan = (globalThis.__atomicRan ?? 0) + 1; await fn(); }`), shortCircuit: true };
+        if (specifier === "./ticketStore") return { url: dataUrl(`export function isTicketAmountMasked(s) { return s.privacyMasked || (s.hasLockPin && !s.lockUnlocked); } export const useTicketStore = { getState: () => globalThis.__testTkState ?? { privacyMasked: false, hasLockPin: false, lockUnlocked: true, async jumpToEntry(id) { globalThis.__jumpedEntry = id; } } };`), shortCircuit: true };
+        if (specifier === "./uiStore") return { url: dataUrl(`export const useUiStore = { getState: () => ({ dayStartHour: 6, setSettingsOpen() {}, setPage(p) { globalThis.__navPage = p; }, setMobileTab(t) { globalThis.__navTab = t; } }) };`), shortCircuit: true };
+      }
       if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) {
         try {
           return nextResolve(specifier + ".ts", context);
@@ -31,7 +45,17 @@ registerHooks({
 
 const { describeMerge, mergeSetDiff, mergeToastText, setDiffText, TBL_NOUN, countNoun } = await import("../../src/domain/syncMerge.ts");
 const { seedHlc, nextHlc, HLC_MAX_DRIFT_MS } = await import("../../src/data/syncRepository.ts");
-const { repeatSyncLabel, wishKindSyncLabel, wishSyncLabel, skippedDaysText, repeatLabel } = await import("../../src/lines/ticketSyncLabel.ts");
+const {
+  contractSyncLabel,
+  entrySyncLabel,
+  isTicketAmountCol,
+  repeatLabel,
+  repeatSyncLabel,
+  skippedDaysText,
+  templateSyncLabel,
+  wishKindSyncLabel,
+  wishSyncLabel,
+} = await import("../../src/lines/ticketSyncLabel.ts");
 type MergeNotice = import("../../src/data/syncRepository.ts").MergeNotice;
 
 function mk(p: Partial<MergeNotice> = {}): MergeNotice {
@@ -307,5 +331,110 @@ describe("願望：kind_id、target_id 的人話", () => {
     assert.equal(lab.fmt?.("action", "entry"), "記一筆");
     assert.equal(lab.fmt?.("action", "diary"), "寫日記");
     assert.equal(lab.fmt?.("action", "time"), "記時間");
+  });
+});
+
+describe("牌 2：ticketSyncLabel 金額欄位隱私遮罩封口", () => {
+  const baseLook = { accountName: () => "現金", categoryName: () => "飲食" };
+  test("開啟遮罩（amountMasked = true 或全域 store 處於遮罩／鎖定）時，所有金額欄位一律回傳 ****", () => {
+    const maskedLook = { ...baseLook, amountMasked: true };
+    const entryLab = entrySyncLabel({ item: "晚餐", note: "", category_id: "c1", account_id: "a1" } as never, maskedLook);
+    const repeatLab = repeatSyncLabel({ item: "房租", note: "", category_id: "c1", account_id: "a1" } as never, maskedLook);
+    const wishLab = wishSyncLabel({ name: "耳機", category_id: "c1" } as never, maskedLook);
+    const tplLab = templateSyncLabel({ name: "午餐" } as never, maskedLook);
+    const conLab = contractSyncLabel({ kind: "loan", name: "青年信貸" } as never, maskedLook);
+
+    for (const col of [
+      "amount_minor",
+      "main_minor",
+      "account_minor",
+      "to_amount_minor",
+      "principal_minor",
+      "remaining_principal_minor",
+      "payment_minor",
+      "fee_minor",
+      "fee_main_minor",
+      "initial_minor",
+      "limit_minor",
+    ]) {
+      assert.equal(isTicketAmountCol(col), true, col);
+      assert.equal(entryLab.fmt?.(col, 125_000), "****");
+      assert.equal(repeatLab.fmt?.(col, 1_500_000), "****");
+      assert.equal(wishLab.fmt?.(col, 800_000), "****");
+      assert.equal(tplLab.fmt?.(col, 15_000), "****");
+      assert.equal(conLab.fmt?.(col, 10_000_000), "****");
+    }
+
+    // 搭配 describeMerge 確認競合通知句子不再印出裸數字
+    const notice = mk({
+      tbl: "tk_entries",
+      row_id: "e1",
+      col: "amount_minor",
+      mine: 12050,
+      theirs: 99000,
+      winner: "mine",
+    });
+    const text = describeMerge(notice, entryLab.fmt);
+    assert.ok(text.includes("****"), text);
+    assert.ok(!text.includes("12050") && !text.includes("99000"), text);
+  });
+});
+
+describe("牌 3：syncMergeLabels 對四類相片附件（筆記／日記／時間塊／帳目）、同步設定鍵與 tk_budgets 遮罩支援", () => {
+  test("attachments 支援 notes:note、notes:diary、timetable:block、ticket:entry 來源反查與跳轉；settings 三把新鍵具白話名稱", async () => {
+    const { resolveMergeLabel } = await import("../../src/store/syncMergeLabels.ts");
+    const g = globalThis as Record<string, unknown>;
+    g.__testAtts = new Map([
+      ["att-note", { id: "att-note", entity_type: "notes:note", entity_id: "n1", caption: "", deleted_at: null }],
+      ["att-diary", { id: "att-diary", entity_type: "notes:diary", entity_id: "d1", caption: "", deleted_at: null }],
+      ["att-block", { id: "att-block", entity_type: "timetable:block", entity_id: "b1", caption: "", deleted_at: null }],
+      ["att-entry", { id: "att-entry", entity_type: "ticket:entry", entity_id: "e1", caption: "", deleted_at: null }],
+    ]);
+    g.__testNotes = new Map([
+      ["n1", { id: "n1", kind: "note", title: "旅行準備", body: "", inbox: 0, noted_at: "2026-12-02T08:00:00.000Z", deleted_at: null }],
+      ["d1", { id: "d1", kind: "diary", title: "冬日散步", body: "", entry_date: "2026-12-02", inbox: 0, noted_at: "2026-12-02T08:00:00.000Z", deleted_at: null }],
+    ]);
+    g.__testBlocks = new Map([["b1", { id: "b1", category_id: "tc1", deleted_at: null }]]);
+    g.__testEntries = new Map([["e1", { id: "e1", item: "手沖咖啡豆", note: "", account_id: "a1", category_id: "c1", deleted_at: null }]]);
+
+    const rNote = await resolveMergeLabel(mk({ tbl: "attachments", row_id: "att-note" }), "desktop");
+    assert.ok(rNote && rNote !== "fallback");
+    assert.equal(rNote.label, "筆記「旅行準備」的相片");
+    assert.deepEqual(rNote.noteTarget, { id: "n1", kind: "note", inbox: 0 });
+
+    const rDiary = await resolveMergeLabel(mk({ tbl: "attachments", row_id: "att-diary" }), "desktop");
+    assert.ok(rDiary && rDiary !== "fallback");
+    assert.equal(rDiary.label, "日記「12/2 冬日散步」的相片");
+    assert.deepEqual(rDiary.noteTarget, { id: "d1", kind: "diary", inbox: 0, day: "2026-12-02" });
+
+    const rBlock = await resolveMergeLabel(mk({ tbl: "attachments", row_id: "att-block" }), "desktop");
+    assert.ok(rBlock && rBlock !== "fallback");
+    assert.equal(rBlock.label, "時間塊「專注閱讀」的相片");
+    assert.equal(typeof rBlock.open, "function");
+    await rBlock.open?.();
+    assert.equal(g.__navPage, "timetable");
+
+    const rEntry = await resolveMergeLabel(mk({ tbl: "attachments", row_id: "att-entry" }), "desktop");
+    assert.ok(rEntry && rEntry !== "fallback");
+    assert.equal(rEntry.label, "帳目「手沖咖啡豆」的相片");
+    assert.equal(typeof rEntry.open, "function");
+    await rEntry.open?.();
+    assert.equal(g.__navPage, "ticket");
+    assert.equal(g.__jumpedEntry, "e1");
+
+    // settings 三把新鍵
+    const sMax = await resolveMergeLabel(mk({ tbl: "settings", row_id: "timetable_long_run_max_min" }), "desktop");
+    const sPins = await resolveMergeLabel(mk({ tbl: "settings", row_id: "timetable_notice_pins" }), "desktop");
+    const sMonth = await resolveMergeLabel(mk({ tbl: "settings", row_id: "ticket_month_start_day" }), "desktop");
+    assert.equal(sMax && sMax !== "fallback" ? sMax.label : "", "計時超時確認門檻");
+    assert.equal(sPins && sPins !== "fallback" ? sPins.label : "", "通知欄釘選分類");
+    assert.equal(sMonth && sMonth !== "fallback" ? sMonth.label : "", "帳務月起算日");
+
+    // fallback 表（如 tk_budgets）在隱私遮罩開啟時同樣遮罩 amount_minor
+    g.__testTkState = { privacyMasked: true, hasLockPin: false, lockUnlocked: true, async jumpToEntry() {} };
+    const rBudget = await resolveMergeLabel(mk({ tbl: "tk_budgets", row_id: "b1", col: "amount_minor", mine: 3000000, theirs: 5000000 }), "desktop");
+    assert.ok(rBudget && rBudget !== "fallback");
+    assert.equal(rBudget.fmt?.("amount_minor", 3000000), "****");
+    delete g.__testTkState;
   });
 });

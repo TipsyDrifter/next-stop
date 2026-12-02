@@ -306,7 +306,16 @@ export function ThemeShop({ backLabel, backClassName, onBack }: { backLabel: str
             <span className="ns-shop-font-sample" style={{ fontFamily: '"Iansui"' }}>
               {DEFAULT_SAMPLE}
             </span>
-            <span className="ns-shop-font-credit">內建</span>
+            <span className="ns-shop-font-credit">
+              內建 · © But Ko · SIL OFL 1.1
+              <button
+                type="button"
+                className="ns-shop-font-link"
+                onClick={() => void openLink("https://github.com/ButTaiwan/iansui/blob/main/OFL.txt")}
+              >
+                授權
+              </button>
+            </span>
           </div>
           <div className="ns-shop-font-acts">
             {iansuiActive ? (
@@ -321,6 +330,16 @@ export function ThemeShop({ backLabel, backClassName, onBack }: { backLabel: str
         {DOWNLOADABLE_FONTS.map((f) => (
           <FontRow key={f.id} font={f} />
         ))}
+        <p className="ns-shop-font-credit mt-2 pt-3 border-t border-dashed border-[var(--color-line)] leading-relaxed">
+          隨包內建字型家族（Noto Sans TC、Noto Serif TC、Shippori Mincho、Fraunces、Playfair Display、IBM Plex Mono、Iansui）皆採 SIL Open Font License 1.1 開源授權。
+          <button
+            type="button"
+            className="ns-shop-font-link"
+            onClick={() => void openLink("https://openfontlicense.org")}
+          >
+            SIL OFL 1.1 全文
+          </button>
+        </p>
       </section>
     </div>
   );

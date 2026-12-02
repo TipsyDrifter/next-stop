@@ -32,6 +32,10 @@
 use serde::Deserialize;
 use tauri::AppHandle;
 
+use super::cloud_bridge::{
+    self, CloudActivateMode, CloudActivateReport, CloudInspectReport, CloudPreparedPush,
+    CloudPullItemInput, CloudSealedSnapshot,
+};
 use super::engine::{
     self, AdoptReport, JoinArgs, JoinMode, JoinReport, PairingFields, PassphraseReport, PullReport, PushReport,
     RestoreChoice, RestoreReport, RotationReport, SyncStatus, WizardEnv,
@@ -270,4 +274,88 @@ pub async fn sync_adopt_epoch(app: AppHandle) -> Result<AdoptReport, String> {
 #[tauri::command]
 pub async fn sync_read_wizard_env(app: AppHandle) -> Result<WizardEnv, String> {
     engine::read_wizard_env(&app)
+}
+
+/* ── 官方雲端帳號同步橋接（對接 CloudSyncClient HTTP 單次增量游標 ＋ WebSocket 推播） ── */
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_inspect_local(app: AppHandle) -> Result<CloudInspectReport, String> {
+    cloud_bridge::inspect_local(&app).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_activate(
+    app: AppHandle,
+    epoch: String,
+    device_id: String,
+    data_key_b64: String,
+    mode: CloudActivateMode,
+) -> Result<CloudActivateReport, String> {
+    cloud_bridge::activate(&app, epoch, device_id, data_key_b64, mode).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_prepare_push(
+    app: AppHandle,
+    max_batches: Option<u32>,
+) -> Result<CloudPreparedPush, String> {
+    cloud_bridge::prepare_push(&app, max_batches).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_ack_push(
+    app: AppHandle,
+    max_seq: i64,
+    synced_at: Option<String>,
+) -> Result<(), String> {
+    cloud_bridge::ack_push(&app, max_seq, synced_at).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_apply_pull(
+    app: AppHandle,
+    items: Vec<CloudPullItemInput>,
+    latest_seq: u64,
+    synced_at: Option<String>,
+) -> Result<PullReport, String> {
+    cloud_bridge::apply_pull(&app, items, latest_seq, synced_at).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_record_error(app: AppHandle, message: String) -> Result<(), String> {
+    cloud_bridge::record_cloud_error(&app, message).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_seal_snapshot(
+    app: AppHandle,
+    kind: Option<String>,
+    auto_only: Option<bool>,
+) -> Result<Option<CloudSealedSnapshot>, String> {
+    cloud_bridge::seal_snapshot(&app, kind, auto_only.unwrap_or(false)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_mark_snapshot(app: AppHandle, at: String) -> Result<(), String> {
+    cloud_bridge::mark_snapshot_uploaded(&app, at).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_open_snapshot(
+    app: AppHandle,
+    key: String,
+    ciphertext_b64: String,
+) -> Result<SnapshotContent, String> {
+    cloud_bridge::open_snapshot(&app, key, ciphertext_b64).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_cloud_restore_snapshot(
+    app: AppHandle,
+    key: String,
+    ciphertext_b64: String,
+    choice: RestoreChoice,
+    label: Option<String>,
+) -> Result<(), String> {
+    cloud_bridge::restore_snapshot(&app, key, ciphertext_b64, choice, label).await
 }

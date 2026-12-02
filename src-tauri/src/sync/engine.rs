@@ -220,21 +220,21 @@ pub struct OplogObject {
 /// 每 60 秒重炸同一顆物件，閘門永遠到不了＝前向相容名存實亡。先只解這兩個數字（serde 會忽略
 /// 其餘欄位），判得出「該等對方」就乾淨地停在信号待ち。
 #[derive(Deserialize)]
-struct OplogHead {
-    version: u32,
-    schema: u32,
+pub(crate) struct OplogHead {
+    pub(crate) version: u32,
+    pub(crate) schema: u32,
 }
 
 /// 這顆物件是不是「這台還讀不懂、該等對方」的較新版本（信号待ち的判準）。
 ///
 /// 抽成一支（#84，D-主-124）：`pull_core` 的閘門與 wipe 前的 `probe_remote_schema` 必須是同一個判準——
 /// 兩處各寫一次，哪天一邊改成 `>=`、一邊沒改，就會出現「前探放行、拉下來卻被閘住」的空窗。
-fn head_blocks(head: &OplogHead) -> bool {
+pub(crate) fn head_blocks(head: &OplogHead) -> bool {
     head.version > OPLOG_VERSION || head.schema > SCHEMA_VERSION
 }
 
 /// 物件連前兩個版號都解不開時的那句話（`pull_core` 與 `probe_remote_schema` 共用）
-const UNREADABLE_OBJECT: &str = "讀不懂雲端上的同步資料（可能是較新版的私鐵手帳寫入的，請試著更新 App）。";
+pub(crate) const UNREADABLE_OBJECT: &str = "讀不懂雲端上的同步資料（可能是較新版的私鐵手帳寫入的，請試著更新 App）。";
 
 /// wipe 前探到較新物件時的 Err（join「改用另一台的」；沿 `snapshot::validate_full_json_with` 的樣板）。
 /// 走既有表單錯誤通道：Err 時二選一畫面不關，主人可以改選「兩邊都保留」。
@@ -313,6 +313,12 @@ pub struct SyncStatus {
     pub notif_asked: bool,
     /// 主線③：`sync_meta.merge_notices`（新在前）；空陣列＝沒有東西、同步頁整區不出現
     pub notices: Vec<MergeNotice>,
+    /// 這台目前是否處於官方雲端帳號模式（`credstore.endpoint == "official://cloud-sync"`）
+    #[serde(default)]
+    pub official_cloud: bool,
+    /// 官方雲端帳號模式的單一增量游標（`sync_meta.cloud_last_seq`）
+    #[serde(default)]
+    pub cloud_last_seq: u64,
 }
 
 /// 上一次重置時另存的未同步修改（見 `SyncStatus::last_orphans`）
@@ -438,7 +444,7 @@ impl SyncState {
     fn read_gate(&self) -> Option<u32> {
         self.inner.lock().ok().and_then(|r| r.gated_remote_schema)
     }
-    fn set_gate(&self, v: Option<u32>) {
+    pub(crate) fn set_gate(&self, v: Option<u32>) {
         if let Ok(mut r) = self.inner.lock() {
             r.gated_remote_schema = v;
         }
@@ -455,7 +461,7 @@ impl SyncState {
     /// 不清的話重新加入之後 `ensure_bucket_meta` 會直接短路——新血統的 SALT 比對、`key_sealed`、
     /// 舊紀元的 `EPOCH.bin` 補寫全部要等主人重開 App 才會做。
     /// β-1：一併清掉常駐 `R2Client` 快取與碎檔整理佔位，確保憑證或紀元變更立即生效。
-    fn clear_bucket_meta_done(&self) {
+    pub(crate) fn clear_bucket_meta_done(&self) {
         if let Ok(mut r) = self.inner.lock() {
             r.bucket_meta_checked = false;
             r.cached_client = None;
@@ -955,7 +961,7 @@ pub(crate) async fn clear_error(pool: &Pool<Sqlite>) -> Result<(), String> {
 /// 為什麼 push 不歸零：一趟是「push 成功 → pull 失敗」時，若 push 就歸零，每趟都是 0→1，
 /// **pull 一直壞（例：某顆物件拆不開、apply 出錯）永遠到不了 3**，停車中就永遠不告警。
 /// 改成「整趟走完（pull 成功）才歸零」：push 壞＝+1、push 好 pull 壞＝+1、兩個都好＝0，一趟恰好一格。
-async fn clear_last_error(pool: &Pool<Sqlite>) -> Result<(), String> {
+pub(crate) async fn clear_last_error(pool: &Pool<Sqlite>) -> Result<(), String> {
     let current = sqlx::query("SELECT value FROM sync_meta WHERE key = 'last_error'")
         .fetch_optional(pool)
         .await
@@ -967,7 +973,7 @@ async fn clear_last_error(pool: &Pool<Sqlite>) -> Result<(), String> {
 }
 
 /// `fail_streak` 歸零（本來就沒有／是 0 就不寫——`status()` 每 60 秒會被問，不為它開寫入交易）
-async fn reset_fail_streak(pool: &Pool<Sqlite>) -> Result<(), String> {
+pub(crate) async fn reset_fail_streak(pool: &Pool<Sqlite>) -> Result<(), String> {
     sqlx::query("DELETE FROM sync_meta WHERE key = 'fail_streak' AND value <> '0'")
         .execute(pool)
         .await
@@ -1176,12 +1182,18 @@ pub async fn status(app: &AppHandle) -> Result<SyncStatus, String> {
         None => (false, None),
     };
 
+    let official_cloud = creds.as_ref().is_some_and(credstore::is_official_cloud);
+    let cloud_last_seq = meta
+        .get("cloud_last_seq")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+
     Ok(SyncStatus {
         enabled,
         device_id,
         epoch: meta.get("epoch").cloned(),
         configured,
-        joined: meta.get("joined").map(String::as_str) == Some("1"),
+        joined: official_cloud || meta.get("joined").map(String::as_str) == Some("1"),
         root: creds.as_ref().map(|c| c.root.clone()),
         phase,
         busy,
@@ -1242,6 +1254,8 @@ pub async fn status(app: &AppHandle) -> Result<SyncStatus, String> {
         needs_passphrase: meta.get("needs_passphrase").map(String::as_str) == Some("1"),
         notif_asked: meta.get("notif_asked").map(String::as_str) == Some("1"),
         notices: merge_notices_read(&meta),
+        official_cloud,
+        cloud_last_seq,
     })
 }
 
@@ -1799,6 +1813,9 @@ async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, 
         .cloned()
         .ok_or_else(|| "這台的同步設定不完整，請點「重新加入同步」再試一次。".to_string())?;
     let creds = credstore::load(app)?.ok_or_else(|| "找不到同步憑證，請重新加入同步。".to_string())?;
+    if credstore::is_official_cloud(&creds) {
+        return Ok(empty);
+    }
     // 身分以鑰匙圈為準（契約 §3.1）；`sync_meta.device_id` 只是給 TS 閘門用的快取
     let device_id = creds
         .device_id
@@ -2131,6 +2148,9 @@ async fn pull_inner(app: &AppHandle, pool: &Pool<Sqlite>, st: &SyncState) -> Res
     let me = ensure_device_id(pool).await?;
 
     let creds = credstore::load(app)?.ok_or_else(|| "找不到同步憑證，請重新加入同步。".to_string())?;
+    if credstore::is_official_cloud(&creds) {
+        return Ok(empty);
+    }
     // 身分以鑰匙圈為準（契約 §3.1）
     let me = creds.device_id.clone().filter(|d| !d.is_empty()).unwrap_or(me);
     let key = crypto::key_from_b64(&creds.data_key_b64)?;
@@ -3709,6 +3729,9 @@ pub(crate) const RESET_RESIDUE_SETTINGS: &[&str] = &[
     "aims_review_seen_month",
     "aims_review_seen_year",
     "ticket_transfer_to",
+    "ticket_lock_pin_hash",
+    "ticket_privacy_masked",
+    "ideal_prompt_state",
     "timetable_desktop_reminded",
     "timetable_notice_pins",
     "saved_filters",
@@ -4369,7 +4392,7 @@ pub(crate) async fn unseal_key_object(
 /// 本機活著的資料筆數（契約 §2.3 的「空」）。設定、日誌、墓碑都不算。
 /// 並行地基 A-12：對登記表裡每張 `alive_filter` 為 Some 的表各數一次後加總；核心只有 nodes 一張
 /// ⇒ 與搬家前同一句 SQL、同一個數字。新同步表一律填 `alive_filter`（2026-10-05 拍板，見 `tables/mod.rs`）。
-async fn local_alive_count(pool: &Pool<Sqlite>) -> Result<u64, String> {
+pub(crate) async fn local_alive_count(pool: &Pool<Sqlite>) -> Result<u64, String> {
     local_alive_count_with(Registry::production(), pool).await
 }
 
@@ -6615,8 +6638,6 @@ pub async fn finish_restore(app: &AppHandle) -> Result<RestoreReport, String> {
     merge_notices_clear(&pool).await?;
     let meta = meta_all(&pool).await?;
     let root = creds.root.clone();
-    let data_key = crypto::key_from_b64(&creds.data_key_b64)?;
-    let client = client_of(&creds)?;
     // 身分是鑰匙圈的（還原不換身分，契約 §3.1）
     let device_id = creds
         .device_id
@@ -6624,6 +6645,70 @@ pub async fn finish_restore(app: &AppHandle) -> Result<RestoreReport, String> {
         .filter(|d| !d.is_empty())
         .unwrap_or(ensure_device_id(&pool).await?);
     let old_epoch = meta.get("epoch").filter(|s| !s.is_empty()).cloned();
+
+    if credstore::is_official_cloud(&creds) {
+        let epoch = old_epoch.unwrap_or_else(|| hlc::now_ms().to_string());
+        return match choice {
+            RestoreChoice::Past => {
+                switch_epoch_local(
+                    &pool,
+                    &creds,
+                    &device_id,
+                    meta.get("device_id").map(String::as_str).unwrap_or(""),
+                    &epoch,
+                )
+                .await?;
+                meta_set(&pool, "cloud_last_seq", "0").await?;
+                let snapshot_ops = snapshot_into_outbox(&pool, &device_id).await?;
+                clear_restore_pending(app);
+                st.set_gate(None);
+                record_success(&pool).await?;
+                Ok(RestoreReport {
+                    outcome: RestoreOutcome::Renewed,
+                    epoch: Some(epoch),
+                    snapshot_ops,
+                    message: if is_reset {
+                        "已重新開始——雲端將同步清空紀錄。".into()
+                    } else {
+                        "還原完成——這台正把整份資料重新加密上傳至雲端帳號。".into()
+                    },
+                    reason,
+                })
+            }
+            RestoreChoice::Present => {
+                let mut tx = pool.begin().await.map_err(db_err)?;
+                sqlx::query(RESTORE_PRESENT_META)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                meta_set(&mut *tx, "joined", "1").await?;
+                meta_set(&mut *tx, "root", &root).await?;
+                meta_set(&mut *tx, "device_id", &device_id).await?;
+                meta_set(&mut *tx, "enabled", "1").await?;
+                meta_set(&mut *tx, "epoch", &epoch).await?;
+                meta_set(&mut *tx, "cloud_last_seq", "0").await?;
+                sqlx::query("UPDATE sync_cells SET device_id = ? WHERE device_id = ?")
+                    .bind(&device_id)
+                    .bind(meta.get("device_id").map(String::as_str).unwrap_or(""))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                tx.commit().await.map_err(db_err)?;
+                clear_restore_pending(app);
+                st.set_gate(None);
+                Ok(RestoreReport {
+                    outcome: RestoreOutcome::Resumed,
+                    epoch: Some(epoch),
+                    snapshot_ops: 0,
+                    message: "已接上現在——其他裝置比這份備份新的修改，下一趟同步會再蓋回來。".into(),
+                    reason,
+                })
+            }
+        };
+    }
+
+    let data_key = crypto::key_from_b64(&creds.data_key_b64)?;
+    let client = client_of(&creds)?;
 
     match choice {
         RestoreChoice::Past => {
@@ -6846,14 +6931,24 @@ pub async fn start_over(app: &AppHandle, scope: StartOverScope) -> Result<(), St
             // 1. 留底（Err ⇒ 零改變）
             let mut export_path: Option<String> = None;
             if let Some(c) = creds.as_ref() {
-                let meta = meta_all(&pool).await?;
-                if rotating || start_over_unsettled(&meta) {
-                    return Err(START_OVER_ERR_UNSETTLED_THIS.into());
+                if credstore::is_official_cloud(c) {
+                    if cfg!(mobile) {
+                        export_path = Some(
+                            export_full_json(app, &pool)
+                                .await
+                                .map_err(|e| format!("重新開始前匯出備份失敗，已取消操作，這台資料沒有變動（{e}）"))?,
+                        );
+                    }
+                } else {
+                    let meta = meta_all(&pool).await?;
+                    if rotating || start_over_unsettled(&meta) {
+                        return Err(START_OVER_ERR_UNSETTLED_THIS.into());
+                    }
+                    guard_sandbox_root(app, &c.root)?;
+                    super::snapshot::upload_held(app, &pool, super::snapshot::SnapshotKind::Safety)
+                        .await
+                        .map_err(|e| format!("重新開始前先在雲端留底失敗，已取消操作，這台資料沒有變動（{e}）"))?;
                 }
-                guard_sandbox_root(app, &c.root)?;
-                super::snapshot::upload_held(app, &pool, super::snapshot::SnapshotKind::Safety)
-                    .await
-                    .map_err(|e| format!("重新開始前先在雲端留底失敗，已取消操作，這台資料沒有變動（{e}）"))?;
             } else {
                 guard_not_rotating(app)?;
                 // 手機沒有備份三件套：未加入時唯一的留底＝整份匯出成檔（下載夾不行就 app 目錄）。
@@ -6890,26 +6985,28 @@ pub async fn start_over(app: &AppHandle, scope: StartOverScope) -> Result<(), St
         }
         StartOverScope::AllDevices => {
             // 1. 守門
-            if creds.is_none() {
+            let Some(c) = creds.as_ref() else {
                 return Err(START_OVER_ERR_NOT_JOINED.into());
-            }
+            };
             let meta = meta_all(&pool).await?;
             if rotating || start_over_unsettled(&meta) {
                 return Err(START_OVER_ERR_UNSETTLED_ALL.into());
             }
-            // 2. 鑰匙＋client（含 `guard_sandbox_root`）
-            let k = keyed_client(app, &pool).await?;
-            // 3. 別台已經換過鑰匙 ⇒ 這台的 K1 開出來的空紀元別台拆不開（會被判成殘留），先擋
-            let rotated = rotated_elsewhere(&k.client, &k.root, &k.data_key, k.epoch.as_deref())
-                .await
-                .map_err(|e| format!("重新開始前無法確認雲端狀態，已取消操作，這台資料沒有變動（{e}）"))?;
-            if rotated.is_some() {
-                return Err(START_OVER_ERR_ROTATED.into());
+            if !credstore::is_official_cloud(c) {
+                // 2. 鑰匙＋client（含 `guard_sandbox_root`）
+                let k = keyed_client(app, &pool).await?;
+                // 3. 別台已經換過鑰匙 ⇒ 這台的 K1 開出來的空紀元別台拆不開（會被判成殘留），先擋
+                let rotated = rotated_elsewhere(&k.client, &k.root, &k.data_key, k.epoch.as_deref())
+                    .await
+                    .map_err(|e| format!("重新開始前無法確認雲端狀態，已取消操作，這台資料沒有變動（{e}）"))?;
+                if rotated.is_some() {
+                    return Err(START_OVER_ERR_ROTATED.into());
+                }
+                // 4. 留底（Err ⇒ 零改變）
+                super::snapshot::upload_held(app, &pool, super::snapshot::SnapshotKind::Safety)
+                    .await
+                    .map_err(|e| format!("重新開始前先在雲端留底失敗，已取消操作，這台資料沒有變動（{e}）"))?;
             }
-            // 4. 留底（Err ⇒ 零改變）
-            super::snapshot::upload_held(app, &pool, super::snapshot::SnapshotKind::Safety)
-                .await
-                .map_err(|e| format!("重新開始前先在雲端留底失敗，已取消操作，這台資料沒有變動（{e}）"))?;
             // 5. **先寫**還原標記再清（沿 `cloud_restore` S-2：庫清了卻沒有收尾標記＝靜默分歧）
             mark_restore_with(app, RestoreChoice::Past, Some(START_OVER_LABEL.to_string()), "reset")?;
             // 6. 清資料（失敗 ⇒ 收回標記）。紀元、joined、enabled、salt、root、device_id 都不動

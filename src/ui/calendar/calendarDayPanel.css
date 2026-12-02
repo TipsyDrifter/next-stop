@@ -62,7 +62,7 @@
 
 /* ───── 一日行路日頁側板內距微調（340px 寬度內給清單充足呼吸空間） ───── */
 .panel.is-day-panel .panel-scroll {
-  padding: 16px 18px 28px;
+  padding: 16px 16px 28px;
 }
 
 .ns-cdp {
@@ -379,11 +379,71 @@
 .ns-cdp .prow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 7px 4px;
   border-radius: var(--radius-ctl);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-soft);
+}
+
+/* 有時刻或預留席／多日徽章的班次列：改採「左圓牌 · 中欄雙層（時刻在眉、脈絡與票名吃滿主欄） · 右操作與検印」，
+ * 防止時刻／徽章／推遲鈕橫排擠壓導致 <NodeCrumb /> 縮成「N·· › ···」或長時刻吃掉標題。 */
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) {
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr) auto auto 30px;
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > :first-child {
+  grid-column: 1;
+  grid-row: 1 / 4;
+  align-self: start;
+  margin-top: 2px;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main) > span:has(> .tm) {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  justify-self: start;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .prow-main {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):not(:has(> span > .tm)):is(:has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .prow-main {
+  grid-row: 1;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main) > :is(.ns-seat-badge, .ns-ph-tag) {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: start;
+  margin-top: 1px;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):not(:has(> span > .tm)) > :is(.ns-seat-badge, .ns-ph-tag) {
+  grid-row: 2;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > :is(.defer, .rep) {
+  grid-column: 3;
+  grid-row: 1 / 4;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .row-more {
+  grid-column: 4;
+  grid-row: 1 / 4;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .stamp-s {
+  grid-column: 5;
+  grid-row: 1 / 4;
 }
 
 .ns-cdp .prow:hover {
@@ -454,10 +514,16 @@
 .ns-cdp .prow .tm {
   flex: none;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 3px;
+  gap: 2px 3px;
+  max-width: 100%;
   white-space: nowrap;
   color: var(--color-ink);
+}
+
+.ns-cdp .prow-main > .ns-nodecrumb {
+  width: 100%;
 }
 
 .ns-cdp .prow .tm .hm {
@@ -568,8 +634,9 @@
   border-radius: var(--radius-ctl);
   color: var(--color-ink-soft);
   font-size: var(--fs-micro);
-  letter-spacing: 0.14em;
-  padding: 3px 7px 3px 9px;
+  letter-spacing: 0.1em;
+  padding: 2px 6px 2px 7px;
+  white-space: nowrap;
   cursor: pointer;
   font-family: inherit;
   transition:

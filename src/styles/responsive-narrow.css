@@ -295,9 +295,14 @@
     min-height: 36px;
     overflow: visible;
   }
-  .ns-calendar .ns-cal-head .ns-datenav {
+  .ns-calendar .ns-cal-head:not(.is-week-head) .ns-datenav {
     flex-wrap: wrap;
     row-gap: 4px;
+  }
+  .ns-calendar .ns-cal-head.is-week-head .ns-pagehead-title {
+    overflow: visible;
+    text-overflow: clip;
+    font-size: clamp(20px, 3.2cqi, var(--fs-display)); /* 窄視窗週區間標題彈性縮放 */
   }
   .ns-calendar .wk-day-head {
     padding: 0 7px;

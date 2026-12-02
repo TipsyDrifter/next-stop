@@ -66,6 +66,9 @@ const SETTINGS_ROW_LABEL: Readonly<Record<string, string>> = {
   day_start_hour: "一天從幾點開始",
   week_start: "每週從星期幾開始",
   saved_filters: "常用篩選",
+  timetable_long_run_max_min: "計時超時確認門檻",
+  timetable_notice_pins: "通知欄釘選分類",
+  ticket_month_start_day: "帳務月起算日",
 };
 
 /**
@@ -303,6 +306,8 @@ export const OUTBOX_FALLBACK_COLS: Readonly<Record<string, Readonly<Record<strin
     items: "時段內容",
     position: "順序",
     archived_at: "封存狀態",
+    start_day: "生效起日",
+    end_day: "生效訖日",
   },
   time_plans: {
     day: "日期",
@@ -320,7 +325,7 @@ export const OUTBOX_FALLBACK_COLS: Readonly<Record<string, Readonly<Record<strin
     scope: "範圍",
     day_start_hour: "切日線",
     position: "順序",
-    pinned: "釘選",
+    archived_at: "封存狀態",
   },
   time_chains: {
     name: "名稱",
@@ -364,10 +369,11 @@ export const OUTBOX_FALLBACK_COLS: Readonly<Record<string, Readonly<Record<strin
     entity_id: "歸屬項目",
   },
   stamps: {
-    node_id: "車站",
-    route_id: "路線",
-    stamped_at: "蓋章時刻",
-    glyph: "印記",
+    kind: "印章類型",
+    subject_id: "蓋章對象",
+    value: "里程數值",
+    label: "印面字樣",
+    stamped_on: "蓋章日期",
   },
   settings: {
     value: "設定值",
@@ -478,6 +484,15 @@ function extractFallbackMeta(
   }
   if (tbl === "attachments") {
     return { name: asNonEmptyStr(mergedPayload.caption), prefix: "相片" };
+  }
+  if (tbl === "stamps") {
+    return { name: asNonEmptyStr(mergedPayload.label), prefix: "駅スタンプ" };
+  }
+  if (tbl === "time_stat_topics") {
+    return { name: asNonEmptyStr(mergedPayload.name), prefix: "統計專題" };
+  }
+  if (tbl === "time_chains") {
+    return { name: asNonEmptyStr(mergedPayload.name), prefix: "行為鏈" };
   }
   if (tbl === "time_blocks" || tbl === "time_plans") {
     const label = asNonEmptyStr(mergedPayload.label) ?? firstCleanLine(asNonEmptyStr(mergedPayload.note));

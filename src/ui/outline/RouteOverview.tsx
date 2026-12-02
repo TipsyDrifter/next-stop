@@ -23,6 +23,7 @@ import { buildStationTrack, type StationTrackResult } from "../../domain/station
 import { fmtDur } from "../../domain/timetable";
 import { EMPTY_SUMMARY, type RouteSummary } from "../../domain/routeOverview";
 import { useNodeStore } from "../../store/nodeStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { useUiStore } from "../../store/uiStore";
 import { useBoardStore } from "../../store/boardStore";
 import { APPEND, moveWithUndo } from "../../store/batchActions";
@@ -214,6 +215,7 @@ function RouteCard({
   s,
   track,
   decimals,
+  masked,
   lines,
   next,
 }: {
@@ -221,6 +223,7 @@ function RouteCard({
   s: RouteSummary;
   track?: StationTrackResult<NodeRow>;
   decimals: number;
+  masked: boolean;
   lines: NodeRow[];
   /** 下一站與它的方針（整批載好，方針擴充 辛 §3 #7；v1.36 D-1.36-6 純唯讀總覽，不攔截進路線） */
   next: RouteNextAims | undefined;
@@ -292,7 +295,7 @@ function RouteCard({
         </div>
         <div>
           <dt>近 {OVERVIEW_DAYS} 天花費</dt>
-          <dd>{s.spendMinor !== 0 ? spendText(s.spendMinor, decimals) : "—"}</dd>
+          <dd>{s.spendMinor !== 0 ? spendText(s.spendMinor, decimals, masked) : "—"}</dd>
         </div>
         {s.late > 0 && (
           <div className="is-late">
@@ -328,6 +331,7 @@ export function RouteOverview() {
   const openRouteDialog = useUiStore((s) => s.openRouteDialog);
   const tab = useBoardStore((s) => s.overviewTab);
   const data = useRouteOverview();
+  const amountMasked = useTicketStore(isTicketAmountMasked);
   const nextAims = useRouteNextAims(routes);
   const [addAnchor, setAddAnchor] = useState<HTMLElement | null>(null);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
@@ -337,7 +341,7 @@ export function RouteOverview() {
   const now = new Date(ty, tm - 1, td);
   const decimals = data?.decimals ?? 2;
 
-  const parts = routes.length > 0 ? headParts(routes.length, data?.totalTimeMs ?? 0, data?.totalSpendMinor ?? 0, decimals, OVERVIEW_DAYS) : [];
+  const parts = routes.length > 0 ? headParts(routes.length, data?.totalTimeMs ?? 0, data?.totalSpendMinor ?? 0, decimals, OVERVIEW_DAYS, false, amountMasked) : [];
   const stats = parts.length > 0 && (
     <>
       {parts.map((t, i) => (
@@ -423,6 +427,7 @@ export function RouteOverview() {
                         s={data?.byRoute[r.id] ?? EMPTY_SUMMARY}
                         track={stationTracks[r.id]}
                         decimals={decimals}
+                        masked={amountMasked}
                         lines={lines}
                         next={nextAims[r.id]}
                       />

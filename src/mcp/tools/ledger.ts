@@ -902,4 +902,44 @@ const deleteEntries: McpTool = {
   },
 };
 
-export const LEDGER_TOOLS: McpTool[] = [findAccounts, findCategories, findEntries, getSummary, addEntries, updateEntries, deleteEntries];
+export const LEDGER_LOCKED_MCP_MSG = "售票口目前處於密碼鎖定狀態，請先在私鐵手帳內解鎖後再由外部助理存取";
+
+const TICKET_STORE_SYM = Symbol.for("ns.ticketStore");
+
+interface TicketStoreLockBridge {
+  getState(): {
+    hasLockPin: boolean;
+    lockUnlocked: boolean;
+    ensureSecurityPrefsLoaded?: () => Promise<void>;
+  };
+}
+
+async function assertLedgerUnlocked(): Promise<void> {
+  const store = (globalThis as Record<symbol, TicketStoreLockBridge | undefined>)[TICKET_STORE_SYM];
+  if (!store) return;
+  await store.getState().ensureSecurityPrefsLoaded?.();
+  const { hasLockPin, lockUnlocked } = store.getState();
+  if (hasLockPin && !lockUnlocked) {
+    throw new McpUserError(LEDGER_LOCKED_MCP_MSG);
+  }
+}
+
+function guardLedgerTool<A = Args>(tool: McpTool<A>): McpTool<A> {
+  return {
+    ...tool,
+    async run(args: A, ctx: McpCtx): Promise<McpOutcome> {
+      await assertLedgerUnlocked();
+      return tool.run(args, ctx);
+    },
+  };
+}
+
+export const LEDGER_TOOLS: McpTool[] = [
+  findAccounts,
+  findCategories,
+  findEntries,
+  getSummary,
+  addEntries,
+  updateEntries,
+  deleteEntries,
+].map((t) => guardLedgerTool(t));

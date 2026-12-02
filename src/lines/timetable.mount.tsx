@@ -44,8 +44,11 @@ import { runAtomicNav } from "../store/navHistoryStore";
 import { useNodeStore } from "../store/nodeStore";
 import { useUiStore } from "../store/uiStore";
 import { timetableRepo } from "../data/timetableRepository";
+import { timetableChainRepo } from "../data/timetableChainRepo";
 import { nodeRepo } from "../data";
 import { todayKey } from "../lib/date";
+import { OUTBOX_FALLBACK_COLS } from "../domain/syncOutbox";
+import { SYNC_LABEL_FALLBACK } from "../store/syncMergeLabels";
 import { blockSyncLabel, categorySyncLabel, goalSyncLabel, planSyncLabel, routineSyncLabel, type SyncLabelLookup } from "./timetableSyncLabel";
 import { useTimetablePlanStore } from "../store/timetablePlanStore";
 import { useTimetableChainStore } from "../store/timetableChainStore";
@@ -59,11 +62,12 @@ import { timetableReportJump } from "./timetableReport";
 export const TIMETABLE_MOUNT: LineMount = {
   desktopView: TimetableView,
   mobileView: MobileTimetable,
-  // ⑦：作息範本與預定另一個 store（只認 time_routines／time_plans；wiped 時清快取）；v1.39 4B：同步重載行為鏈
+  // ⑦：作息範本與預定另一個 store（只認 time_routines／time_plans；wiped 時清快取）；v1.39 4B：同步重載行為鏈；補齊統計重讀
   reload: async (ctx) => {
     await useTimetableStore.getState().reload(ctx);
     await useTimetablePlanStore.getState().reload(ctx);
     await useTimetableChainStore.getState().reload(ctx);
+    void useTimetableStatsStore.getState().load();
   },
   // 桌機全域代理：系統匣顯示運行中（回 null、零 DOM）
   desktopOverlay: TimetableDesktopAgent,
@@ -261,5 +265,35 @@ async function timetableSyncRowLabel(tbl: string, rowId: string, shell: "desktop
         }),
     };
   }
-  return null;
+  if (tbl === "time_stat_topics") {
+    const row = await timetableRepo.getStatTopic(rowId, { withDeleted: true });
+    if (!row) return null;
+    const gone = row.deleted_at !== null;
+    return {
+      label: `統計專題「${row.name.trim() || "沒有名字"}」`,
+      cols: OUTBOX_FALLBACK_COLS.time_stat_topics,
+      open: () =>
+        runAtomicNav(async () => {
+          await gotoTimetable(shell);
+          useTimetableStore.getState().setView("stats");
+          await useTimetableStatsStore.getState().load();
+          if (!gone) useTimetableStore.getState().openSheet({ kind: "topic", topicId: rowId });
+        }),
+    };
+  }
+  if (tbl === "time_chains") {
+    const alive = await timetableChainRepo.getChain(rowId);
+    const row = alive ?? (await timetableChainRepo.getChain(rowId, { withDeleted: true }));
+    if (!row) return null;
+    return {
+      label: `行為鏈「${row.name.trim() || "沒有名字"}」`,
+      cols: OUTBOX_FALLBACK_COLS.time_chains,
+      open: () =>
+        runAtomicNav(async () => {
+          await gotoTimetable(shell);
+          useTimetableChainStore.getState().openChainsManager();
+        }),
+    };
+  }
+  return SYNC_LABEL_FALLBACK;
 }

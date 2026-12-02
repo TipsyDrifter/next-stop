@@ -1318,4 +1318,133 @@ describe("v1.43：售票口金融合約（tk_contracts）最近刪除與雲端�
     await mem.rescue(snap, diff.missing[0]);
     assert.equal(mem.get("tk_contracts", "snap-con-2")?.name, "備份裡的年繳保單");
   });
+
+  test("牌 3：統計專題、行為鏈、相片附件進〈最近刪除〉可復原；快照撿回筆記／日記／時間塊／帳目連帶救回相片與子頁面樹", async () => {
+    const h = sqliteHarness();
+    const delIso = ago(1);
+
+    // 1. SQLite 最近刪除：統計專題、行為鏈、相片附件皆列出並可 restore 復活
+    h.put("time_stat_topics", {
+      id: "top-1",
+      name: "深度閱讀專題",
+      scope: "{}",
+      day_start_hour: null,
+      position: 0,
+      archived_at: null,
+      created_at: delIso,
+      updated_at: delIso,
+      deleted_at: delIso,
+    });
+    h.put("time_chains", {
+      id: "ch-1",
+      name: "晨間啟動鏈",
+      steps: JSON.stringify([{ categoryId: "c1", label: "伸展", estimateMin: 10 }]),
+      position: 0,
+      archived_at: null,
+      created_at: delIso,
+      updated_at: delIso,
+      deleted_at: delIso,
+    });
+    h.put("attachments", {
+      id: "att-del-1",
+      entity_type: "ticket:entry",
+      entity_id: "e-any",
+      caption: "超商發票",
+      mime: "image/webp",
+      photo_data: "data:image/webp;base64,UklGRg==",
+      width: 100,
+      height: 100,
+      byte_size: 8,
+      position: 0,
+      created_at: delIso,
+      updated_at: delIso,
+      deleted_at: delIso,
+    });
+
+    const deleted = await h.repo.list(NOW);
+    assert.ok(deleted.some((x: Any) => x.kind === "time_stat_topic" && x.title === "深度閱讀專題"));
+    assert.ok(deleted.some((x: Any) => x.kind === "time_chain" && x.title === "晨間啟動鏈" && x.detail === "1 步"));
+    assert.ok(deleted.some((x: Any) => x.kind === "attachment" && x.category === "ticket" && x.title === "超商發票"));
+
+    for (const it of deleted) await h.repo.restore(it);
+    assert.equal((await h.read("time_stat_topics", "top-1"))?.deleted_at, null);
+    assert.equal((await h.read("time_chains", "ch-1"))?.deleted_at, null);
+    assert.equal((await h.read("attachments", "att-del-1"))?.deleted_at, null);
+
+    // 2. SQLite 雲端快照單筆撿回：母筆記展開 parent_id 子頁面樹，且筆記／日記／時間塊／帳目的相片附件自動連帶救回
+    h.put("time_categories", { id: "tc-1", name: "創作", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null });
+    h.put("tk_currencies", { id: "cur-1", code: "TWD", name: "TWD", decimals: 2, rate_to_main: "1", is_main: 1, position: 0, created_at: delIso, updated_at: delIso, deleted_at: null });
+    h.put("tk_accounts", { id: "acc-1", name: "現金", group_key: "cash", currency: "TWD", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null });
+
+    const snap = {
+      exported_at: delIso,
+      schema: 30,
+      tables: {
+        notes: [
+          note("n-root", "母筆記 ![](ns-att://att-n-root)", null, { kind: "note", parent_id: null }),
+          note("n-sub", "子頁面 ![](ns-att://att-n-sub)", null, { kind: "note", parent_id: "n-root" }),
+          note("d-1", "今日散步 ![](ns-att://att-d-1)", null, { kind: "diary", entry_date: "2026-11-02" }),
+        ],
+        time_blocks: [
+          {
+            id: "tb-1",
+            category_id: "tc-1",
+            started_at: ago(2),
+            ended_at: ago(2, -1800_000),
+            note: "寫作",
+            location: "圖書館",
+            created_at: delIso,
+            updated_at: delIso,
+            deleted_at: null,
+          },
+        ],
+        tk_entries: [
+          {
+            id: "tk-e1",
+            kind: "expense",
+            occurred_on: "2026-11-02",
+            occurred_at: delIso,
+            account_id: "acc-1",
+            amount_minor: 25000,
+            currency: "TWD",
+            main_minor: 25000,
+            account_minor: -25000,
+            item: "咖啡",
+            note: "",
+            created_at: delIso,
+            updated_at: delIso,
+            deleted_at: null,
+          },
+        ],
+        attachments: [
+          { id: "att-n-root", entity_type: "notes:note", entity_id: "n-root", caption: "母圖", mime: "image/webp", photo_data: "data:image/webp;base64,AA==", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null },
+          { id: "att-n-sub", entity_type: "notes:note", entity_id: "n-sub", caption: "子圖", mime: "image/webp", photo_data: "data:image/webp;base64,AA==", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null },
+          { id: "att-d-1", entity_type: "notes:diary", entity_id: "d-1", caption: "日記圖", mime: "image/webp", photo_data: "data:image/webp;base64,AA==", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null },
+          { id: "att-tb-1", entity_type: "timetable:block", entity_id: "tb-1", caption: "時間塊圖", mime: "image/webp", photo_data: "data:image/webp;base64,AA==", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null },
+          { id: "att-tk-e1", entity_type: "ticket:entry", entity_id: "tk-e1", caption: "收據圖", mime: "image/webp", photo_data: "data:image/webp;base64,AA==", position: 0, created_at: delIso, updated_at: delIso, deleted_at: null },
+        ],
+      },
+      columns: REG.columns,
+    };
+
+    const diff = await h.repo.diffSnapshot(snap);
+    const rootItem = diff.missing.find((x: Any) => x.table === "notes" && x.id === "n-root");
+    assert.ok(rootItem);
+    assert.equal(rootItem.childCount, 1, "母筆記應標示含 1 個子頁面");
+
+    // 撿回母筆記 ⇒ 母筆記、子頁面、以及兩者的相片附件全部復活
+    await h.repo.rescue(snap, { table: "notes", id: "n-root" });
+    assert.equal((await h.read("notes", "n-root"))?.deleted_at, null);
+    assert.equal((await h.read("notes", "n-sub"))?.parent_id, "n-root");
+    assert.equal((await h.read("attachments", "att-n-root"))?.deleted_at, null);
+    assert.equal((await h.read("attachments", "att-n-sub"))?.deleted_at, null);
+
+    // 撿回日記、時間塊、帳目 ⇒ 各自的相片附件也全部復活
+    await h.repo.rescue(snap, { table: "notes", id: "d-1" });
+    await h.repo.rescue(snap, { table: "time_blocks", id: "tb-1" });
+    await h.repo.rescue(snap, { table: "tk_entries", id: "tk-e1" });
+    assert.equal((await h.read("attachments", "att-d-1"))?.deleted_at, null);
+    assert.equal((await h.read("attachments", "att-tb-1"))?.deleted_at, null);
+    assert.equal((await h.read("attachments", "att-tk-e1"))?.deleted_at, null);
+  });
 });

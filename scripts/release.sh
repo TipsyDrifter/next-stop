@@ -88,7 +88,8 @@ trap on_err EXIT
 step "① 前置檢查（${TAG}）"
 # --dry-run 不動任何東西，所以 git 狀態三項只警告不擋（方便在半路上先演練）；真發版一律擋。
 soft() { if [[ "$DRY_RUN" == "1" ]]; then say "⚠ $1（--dry-run 放行；真發版會停）"; else die "$1"; fi; }
-[[ -z "$(git status --porcelain)" ]] || soft "git 工作樹不乾淨——先 commit 或 stash。"
+# 檢查工作樹乾淨時豁免 docs/回饋筆記.txt（使用者隨時可能正在隨手記心得；避免發版被攔下或誤誘導執行 git stash）
+[[ -z "$(git status --porcelain -- . ':!docs/回饋筆記.txt')" ]] || soft "git 工作樹不乾淨（除 docs/回饋筆記.txt 外有未提交修改）——先 commit 或點名處理。"
 # 守門：main 照舊；hotfix/* 也放行，但多一道「基底必須是已發布的 tag」護欄。
 # 為什麼要放行 hotfix/*：修已發布舊版時 main 常領先好幾個 commit（未發布的半成品），
 #   發布 build 只能在「從 v<舊版號> 開出來的 hotfix 分支」上做（見全域 version-control〈分支策略〉第 6 條）。

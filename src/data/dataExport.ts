@@ -14,9 +14,11 @@ import { DEFAULT_DAY_START_HOUR, parseDayStartHour } from "../lib/date";
 import { onAndroid } from "../lib/platform";
 import { MOCK_MODE } from "./index";
 import {
+  TICKET_EXPORT_LOCKED_MSG,
   buildExportPayload,
   bytesToBase64,
   exportFileName,
+  isExportScopeBlockedByTicketLock,
   tablesOfScope,
   type ExportFormat,
   type ExportInput,
@@ -120,6 +122,25 @@ export interface ExportResult {
 
 /** 讀 → 組 → 寫到 `target`（`pickExportTarget` 的結果）。失敗丟 Error，訊息是人話。 */
 export async function exportData(scope: ExportScope, format: ExportFormat, target: string): Promise<ExportResult> {
+  const store = (
+    globalThis as Record<
+      symbol,
+      | {
+          getState(): {
+            hasLockPin: boolean;
+            lockUnlocked: boolean;
+            ensureSecurityPrefsLoaded?: () => Promise<void>;
+          };
+        }
+      | undefined
+    >
+  )[Symbol.for("ns.ticketStore")];
+  if (store) {
+    await store.getState().ensureSecurityPrefsLoaded?.();
+    if (isExportScopeBlockedByTicketLock(scope, store.getState())) {
+      throw new Error(TICKET_EXPORT_LOCKED_MSG);
+    }
+  }
   const rows = await readExportRows(scope);
   const payload = buildExportPayload(scope, format, rows, { schema: rows.schema, exportedAt: nowUtcIso() });
   if (!MOCK_MODE) {

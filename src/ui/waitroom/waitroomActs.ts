@@ -19,6 +19,7 @@ import { tagRepo } from "../../data/tagRepo";
 import { ticketRepo } from "../../data/ticketRepository";
 import { timetableRepo } from "../../data/timetableRepository";
 import { useNodeStore } from "../../store/nodeStore";
+import { runAtomicNav } from "../../store/navHistoryStore";
 import { useNotesStore } from "../../store/notesStore";
 import { useTagStore } from "../../store/tagStore";
 import { useTicketStore } from "../../store/ticketStore";
@@ -55,8 +56,10 @@ function gotoTicket(): void {
 
 /** 「記一筆」：先到售票口，再開記一筆（預填金額、名稱、分類、荷札） */
 export function buyFromWaitroom(id: string): void {
-  gotoTicket();
-  void useTicketStore.getState().buyWish(id);
+  void runAtomicNav(async () => {
+    gotoTicket();
+    await useTicketStore.getState().buyWish(id);
+  });
 }
 
 /** 願望掛的荷札名稱（讀不到＝空，不擋實現） */
@@ -215,8 +218,11 @@ export async function realizeAsTime(w: WishRow, input: { categoryId: string; sta
 /** 實現了的列：點名稱跳到那筆記錄 */
 export async function gotoRealized(r: RealizedWish): Promise<void> {
   if (r.entry) {
-    gotoTicket();
-    void useTicketStore.getState().jumpToEntry(r.entry.id);
+    const entryId = r.entry.id;
+    await runAtomicNav(async () => {
+      gotoTicket();
+      await useTicketStore.getState().jumpToEntry(entryId);
+    });
     return;
   }
   const t = r.target;
@@ -224,16 +230,18 @@ export async function gotoRealized(r: RealizedWish): Promise<void> {
   const shell = shellNow();
   if (t.kind === "note") {
     await notesFlush.fn?.();
-    const ui = useUiStore.getState();
-    if (shell === "desktop") {
-      ui.setSettingsOpen(false);
-      ui.setPage("notes");
-    } else ui.setMobileTab("notes");
-    const st = useNotesStore.getState();
-    // target.name＝那篇的日期（getWishTargets）；空的話讀一次
-    const day = t.name || (await noteRepo.getNote(t.id).catch(() => null))?.entry_date;
-    if (day) st.openDiaryAt(day);
-    st.selectDiaryEntry(t.id);
+    await runAtomicNav(async () => {
+      const ui = useUiStore.getState();
+      if (shell === "desktop") {
+        ui.setSettingsOpen(false);
+        ui.setPage("notes");
+      } else ui.setMobileTab("notes");
+      const st = useNotesStore.getState();
+      // target.name＝那篇的日期（getWishTargets）；空的話讀一次
+      const day = t.name || (await noteRepo.getNote(t.id).catch(() => null))?.entry_date;
+      if (day) st.openDiaryAt(day);
+      st.selectDiaryEntry(t.id);
+    });
     return;
   }
   if (t.kind === "block") {

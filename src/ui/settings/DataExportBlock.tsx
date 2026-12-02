@@ -5,7 +5,14 @@
  */
 import { useCallback, useState } from "react";
 import { exportData, pickExportTarget } from "../../data/dataExport";
-import { EXPORT_SCOPES, type ExportFormat, type ExportScope } from "../../domain/dataExport";
+import {
+  EXPORT_SCOPES,
+  TICKET_EXPORT_LOCKED_MSG,
+  isExportScopeBlockedByTicketLock,
+  type ExportFormat,
+  type ExportScope,
+} from "../../domain/dataExport";
+import { useTicketStore } from "../../store/ticketStore";
 import { useUiStore } from "../../store/uiStore";
 import { Segmented, type SegmentedOption } from "../common/Segmented";
 import "./lostFound.css";
@@ -23,6 +30,12 @@ export function useDataExport() {
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(async (scope: ExportScope, format: ExportFormat) => {
     setError(null);
+    const tk = useTicketStore.getState();
+    await tk.ensureSecurityPrefsLoaded();
+    if (isExportScopeBlockedByTicketLock(scope, useTicketStore.getState())) {
+      setError(TICKET_EXPORT_LOCKED_MSG);
+      return;
+    }
     setBusy(true);
     try {
       const target = await pickExportTarget(scope, format);

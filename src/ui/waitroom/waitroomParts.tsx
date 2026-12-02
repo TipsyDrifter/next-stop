@@ -14,7 +14,7 @@
  * - `useRealizeDraft`：開票／開路線／寫日記／記時間的小表單草稿（兩殼共用；桌機畫在列下、手機畫在 MSheet）。
  */
 import { useEffect, useMemo, useState } from "react";
-import { useTicketStore } from "../../store/ticketStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { MAIN_CURRENCY, moneyText, type WishRow } from "../../domain/ticket";
@@ -61,6 +61,7 @@ export function platformNo(kinds: readonly WishKindRow[], id: string): number {
 
 export function WaitroomStats() {
   const wish = useTicketStore((s) => s.wish);
+  const masked = useTicketStore(isTicketAmountMasked);
   const { actionOf } = useKinds();
   const dec = useMainDec();
   const n = wish.want.length;
@@ -71,7 +72,7 @@ export function WaitroomStats() {
       等車 <b>{n}</b> 件
       {priced > 0 && (
         <>
-          {" "}・ 想買合計約 <b>{moneyText(wish.wantTotal, dec, { whole: true })}</b>
+          {" "}・ 想買合計約 <b>{masked ? "****" : moneyText(wish.wantTotal, dec, { whole: true })}</b>
         </>
       )}
       {wish.unpriced > 0 && priced > 0 && <span className="ns-wr-unpriced">（{wish.unpriced} 件沒估）</span>}
@@ -142,10 +143,11 @@ export function KindMark({ kind }: { kind: WishKindRow | undefined }) {
 /** 實現了那一列的右側字 */
 export function RealizedNote({ r, dec }: { r: RealizedWish; dec: number }) {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const masked = useTicketStore(isTicketAmountMasked);
   if (r.entry)
     return (
       <>
-        {shortDay(r.entry.occurred_on)} <b>記了一筆 {moneyText(r.entry.main_minor, dec)}</b>
+        {shortDay(r.entry.occurred_on)} <b>記了一筆 {masked ? "****" : moneyText(r.entry.main_minor, dec)}</b>
       </>
     );
   const when = r.wish.bought_at ? shortDay(dayKeyOf(r.wish.bought_at, dayStartHour)) : "";

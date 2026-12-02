@@ -59,6 +59,37 @@ export function fromBase64Url(str: string): Uint8Array {
   return out;
 }
 
+/** 同時相容標準 Base64（Rust `crypto::b64_encode`）與 Base64URL */
+export function fromAnyBase64(str: string): Uint8Array {
+  const clean = str.trim().replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/g, "");
+  const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** 解析官方雲端快照鍵名 `<YYYYMMDDTHHMMSSZ>_<device_id>_<auto|manual|safety>.bin` */
+export function parseOfficialSnapshotKey(
+  blobKey: string,
+): { at: string; device_id: string; kind: "auto" | "manual" | "safety" } | null {
+  const clean = blobKey.split("/").pop() ?? blobKey;
+  if (!clean.endsWith(".bin")) return null;
+  const stem = clean.slice(0, -4);
+  const firstSep = stem.indexOf("_");
+  const lastSep = stem.lastIndexOf("_");
+  if (firstSep <= 0 || lastSep <= firstSep) return null;
+  const stamp = stem.slice(0, firstSep);
+  const deviceId = stem.slice(firstSep + 1, lastSep);
+  const kind = stem.slice(lastSep + 1);
+  if (!deviceId || (kind !== "auto" && kind !== "manual" && kind !== "safety")) return null;
+  const m = stamp.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+  if (!m) return null;
+  const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`;
+  if (Number.isNaN(Date.parse(iso))) return null;
+  return { at: iso, device_id: deviceId, kind };
+}
+
 export function generateClientKdfSalt(): string {
   const buf = new Uint8Array(16);
   crypto.getRandomValues(buf);

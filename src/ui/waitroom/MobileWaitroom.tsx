@@ -18,7 +18,7 @@
  * （本檔登記，面板 MSheet 給同一個 backId 合併成一層）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTicketStore } from "../../store/ticketStore";
+import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { readLastNav, writeLastNav } from "../../store/uiStore";
 import { useTagStore } from "../../store/tagStore";
 import { useBackLayer } from "../mobile/backStack";
@@ -67,6 +67,7 @@ const IconGrip = () => (
 
 export default function MobileWaitroom() {
   const wish = useTicketStore((s) => s.wish);
+  const masked = useTicketStore(isTicketAmountMasked);
   const createWish = useTicketStore((s) => s.createWish);
   const dec = useMainDec();
   const { kinds, kindById, actionOf } = useKinds();
@@ -223,7 +224,7 @@ export default function MobileWaitroom() {
               {w.amount_minor !== null ? (
                 <>
                   <small>約</small>
-                  {moneyText(w.amount_minor, dec, { whole: true })}
+                  {masked ? "****" : moneyText(w.amount_minor, dec, { whole: true })}
                 </>
               ) : (
                 <small className="none">沒估</small>
@@ -349,7 +350,7 @@ export default function MobileWaitroom() {
               <svg className="chev" width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M6 3.5l4.5 4.5L6 12.5" />
               </svg>
-              {wish.spent > 0 && <span className="r">其中買的花了 {moneyText(wish.spent, dec)}</span>}
+              {wish.spent > 0 && <span className="r">其中買的花了 {masked ? "****" : moneyText(wish.spent, dec)}</span>}
             </button>
             {doneOpen && (
               <ul aria-label="實現了">

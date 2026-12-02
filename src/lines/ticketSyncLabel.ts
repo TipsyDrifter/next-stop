@@ -32,6 +32,42 @@ export interface TicketLabelLookup {
   wishKindName?(id: string): string | null;
   /** 路線名（routes；v1.43 合約反查用） */
   routeName?(id: string): string | null;
+  /** 售票口是否處於隱私遮罩或密碼鎖定狀態（省略時自動查詢執行期 store 狀態） */
+  amountMasked?: boolean;
+}
+
+/** 同步競合與離線佇列需受金額隱私遮罩保護的所有欄位 */
+export const TICKET_AMOUNT_COLS: ReadonlySet<string> = new Set([
+  "amount_minor",
+  "main_minor",
+  "account_minor",
+  "to_amount_minor",
+  "principal_minor",
+  "remaining_principal_minor",
+  "payment_minor",
+  "fee_minor",
+  "fee_main_minor",
+  "initial_minor",
+  "limit_minor",
+]);
+
+export function isTicketAmountCol(col: string): boolean {
+  return TICKET_AMOUNT_COLS.has(col);
+}
+
+const TICKET_STORE_SYM = Symbol.for("ns.ticketStore");
+
+function resolveAmountMasked(look?: TicketLabelLookup): boolean {
+  if (look?.amountMasked !== undefined) return look.amountMasked;
+  const store = (
+    globalThis as Record<
+      symbol,
+      { getState(): { privacyMasked: boolean; hasLockPin: boolean; lockUnlocked: boolean } } | undefined
+    >
+  )[TICKET_STORE_SYM];
+  if (!store) return false;
+  const s = store.getState();
+  return s.privacyMasked || (s.hasLockPin && !s.lockUnlocked);
 }
 
 /** 帳目的欄名 */
@@ -127,6 +163,7 @@ export function entrySyncLabel(row: EntryRow, look: TicketLabelLookup): SyncRowL
     label: entryLabel(row, look),
     cols: ENTRY_COLS,
     fmt: (col, v) => {
+      if (isTicketAmountCol(col) && resolveAmountMasked(look)) return "****";
       switch (col) {
         case "kind":
           return typeof v === "string" && Object.prototype.hasOwnProperty.call(KIND_WORD, v) ? KIND_WORD[v] : null;
@@ -151,6 +188,7 @@ export function repeatSyncLabel(row: RepeatRow, look: TicketLabelLookup): SyncRo
     label: repeatLabel(row, look),
     cols: REPEAT_COLS,
     fmt: (col, v) => {
+      if (isTicketAmountCol(col) && resolveAmountMasked(look)) return "****";
       switch (col) {
         case "rule":
           return ruleValueText(v);
@@ -230,6 +268,7 @@ export function wishSyncLabel(row: Pick<WishRow, "name" | "category_id">, look: 
     label: `願望「${row.name.trim() || "沒有名字"}」`,
     cols: WISH_COLS,
     fmt: (col, v) => {
+      if (isTicketAmountCol(col) && resolveAmountMasked(look)) return "****";
       if (col === "category_id") return v === null || v === undefined ? "（沒選）" : typeof v === "string" ? (look.categoryName(v) ?? "已刪除的分類") : null;
       if (col === "entry_id") return v === null || v === undefined ? "還沒買" : "已買";
       if (col === "bought_at") return v === null || v === undefined ? "還在等" : null;
@@ -246,6 +285,7 @@ export function templateSyncLabel(row: Pick<TemplateRow, "name">, look: TicketLa
     label: `常用票種「${row.name.trim() || "沒有名字"}」`,
     cols: TEMPLATE_COLS,
     fmt: (col, v) => {
+      if (isTicketAmountCol(col) && resolveAmountMasked(look)) return "****";
       switch (col) {
         case "kind":
           return typeof v === "string" && Object.prototype.hasOwnProperty.call(KIND_WORD, v) ? KIND_WORD[v] : null;
@@ -302,6 +342,7 @@ export function contractSyncLabel(
     label: `${prefix}「${row.name.trim() || "沒有名字"}」`,
     cols: CONTRACT_COLS,
     fmt: (col, v) => {
+      if (isTicketAmountCol(col) && resolveAmountMasked(look)) return "****";
       switch (col) {
         case "kind":
           return typeof v === "string" ? (CONTRACT_KIND_LABEL[v as ContractKind] ?? v) : null;

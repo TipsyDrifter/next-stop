@@ -1,24 +1,28 @@
 /**
- * CloudAccountPanel — 兩殼共用〈帳號與雲端同步〉普及帳號中心（β-3 & β-4）。
+ * CloudAccountPanel — 兩殼共用〈私鐵手帳雲端帳號〉中心。
  *
  * 涵蓋：
- *   1. Email ＋ 密碼註冊（6 位數驗證碼）、登入、忘記密碼重設、修改密碼（單一密碼零負擔端對端加密）；
- *   2. Google 一鍵登入 ＆ Sign in with Apple（首次設定可由系統鑰匙圈記憶的資料保護密碼）；
- *   3. 已登入帳號中心：狀態燈、100 MB 免費配額進度條、已連結裝置管理、登出；
- *   4. 雙商店強制合規「永久刪除雲端帳號與所有雲端密文」（可選保留本機轉單機或一併清空）；
- *   5. 雙軌平滑升級精靈（自備 R2 → 官方秒速帳號，強制先拍本機備份再核對搬家）。
+ *   1. Email ＋ 密碼註冊（6 位數驗證碼）、登入（兩邊有資料時支援「兩邊都保留／改用雲端那份」二選一）、
+ *      忘記密碼重設（清楚提醒開啟新加密金鑰紀元）、修改密碼（無損重包原有 32-byte 金鑰）；
+ *   2. Google ／ Apple 快速登入（依伺服器憑證狀態誠實守門）；
+ *   3. 已登入帳號中心：即時推播狀態、100 MB 免費配額進度條、已連結裝置管理、登出；
+ *   4. 雙商店合規「永久刪除雲端帳號與所有雲端密文」（使用 `.ns-choice`／`.m2-choice` 分段選擇卡片，零原生 radio）；
+ *   5. 舊版同步升級安心提示（自動先留本機備份並無損加密同步至新帳號）。
  *
  * 視覺契約（docs/視覺規範.md）：全語意 Token 零裸色碼、一區一主鈕、紙卡 4px / 控件 2px、手機觸控 ≥ 44px。
  */
 
 import { useEffect, useState } from "react";
-import { describeQuotaStatus, evaluateR2ToOfficialMigration, formatQuotaBytes } from "../../domain/cloudAccount";
+import { describeQuotaStatus, formatQuotaBytes } from "../../domain/cloudAccount";
 import { useCloudAccountStore } from "../../store/cloudAccountStore";
 import { useSyncStore } from "../../store/syncStore";
 import { useUiStore } from "../../store/uiStore";
 import "../../styles/sync.css";
 
 type AuthMode = "login" | "register" | "reset";
+
+export const RESET_EPOCH_WARNING =
+  "因端對端加密伺服器無你的舊密碼，重設密碼將開啟全新加密金鑰紀元（本機現有手帳資料會保留並重新加密同步，舊雲端密文將無法解開）。";
 
 function fmtDeviceTime(ms: number): string {
   try {
@@ -34,22 +38,33 @@ function fmtDeviceTime(ms: number): string {
   }
 }
 
+function isDevOrMockEnv(): boolean {
+  if (import.meta.env.DEV) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return new URLSearchParams(window.location.search).get("mock") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
   const user = useCloudAccountStore((s) => s.user);
   const quota = useCloudAccountStore((s) => s.quota);
   const devices = useCloudAccountStore((s) => s.devices);
   const wsState = useCloudAccountStore((s) => s.wsState);
   const needsVaultSetup = useCloudAccountStore((s) => s.needsVaultSetup);
-  const vaultReady = useCloudAccountStore((s) => s.vaultReady);
   const busy = useCloudAccountStore((s) => s.busy);
   const error = useCloudAccountStore((s) => s.error);
   const serverOrigin = useCloudAccountStore((s) => s.serverOrigin);
   const devCode = useCloudAccountStore((s) => s.devVerificationCode);
-  const migration = useCloudAccountStore((s) => s.migration);
+  const pendingLoginChoice = useCloudAccountStore((s) => s.pendingLoginChoice);
 
   const sendEmailCode = useCloudAccountStore((s) => s.sendEmailCode);
   const registerEmail = useCloudAccountStore((s) => s.registerEmail);
   const loginEmail = useCloudAccountStore((s) => s.loginEmail);
+  const resolveLoginChoice = useCloudAccountStore((s) => s.resolveLoginChoice);
+  const cancelLoginChoice = useCloudAccountStore((s) => s.cancelLoginChoice);
   const resetPasswordEmail = useCloudAccountStore((s) => s.resetPasswordEmail);
   const changePassword = useCloudAccountStore((s) => s.changePassword);
   const loginWithOAuth = useCloudAccountStore((s) => s.loginWithOAuth);
@@ -60,10 +75,9 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
   const deleteAccountPermanently = useCloudAccountStore((s) => s.deleteAccountPermanently);
   const setServerOrigin = useCloudAccountStore((s) => s.setServerOrigin);
   const clearError = useCloudAccountStore((s) => s.clearError);
-  const runR2MigrationStepBackup = useCloudAccountStore((s) => s.runR2MigrationStepBackup);
-  const runR2MigrationUploadAndVerify = useCloudAccountStore((s) => s.runR2MigrationUploadAndVerify);
+  const probeProviders = useCloudAccountStore((s) => s.probeProviders);
 
-  const hasCustomR2 = useSyncStore((s) => Boolean(s.status?.configured));
+  const hasLegacySync = useSyncStore((s) => Boolean(s.status?.configured && !s.status?.official_cloud));
   const askConfirm = useUiStore((s) => s.askConfirm);
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
@@ -85,11 +99,14 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
 
   const [showServerCfg, setShowServerCfg] = useState(false);
   const [originDraft, setOriginDraft] = useState(serverOrigin);
-  const [showMigration, setShowMigration] = useState(false);
+
+  const showDevServerSlot = isDevOrMockEnv();
+  const mobile = shell === "mobile";
 
   useEffect(() => {
     if (user) void refreshAccount();
-  }, [user, refreshAccount]);
+    else void probeProviders();
+  }, [user, refreshAccount, probeProviders]);
 
   useEffect(() => {
     if (codeCooldown <= 0) return;
@@ -108,7 +125,7 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
     clearError();
     if (authMode === "login") {
       const ok = await loginEmail(email, password);
-      if (ok) setPassword("");
+      if (ok && !useCloudAccountStore.getState().pendingLoginChoice) setPassword("");
     } else if (authMode === "register") {
       const ok = await registerEmail(email, code, password, displayName);
       if (ok) {
@@ -116,12 +133,22 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
         setCode("");
       }
     } else {
-      const ok = await resetPasswordEmail(email, code, password);
-      if (ok) {
-        setPassword("");
-        setCode("");
-        setAuthMode("login");
-      }
+      askConfirm({
+        title: "確定要重設密碼並開啟新金鑰紀元嗎？",
+        body: RESET_EPOCH_WARNING,
+        confirmLabel: "確認重設密碼",
+        danger: true,
+        onConfirm: () => {
+          void (async () => {
+            const ok = await resetPasswordEmail(email, code, password);
+            if (ok) {
+              setPassword("");
+              setCode("");
+              setAuthMode("login");
+            }
+          })();
+        },
+      });
     }
   };
 
@@ -165,21 +192,14 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
   };
 
   const quotaView = quota ? describeQuotaStatus(quota) : null;
-  const migrationPlan = evaluateR2ToOfficialMigration({
-    hasCustomR2,
-    localBackupTaken: migration.localBackupDone,
-    officialSignedIn: Boolean(user && vaultReady),
-    uploadedToOfficial: migration.uploadedCount > 0,
-    verifiedCountsMatch: migration.verified,
-  });
 
   return (
-    <section className="ns-cloud-acct" data-shell={shell} aria-label="官方帳號與秒速雲端同步">
+    <section className="ns-cloud-acct" data-shell={shell} aria-label="私鐵手帳雲端帳號">
       <div className="ns-cloud-head">
         <div>
           <h3 className="ns-cloud-title">私鐵手帳雲端帳號</h3>
           <p className="ns-cloud-sub">
-            單次秒拉 ＋ 雙機即時推播・資料離機前完成端對端加密，預設含 100 MB 免費加密空間。
+            登入同一組帳號即可在電腦與手機間自動同步・資料離機前完成端對端加密，內含 100 MB 免費空間。
           </p>
         </div>
         {user && (
@@ -190,15 +210,68 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
         )}
       </div>
 
+      {!user && hasLegacySync && (
+        <p className="ns-cloud-reassure" role="status">
+          這台裝置現有的全部手帳紀錄已受保護——註冊或登入上方帳號後，將自動先留本機備份並無損加密同步至新帳號。
+        </p>
+      )}
+
       {error && (
         <p className="ns-cloud-error" role="alert">
           {error}
         </p>
       )}
 
-      {/* ── 未登入：三軌普及登入（Email 單一密碼雙派生 ＋ Google ＋ Sign in with Apple） ── */}
+      {/* ── 登入時偵測到雲端與本機兩邊都有資料：提供清楚二選一 ── */}
+      {!user && pendingLoginChoice && (
+        <div className="ns-cloud-choice-card" role="region" aria-label="同步資料合併選擇">
+          <div className="ns-cloud-subhead">雲端與這台裝置都有手帳資料</div>
+          <p className="ns-cloud-hint">
+            帳號（{pendingLoginChoice.email}）在雲端已有同步紀錄，而這台裝置目前也有 {pendingLoginChoice.localAlive} 張進行中的車票與紀錄。請選擇要怎麼處理：
+          </p>
+          <div className="ns-cloud-actions-row">
+            <button
+              type="button"
+              className="ns-btn btn-seal"
+              disabled={busy}
+              onClick={() => {
+                void resolveLoginChoice("seed_or_merge").then((ok) => {
+                  if (ok) setPassword("");
+                });
+              }}
+            >
+              {busy ? "處理中…" : "兩邊都保留（自動合併）"}
+            </button>
+            <button
+              type="button"
+              className="ns-btn btn-ghost"
+              disabled={busy}
+              onClick={() => {
+                void resolveLoginChoice("adopt_remote").then((ok) => {
+                  if (ok) setPassword("");
+                });
+              }}
+            >
+              改用雲端那份（先留本機備份）
+            </button>
+            <button
+              type="button"
+              className="ns-btn btn-ghost ns-btn--sm"
+              disabled={busy}
+              onClick={cancelLoginChoice}
+            >
+              取消
+            </button>
+          </div>
+          <p className="ns-cloud-hint">
+            「兩邊都保留」會合併所有紀錄（重複處以較晚修改為準）；「改用雲端那份」會先在這台自動留一份備份，再換成雲端上的資料。
+          </p>
+        </div>
+      )}
+
+      {/* ── 未登入：Email 單一密碼雙派生 ＋ Google ／ Apple 快速登入 ── */}
       {!user && (
-        <div className="ns-cloud-auth-box">
+        <div className="ns-cloud-auth-box" hidden={Boolean(pendingLoginChoice)}>
           <div className="ns-cloud-oauth-row">
             <button
               type="button"
@@ -262,6 +335,12 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
           </div>
 
           <form className="ns-cloud-form" onSubmit={handleSubmitEmail}>
+            {authMode === "reset" && (
+              <p className="ns-cloud-warn" role="note">
+                {RESET_EPOCH_WARNING}
+              </p>
+            )}
+
             <label className="ns-cloud-field">
               <span>電子信箱</span>
               <input
@@ -300,7 +379,9 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
             )}
 
             {devCode && (
-              <p className="ns-cloud-hint">本機模擬驗證碼：<strong>{devCode}</strong></p>
+              <p className="ns-cloud-hint">
+                本機測試驗證碼：<strong>{devCode}</strong>
+              </p>
             )}
 
             {authMode === "register" && (
@@ -337,7 +418,7 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
               {busy
                 ? "處理中…"
                 : authMode === "login"
-                  ? "登入並啟用秒速同步"
+                  ? "登入並啟用同步"
                   : authMode === "register"
                     ? "完成註冊並啟用同步"
                     : "驗證並重設密碼"}
@@ -346,12 +427,12 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
         </div>
       )}
 
-      {/* ── 第三方帳號首次啟用：引導設定資料保護密碼（支援系統鑰匙圈自動帶入） ── */}
+      {/* ── 第三方帳號啟用：引導設定或驗證資料保護密碼 ── */}
       {user && needsVaultSetup && (
         <form className="ns-cloud-vault-setup" onSubmit={handleVaultSetup}>
           <h4>最後一步：設定資料保護密碼</h4>
           <p className="ns-cloud-hint">
-            為了讓 Google、Apple 與伺服器都無法讀出你的日記與帳目，請設定一組資料保護密碼（可交由 Google 密碼管理員或 Apple iCloud 鑰匙圈自動記住，換機一鍵解鎖）。
+            為了讓 Google、Apple 與伺服器都無法讀出你的日記與帳目，請設定一組資料保護密碼（可交由系統密碼管理員或鑰匙圈自動記住，換機一鍵解鎖）。
           </p>
           <label className="ns-cloud-field">
             <span>資料保護密碼（至少 8 碼）</span>
@@ -392,7 +473,7 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
                 {user.provider === "google" ? "Google 帳號" : user.provider === "apple" ? "Apple 帳號" : "電子信箱"}
               </div>
             </div>
-            <button type="button" className="ns-btn btn-ghost" onClick={signOut} disabled={busy}>
+            <button type="button" className="ns-btn btn-ghost" onClick={() => void signOut()} disabled={busy}>
               登出
             </button>
           </div>
@@ -485,6 +566,9 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
                   onChange={(e) => setNextPass(e.target.value)}
                 />
               </label>
+              <p className="ns-cloud-hint">
+                更新密碼只會用新密碼重新保護同一把資料加密金鑰，雲端歷史紀錄與其他裝置資料都不會遺失。
+              </p>
               <button type="submit" className="ns-btn btn-seal ns-btn--sm" disabled={busy}>
                 更新密碼
               </button>
@@ -496,24 +580,50 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
               <p className="ns-cloud-hint">
                 永久刪除會立即清除雲端帳號、全部加密同步紀錄、雲端快照與相片密文，無法復原。
               </p>
-              <label className="ns-cloud-radio">
-                <input
-                  type="radio"
-                  name={`del-keep-${shell}`}
-                  checked={keepLocalOnDelete}
-                  onChange={() => setKeepLocalOnDelete(true)}
-                />
-                <span>保留這台裝置的現有手帳資料（轉為純單機使用）</span>
-              </label>
-              <label className="ns-cloud-radio">
-                <input
-                  type="radio"
-                  name={`del-keep-${shell}`}
-                  checked={!keepLocalOnDelete}
-                  onChange={() => setKeepLocalOnDelete(false)}
-                />
-                <span>連同這台裝置的本機資料一併清空（會先拍一份留底備份）</span>
-              </label>
+              <div
+                role="radiogroup"
+                aria-label="刪除雲端帳號後的本機資料處理方式"
+                className={mobile ? "m2-choices" : "ns-cloud-del-choices"}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={keepLocalOnDelete}
+                  disabled={busy}
+                  onClick={() => setKeepLocalOnDelete(true)}
+                  className={
+                    mobile
+                      ? `m2-choice${keepLocalOnDelete ? " is-on" : ""}`
+                      : `ns-choice ns-cloud-del-choice${keepLocalOnDelete ? " is-on" : ""}`
+                  }
+                >
+                  <span className={mobile ? "m2-choice-label" : "ns-cloud-del-choice-title"}>
+                    保留本機手帳資料
+                  </span>
+                  <span className={mobile ? "m2-choice-note" : "ns-cloud-del-choice-note"}>
+                    這台裝置現有的紀錄完整留下，轉為純單機使用
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!keepLocalOnDelete}
+                  disabled={busy}
+                  onClick={() => setKeepLocalOnDelete(false)}
+                  className={
+                    mobile
+                      ? `m2-choice${!keepLocalOnDelete ? " is-on" : ""}`
+                      : `ns-choice ns-cloud-del-choice${!keepLocalOnDelete ? " is-on" : ""}`
+                  }
+                >
+                  <span className={mobile ? "m2-choice-label" : "ns-cloud-del-choice-title"}>
+                    連同這台本機資料一併清空
+                  </span>
+                  <span className={mobile ? "m2-choice-note" : "ns-cloud-del-choice-note"}>
+                    清空前仍會先在這台自動留一份本機備份
+                  </span>
+                </button>
+              </div>
               <button
                 type="button"
                 className="ns-btn ns-cloud-danger-btn"
@@ -527,88 +637,41 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
         </div>
       )}
 
-      {/* ── β-4：既有自備 R2 使用者專屬「一鍵平滑升級至官方秒速帳號同步」精靈 ── */}
-      {hasCustomR2 && (
-        <div className="ns-cloud-migrate">
-          <div className="ns-cloud-migrate-head">
-            <span>偵測到你正在使用「自備雲端空間（R2）」</span>
-            <button
-              type="button"
-              className="ns-btn btn-ghost ns-btn--sm"
-              onClick={() => setShowMigration((v) => !v)}
-            >
-              {showMigration ? "收起搬家精靈" : "一鍵切換至官方秒速帳號同步"}
-            </button>
-          </div>
-          {showMigration && (
-            <div className="ns-cloud-migrate-body">
-              <p className="ns-cloud-hint">
-                搬家過程絕不刪除原有 R2 資料與本機正本，先留妥本地備份再無損寫入新秒速引擎。
-              </p>
-              <ol className="ns-cloud-steps">
-                {migrationPlan.steps.map((st) => (
-                  <li key={st.id} data-done={st.done ? "1" : "0"}>
-                    <span>{st.done ? "✓" : "○"}</span> {st.label}
-                  </li>
-                ))}
-              </ol>
-              {migration.error && <p className="ns-cloud-error">{migration.error}</p>}
-              <div className="ns-cloud-actions-row">
-                <button
-                  type="button"
-                  className="ns-btn btn-ghost ns-btn--sm"
-                  disabled={busy}
-                  onClick={() => void runR2MigrationStepBackup()}
-                >
-                  {migration.localBackupDone ? "✓ 已留妥本機備份" : "1. 先拍本機完整備份"}
-                </button>
-                <button
-                  type="button"
-                  className="ns-btn btn-seal ns-btn--sm"
-                  disabled={busy || !migration.localBackupDone || !user || !vaultReady}
-                  onClick={() => void runR2MigrationUploadAndVerify()}
-                >
-                  {migration.verified ? "✓ 已完成平滑升級並核對一致" : "2. 開始加密搬家並核對筆數"}
-                </button>
-              </div>
+      {/* ── 開發／模擬環境專用：自訂同步伺服器網址（正式版完全隱藏） ── */}
+      {showDevServerSlot && (
+        <div className="ns-cloud-foot-link">
+          <button
+            type="button"
+            className="ns-cloud-text-btn"
+            onClick={() => {
+              setOriginDraft(serverOrigin);
+              setShowServerCfg((v) => !v);
+            }}
+          >
+            {showServerCfg ? "收起同步伺服器位址" : `同步轉運站（DEV）：${serverOrigin}`}
+          </button>
+          {showServerCfg && (
+            <div className="ns-cloud-origin-row">
+              <input
+                type="url"
+                value={originDraft}
+                onChange={(e) => setOriginDraft(e.target.value)}
+                placeholder="https://sync.nextstop.app 或 http://127.0.0.1:8787"
+              />
+              <button
+                type="button"
+                className="ns-btn btn-ghost ns-btn--sm"
+                onClick={() => {
+                  setServerOrigin(originDraft);
+                  setShowServerCfg(false);
+                }}
+              >
+                套用
+              </button>
             </div>
           )}
         </div>
       )}
-
-      {/* ── 進階：本機模擬／自架同步轉運站端點插槽 ── */}
-      <div className="ns-cloud-foot-link">
-        <button
-          type="button"
-          className="ns-cloud-text-btn"
-          onClick={() => {
-            setOriginDraft(serverOrigin);
-            setShowServerCfg((v) => !v);
-          }}
-        >
-          {showServerCfg ? "收起同步伺服器位址" : `同步轉運站：${serverOrigin}`}
-        </button>
-        {showServerCfg && (
-          <div className="ns-cloud-origin-row">
-            <input
-              type="url"
-              value={originDraft}
-              onChange={(e) => setOriginDraft(e.target.value)}
-              placeholder="https://sync.nextstop.app 或 http://127.0.0.1:8787"
-            />
-            <button
-              type="button"
-              className="ns-btn btn-ghost ns-btn--sm"
-              onClick={() => {
-                setServerOrigin(originDraft);
-                setShowServerCfg(false);
-              }}
-            >
-              套用
-            </button>
-          </div>
-        )}
-      </div>
     </section>
   );
 }

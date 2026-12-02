@@ -128,7 +128,7 @@ export function CloudSnapshots({
   const [ownChoice, setOwnChoice] = useState<RestoreChoice>("past");
   /** 產品評審 S3：列表預設只展最近 14 天（兩台 ≈ 28 列＋階梯 21 列＋留底 ≈ 50 列，手機得捲 4000px） */
   const [showAll, setShowAll] = useState(false);
-  const configured = !!status?.configured;
+  const configured = Boolean(status?.official_cloud);
 
   // 開區塊就讀一次列表（純讀、可重入；沿 BackupTab 的 refreshList）
   useEffect(() => {

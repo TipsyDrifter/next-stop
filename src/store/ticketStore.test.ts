@@ -38,7 +38,7 @@ export const useUiStore = mk({
 const FAKE_NODE = `${MINI_STORE}
 export const useNodeStore = mk({ routes: [] });
 `;
-const FAKE_REPO = `export const ticketRepo = new Proxy({}, { get: (_, k) => (...a) => globalThis.__tkMgmtTestRepo[k](...a) });`;
+const FAKE_REPO = `export const ticketRepo = new Proxy({}, { get: (_, k) => typeof globalThis.__tkMgmtTestRepo?.[k] === "function" ? (...a) => globalThis.__tkMgmtTestRepo[k](...a) : undefined });`;
 const FAKE_DATA = `
 globalThis.__tkMgmtSettings = globalThis.__tkMgmtSettings ?? new Map();
 export const nodeRepo = { async getNode() { return null; } };
@@ -349,5 +349,81 @@ describe("ticketStore v1.32（2B-1a & 2B-2）", async () => {
     assert.equal(st().hasLockPin, true);
     assert.equal(await st().clearLockPin("2468"), true);
     assert.equal(st().hasLockPin, false);
+  });
+
+  test("牌 2：冷啟動 localStorage 遮罩／密碼鎖快取（ns.ticketMaskedHint.v1）、重置清空與路線一覽花費遮罩", async () => {
+    const {
+      KEY_TICKET_MASKED_HINT,
+      isTicketAmountMasked,
+      readTicketMaskedHint,
+    } = await import("./ticketStore.ts");
+    const { headParts, spendText, summaryParts } = await import("../ui/outline/routeSummaryText.ts");
+    const settingsMap = (globalThis as unknown as { __tkMgmtSettings: Map<string, string> }).__tkMgmtSettings;
+
+    // 模擬瀏覽器 localStorage
+    const memStorage = new Map<string, string>();
+    const prevLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => (memStorage.has(k) ? memStorage.get(k)! : null),
+      setItem: (k: string, v: string) => void memStorage.set(k, String(v)),
+      removeItem: (k: string) => void memStorage.delete(k),
+    };
+    try {
+      // 1) 開啟遮罩寫入快取 "1"，冷啟動即預設 privacyMasked = true
+      st().togglePrivacyMask();
+      assert.equal(memStorage.get(KEY_TICKET_MASKED_HINT), "1");
+      assert.deepEqual(readTicketMaskedHint(), {
+        privacyMasked: true,
+        hasLockPin: false,
+        lockUnlocked: true,
+      });
+
+      // 2) 設定 PIN 寫入 "both"（同時有遮罩與 PIN），冷啟動即預設鎖定且遮罩
+      assert.equal(await st().setLockPin("1357"), true);
+      assert.equal(memStorage.get(KEY_TICKET_MASKED_HINT), "both");
+      const coldBoth = readTicketMaskedHint();
+      assert.deepEqual(coldBoth, {
+        privacyMasked: true,
+        hasLockPin: true,
+        lockUnlocked: false,
+      });
+      assert.equal(isTicketAmountMasked(coldBoth), true);
+
+      // 3) 呼叫 reload({ wiped: true }) 清空重置時，同步清掉記憶體鎖定狀態與 localStorage 快取
+      settingsMap.delete("ticket_privacy_masked");
+      settingsMap.delete("ticket_lock_pin_hash");
+      await st().reload({ changed: [], wiped: true, shell: "desktop" });
+      assert.equal(st().privacyMasked, false);
+      assert.equal(st().hasLockPin, false);
+      assert.equal(st().lockUnlocked, true);
+      assert.equal(memStorage.has(KEY_TICKET_MASKED_HINT), false);
+
+      // 4) 路線一覽與手機路線圖第一層：遮罩開啟時保留「花 ****」語意結構不跳版
+      assert.equal(spendText(311700, 2, false), "3,117");
+      assert.equal(spendText(311700, 2, true), "****");
+      assert.deepEqual(
+        headParts(3, 120_000, 435700, 2, 30, false, true),
+        ["3 條路線運行中", "近 30 天 2m", "花 ****"],
+      );
+      const parts = summaryParts(
+        {
+          ticketTotal: 9,
+          ticketDone: 3,
+          timeMs: 180_000,
+          spendMinor: 311700,
+          late: 1,
+          stationsTotal: 0,
+          stationsArrived: 0,
+          nextStation: null,
+        },
+        2,
+        30,
+        true,
+      );
+      assert.deepEqual(parts.map((p) => p.text), ["車票 3/9 済", "近 30 天 3m", "花 ****", "誤點 1"]);
+    } finally {
+      if (prevLocalStorage === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+      else (globalThis as { localStorage?: Storage }).localStorage = prevLocalStorage;
+    }
   });
 });

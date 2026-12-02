@@ -298,22 +298,22 @@ describe("CSV・任務", () => {
     assert.deepEqual(files.map((f) => f.path), ["車票.csv", "路線.csv", "乘務記錄.csv", "方針.csv", "理想手札.csv", "車窗問答.csv"]);
   });
 
-  test("車票.csv：欄名中文、id 換名稱（幹線、路線、上層）、荷札、狀態、重複", () => {
+  test("車票.csv：欄名中文、id 換名稱（幹線、路線、上層）、多日連續乘車券、荷札、狀態、重複", () => {
     const lines = linesOf(textOf(files, "車票.csv"));
     assert.equal(
       lines[0],
-      "幹線,路線,上層,車站,種類,名稱,概要,優先順序,狀態,乘車日,乘車訖日,幾點,長度（分）,締切日,完成時刻,重複,預留席,荷札,建立時刻",
+      "幹線,路線,上層,車站,種類,名稱,概要,優先順序,狀態,乘車日,乘車訖日,多日連續乘車券,幾點,長度（分）,締切日,完成時刻,重複,預留席,荷札,建立時刻",
     );
     // 列車、車票各一，加臨時車票；已刪的不在
     assert.equal(lines.length, 1 + 3);
-    assert.equal(lines[1], "生活,健身,健身,,列車,本週課表,,中,未開始,,,,,,,,,,2026-11-01 09:00");
+    assert.equal(lines[1], "生活,健身,健身,,列車,本週課表,,中,未開始,,,,,,,,,,,2026-11-01 09:00");
     // 名稱中間的 `=` 不是開頭、不補單引號；概要含逗號包引號；荷札兩個，依名稱排序
     assert.equal(
       lines[2],
-      `生活,健身,本週課表,,車票,深蹲 =3組,"5x5, 加重",高,進行中,2026-11-05,,07:30,45,2026-11-07,,完成後 3 天,,居家、難度/高,2026-11-01 10:05`,
+      `生活,健身,本週課表,,車票,深蹲 =3組,"5x5, 加重",高,進行中,2026-11-05,,,07:30,45,2026-11-07,,完成後 3 天,,居家、難度/高,2026-11-01 10:05`,
     );
     // 臨時車票：沒有上層，路線來自標籤、幹線順路帶出；完成時刻是本地時間
-    assert.equal(lines[3], "生活,健身,,,車票,臨時買水,,中,已完成,,,,,,2026-11-02 18:30,,,,2026-11-01 09:00");
+    assert.equal(lines[3], "生活,健身,,,車票,臨時買水,,中,已完成,,,,,,,2026-11-02 18:30,,,,2026-11-01 09:00");
   });
 
   test("車票.csv 的車站：還在而且同一條路線才印站名（同畫面的 effectiveStation）", () => {
@@ -381,10 +381,10 @@ describe("CSV・筆記", () => {
   const tables = D.prepareExportTables("notes", raw);
   const files = D.buildCsvFiles("notes", tables, { dayStartHour: 6, nodes: raw.nodes.filter((r) => r.deleted_at == null) });
 
-  test("筆記.csv：公式防護、換行包引號、荷札、掛在換成名稱；已刪不在", () => {
+  test("筆記.csv：公式防護、換行包引號、荷札、掛在換成名稱、上層筆記ID；已刪不在", () => {
     assert.equal(
       textOf(files, "筆記.csv"),
-      '\uFEFF建立時刻,標題,內容,荷札,掛在\r\n2026-11-03 21:15,,"\'=SUM(1,2)\n第二行",居家,健身\r\n',
+      '\uFEFF建立時刻,標題,內容,荷札,掛在,上層筆記ID\r\n2026-11-03 21:15,,"\'=SUM(1,2)\n第二行",居家,健身,\r\n',
     );
   });
 
@@ -414,7 +414,20 @@ describe("CSV・時刻表", () => {
       { id: "GL1", name: "每週運動", scope: JSON.stringify({ categories: ["C0", "C2"] }), period: "week", target_min: 180, direction: "atLeast", start_on: null, end_on: null, position: 0, archived_at: null, deleted_at: null },
     ],
     time_routines: [
-      { id: "RT1", name: "平日", items: JSON.stringify({ v: 1, items: [{ cat: "C1", s: "07:00", e: "08:00" }, { cat: "C2", s: "18:00", e: "18:30", n: "慢跑" }] }), weekdays: 0b0011111, position: 0, archived_at: null, deleted_at: null },
+      { id: "RT1", name: "平日", items: JSON.stringify({ v: 1, items: [{ cat: "C1", s: "07:00", e: "08:00" }, { cat: "C2", s: "18:00", e: "18:30", n: "慢跑" }] }), weekdays: 0b0011111, start_day: "2026-11-01", end_day: "2026-12-31", position: 0, archived_at: null, deleted_at: null },
+    ],
+    time_chains: [
+      {
+        id: "CH1",
+        name: "晨間啟動",
+        steps: JSON.stringify([
+          { categoryId: "C1", label: "暖身", estimateMin: 10, location: "客廳" },
+          { categoryId: "C2", estimateMin: 25 },
+        ]),
+        position: 0,
+        archived_at: null,
+        deleted_at: null,
+      },
     ],
     time_plans: [],
     tags: [{ id: "G2", name: "居家", name_key: "居家", deleted_at: null }],
@@ -423,12 +436,12 @@ describe("CSV・時刻表", () => {
   const tables = D.prepareExportTables("timetable", raw);
   const files = D.buildCsvFiles("timetable", tables, { dayStartHour: 6, nodes });
 
-  test("時間塊.csv：日期依日界線歸日、分鐘、分類／組、車票或路線名稱、荷札、備註；進行中；已刪不在", () => {
+  test("時間塊.csv：日期依日界線歸日、分鐘、分類／組、車票或路線名稱、地點、荷札、備註；進行中；已刪不在", () => {
     assert.deepEqual(linesOf(textOf(files, "時間塊.csv")), [
-      "日期（日界線）,開始,結束,分鐘,分類,組,車票／路線,荷札,備註",
-      "2026-11-02,2026-11-03 02:00,2026-11-03 03:30,90,重訓,運動,深蹲 =3組,,'-3 組",
-      "2026-11-03,2026-11-03 07:00,2026-11-03 07:25,25,跑步,運動,健身,居家,",
-      "2026-11-04,2026-11-04 09:00,進行中,,重訓,運動,,,",
+      "日期（日界線）,開始,結束,分鐘,分類,組,車票／路線,地點,荷札,備註",
+      "2026-11-02,2026-11-03 02:00,2026-11-03 03:30,90,重訓,運動,深蹲 =3組,,,'-3 組",
+      "2026-11-03,2026-11-03 07:00,2026-11-03 07:25,25,跑步,運動,健身,,居家,",
+      "2026-11-04,2026-11-04 09:00,進行中,,重訓,運動,,,,",
     ]);
   });
 
@@ -441,14 +454,18 @@ describe("CSV・時刻表", () => {
     ]);
   });
 
-  test("目標.csv、作息範本.csv：id 換成分類名、星期與段落讀得懂", () => {
+  test("目標.csv、作息範本.csv、行為鏈.csv：id 換成分類名、生效區間與步驟讀得懂", () => {
     assert.deepEqual(linesOf(textOf(files, "目標.csv")), [
       "名稱,範圍,週期,目標（分）,方向,起,迄,荷札,已封存",
       "每週運動,運動、跑步,每週,180,至少,,,,否",
     ]);
     assert.deepEqual(linesOf(textOf(files, "作息範本.csv")), [
-      "名稱,自動帶的星期,內容,已封存",
-      "平日,一二三四五,07:00–08:00 重訓；18:00–18:30 慢跑,否",
+      "名稱,自動帶的星期,生效起日,生效訖日,內容,已封存",
+      "平日,一二三四五,2026-11-01,2026-12-31,07:00–08:00 重訓；18:00–18:30 慢跑,否",
+    ]);
+    assert.deepEqual(linesOf(textOf(files, "行為鏈.csv")), [
+      "名稱,步驟數,步驟內容,已封存",
+      "晨間啟動,2,暖身＠客廳 10 分 → 跑步 25 分,否",
     ]);
   });
 });
@@ -604,7 +621,7 @@ describe("整份與 zip", () => {
     assert.equal(JSON.parse(new TextDecoder().decode(j.bytes)).scope, "tasks");
 
     const c = D.buildExportPayload("all", "csv", input, META);
-    assert.equal(c.fileCount, 6 + 2 + 5 + 9); // 任務含理想手札＋車窗問答（0022）；時刻表含統計專題＋行為鏈；售票口含候車室種類＋金融合約（0030）
+    assert.equal(c.fileCount, 6 + 2 + 6 + 9); // 任務含理想手札＋車窗問答（0022）；時刻表含統計專題＋行為鏈；售票口含候車室種類＋金融合約（0030）
     assert.deepEqual([...c.bytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04], "zip 的開頭");
   });
 
@@ -725,5 +742,67 @@ describe("方針.csv 的期間（辛）", () => {
     assert.equal(periodLabel("Sabc", "考過 N5"), "車站 考過 N5");
     assert.equal(periodLabel("Sabc"), "車站");
     assert.equal(periodLabel("2026-11-02"), "11/2 那週");
+  });
+});
+
+describe("牌 2 ＆ 牌 3：售票口密碼鎖匯出守門與新欄位（多日連續乘車券／上層筆記ID／地點）", () => {
+  test("售票口設有 4 碼密碼鎖且未解鎖時，擋下「整份」與「售票口」匯出；其他單線正常放行", async () => {
+    const { exportData } = await import("../../src/data/dataExport.ts");
+    const locked = { hasLockPin: true, lockUnlocked: false };
+    const unlocked = { hasLockPin: true, lockUnlocked: true };
+    const noPin = { hasLockPin: false, lockUnlocked: true };
+
+    assert.equal(D.isExportScopeBlockedByTicketLock("all", locked), true);
+    assert.equal(D.isExportScopeBlockedByTicketLock("ticket", locked), true);
+    assert.equal(D.isExportScopeBlockedByTicketLock("tasks", locked), false);
+    assert.equal(D.isExportScopeBlockedByTicketLock("notes", locked), false);
+    assert.equal(D.isExportScopeBlockedByTicketLock("timetable", locked), false);
+    assert.equal(D.isExportScopeBlockedByTicketLock("all", unlocked), false);
+    assert.equal(D.isExportScopeBlockedByTicketLock("ticket", noPin), false);
+
+    const sym = Symbol.for("ns.ticketStore");
+    const g = globalThis as Record<symbol, unknown>;
+    const prev = g[sym];
+    g[sym] = { getState: () => ({ hasLockPin: true, lockUnlocked: false }) };
+    try {
+      await assert.rejects(() => exportData("all", "json", "mock.json"), (e: Error) => {
+        assert.equal(e.message, D.TICKET_EXPORT_LOCKED_MSG);
+        return true;
+      });
+      await assert.rejects(() => exportData("ticket", "csv", "mock.zip"), (e: Error) => {
+        assert.equal(e.message, D.TICKET_EXPORT_LOCKED_MSG);
+        return true;
+      });
+    } finally {
+      if (prev === undefined) delete g[sym];
+      else g[sym] = prev;
+    }
+  });
+
+  test("CSV 匯出包含多日連續乘車券（is_multi_day）、上層筆記ID（parent_id）、地點（location）", () => {
+    const raw = {
+      nodes: [
+        { id: "K-M", kind: "ticket", parent_id: null, route_id: null, name: "環島自由券", scheduled_on: "2026-12-01", scheduled_end: "2026-12-05", is_multi_day: 1, priority: "mid", status: "todo", created_at: local(2026, 12, 1, 8, 0), deleted_at: null },
+      ],
+      notes: [
+        { id: "N-SUB", kind: "note", title: "子章節", body: "內文", parent_id: "N-PARENT", noted_at: local(2026, 12, 2, 10, 0), node_id: null, deleted_at: null },
+      ],
+      time_categories: [
+        { id: "C1", parent_id: null, name: "閱讀", position: 0, archived_at: null, created_at: local(2026, 12, 1), deleted_at: null },
+      ],
+      time_blocks: [
+        { id: "TB-LOC", category_id: "C1", started_at: local(2026, 12, 2, 14, 0), ended_at: local(2026, 12, 2, 15, 0), location: "路易莎咖啡", note: "第一章", deleted_at: null },
+      ],
+    };
+    const allTables = D.prepareExportTables("all", raw);
+    const csvFiles = D.buildCsvFiles("all", allTables, { dayStartHour: 6, nodes: raw.nodes });
+    const ticketLines = linesOf(textOf(csvFiles, "任務/車票.csv"));
+    assert.ok(ticketLines[1].includes(",2026-12-01,2026-12-05,是,"), ticketLines[1]);
+
+    const noteLines = linesOf(textOf(csvFiles, "筆記/筆記.csv"));
+    assert.ok(noteLines[1].endsWith(",N-PARENT"), noteLines[1]);
+
+    const blockLines = linesOf(textOf(csvFiles, "時刻表/時間塊.csv"));
+    assert.ok(blockLines[1].includes(",路易莎咖啡,,第一章"), blockLines[1]);
   });
 });

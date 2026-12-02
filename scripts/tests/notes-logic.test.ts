@@ -638,7 +638,7 @@ test("footprintDayKeys：以 dayOf 模擬 06:00 日界線分桶、去重、升�
   // UTC+8 的日界線 06:00：本地 10/9 05:30（＝UTC 10/8 21:30）仍算 10/8
   const dayOf = (iso: string) => {
     const local = new Date(Date.parse(iso) + 8 * 3600_000 - 6 * 3600_000);
-    return local.toISOString().slice(0, 10);
+    return local.toISOString().slice(0, 10); // allow-utc-date：固定時間戳手動偏移 +8h/-6h 模擬營業日分桶
   };
   const keys = footprintDayKeys(
     ["2026-10-08T21:30:00Z", "2026-10-08T23:00:00Z", "2026-10-07T03:00:00Z", "2026-10-08T21:31:00Z"],

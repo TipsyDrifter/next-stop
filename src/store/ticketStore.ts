@@ -582,6 +582,8 @@ export interface TicketStore {
   setLockPin(newPin: string, currentPin?: string): Promise<boolean>;
   clearLockPin(currentPin: string): Promise<boolean>;
   lockLedger(): void;
+  ensureSecurityPrefsLoaded(): Promise<void>;
+  resetSecurityState(): void;
 
   /* ═══ v1.38 3A／3B：品項分流、刷卡分期與信用卡帳單週期 ═══ */
   cardCycles: Record<string, CreditCardCycleSummary>;
@@ -734,6 +736,42 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** 冷啟動金額遮罩／密碼鎖極輕量快取鍵（僅存布林提示，不含 PIN 或任何敏感資訊，消除 SQLite 讀取前明文閃現時間窗） */
+export const KEY_TICKET_MASKED_HINT = "ns.ticketMaskedHint.v1";
+
+export function readTicketMaskedHint(): {
+  privacyMasked: boolean;
+  hasLockPin: boolean;
+  lockUnlocked: boolean;
+} {
+  try {
+    if (typeof localStorage === "undefined") {
+      return { privacyMasked: false, hasLockPin: false, lockUnlocked: true };
+    }
+    const raw = localStorage.getItem(KEY_TICKET_MASKED_HINT);
+    if (raw === "both") return { privacyMasked: true, hasLockPin: true, lockUnlocked: false };
+    if (raw === "pin") return { privacyMasked: false, hasLockPin: true, lockUnlocked: false };
+    if (raw === "1" || raw === "mask" || raw === "true") {
+      return { privacyMasked: true, hasLockPin: false, lockUnlocked: true };
+    }
+  } catch {
+    /* localStorage 不可用時退回預設 */
+  }
+  return { privacyMasked: false, hasLockPin: false, lockUnlocked: true };
+}
+
+function writeTicketMaskedHint(privacyMasked: boolean, hasLockPin: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (privacyMasked && hasLockPin) localStorage.setItem(KEY_TICKET_MASKED_HINT, "both");
+    else if (hasLockPin) localStorage.setItem(KEY_TICKET_MASKED_HINT, "pin");
+    else if (privacyMasked) localStorage.setItem(KEY_TICKET_MASKED_HINT, "1");
+    else localStorage.removeItem(KEY_TICKET_MASKED_HINT);
+  } catch {
+    /* localStorage 不可用時靜默忽略 */
+  }
+}
+
 let warmPromise: Promise<void> | null = null;
 let initPromise: Promise<void> | null = null;
 let lastShell: TicketShell = "desktop";
@@ -742,6 +780,7 @@ let prefsApplied = false;
 /** v1.33 3B G5：帳本密碼鎖雜湊記錄（僅留模組私有閉包，不直接暴露至畫面）與冷啟動解鎖旗標 */
 let lockPinRecord: string | null = null;
 let securityLoaded = false;
+let securityBootPromise: Promise<void> | null = null;
 /** 己-2 B2：轉入帳戶記憶（warm 時讀一次，存轉帳時更新並寫回） */
 let transferMemo: TransferMemo = {};
 const prefKey = (k: string, shell: TicketShell): string => (shell === "mobile" ? `${k}_mobile` : k);
@@ -912,6 +951,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     const masked = parsePrivacyMasked(rawMask);
     const hasPin = hasPinRecord(rawHash);
     lockPinRecord = hasPin ? rawHash : null;
+    writeTicketMaskedHint(masked, hasPin);
     if (!securityLoaded) {
       securityLoaded = true;
       set({
@@ -1397,9 +1437,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     cardCycles: {},
     statsSort: DEFAULT_BREAKDOWN_SORT,
     monthStartDay: DEFAULT_MONTH_START_DAY,
-    privacyMasked: false,
-    hasLockPin: false,
-    lockUnlocked: true,
+    ...readTicketMaskedHint(),
     unmaskPromptOpen: false,
 
     /* ───────── 載入 ───────── */
@@ -1562,10 +1600,15 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         noteUses = null;
         noteGen++;
         set({ wishes: [], wishKinds: [], templates: [], contracts: [], focusedContractId: null, wish: EMPTY_WISH_VIEW, noteRecall: null });
+        // 重置／清空本機資料時，同步重設記憶體密碼鎖與遮罩快取，消除殘留
+        get().resetSecurityState();
         warmPromise = null; // 整批換掉：重走 warm（起手三列可能要重種）＋init
         initPromise = null;
         await get().init(lastShell);
         return;
+      }
+      if (ctx.changed.includes("settings")) {
+        await loadSecurityPrefs();
       }
       await serial(() => get().refresh());
       // lastAccountId／recent 也可能變：refresh 內一併重讀
@@ -2238,6 +2281,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       const s = get();
       if (!s.privacyMasked) {
         set({ privacyMasked: true, unmaskPromptOpen: false });
+        writeTicketMaskedHint(true, s.hasLockPin);
         void settingsRepo
           .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(true))
           .then(() => notifyReminderFactsChanged(), () => undefined);
@@ -2248,6 +2292,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         return;
       }
       set({ privacyMasked: false });
+      writeTicketMaskedHint(false, false);
       void settingsRepo
         .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false))
         .then(() => notifyReminderFactsChanged(), () => undefined);
@@ -2259,6 +2304,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         return;
       }
       set({ privacyMasked: masked, unmaskPromptOpen: false });
+      writeTicketMaskedHint(masked, get().hasLockPin);
       void settingsRepo
         .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(masked))
         .then(() => notifyReminderFactsChanged(), () => undefined);
@@ -2276,6 +2322,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       if (!verifyPin(pin, lockPinRecord)) return false;
       if (get().unmaskPromptOpen) {
         set({ lockUnlocked: true, unmaskPromptOpen: false, privacyMasked: false });
+        writeTicketMaskedHint(false, get().hasLockPin);
         void settingsRepo
           .set(KEY_PRIVACY_MASKED, serializePrivacyMasked(false))
           .then(() => notifyReminderFactsChanged(), () => undefined);
@@ -2298,6 +2345,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         lockPinRecord = record;
         securityLoaded = true;
         set({ hasLockPin: true, lockUnlocked: true, unmaskPromptOpen: false });
+        writeTicketMaskedHint(get().privacyMasked, true);
         notifyReminderFactsChanged();
         toast(hadPin ? TK_TEXT.pinUpdated : TK_TEXT.pinEnabled);
         return true;
@@ -2316,6 +2364,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         await settingsRepo.set(KEY_LOCK_PIN_HASH, "");
         lockPinRecord = null;
         set({ hasLockPin: false, lockUnlocked: true, unmaskPromptOpen: false });
+        writeTicketMaskedHint(get().privacyMasked, false);
         notifyReminderFactsChanged();
         toast(TK_TEXT.pinCleared);
         return true;
@@ -2344,6 +2393,32 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       });
       notifyReminderFactsChanged();
       toast(TK_TEXT.ledgerLocked);
+    },
+
+    ensureSecurityPrefsLoaded() {
+      if (securityLoaded) return Promise.resolve();
+      if (typeof window === "undefined" && (get().hasLockPin || get().privacyMasked)) {
+        return Promise.resolve();
+      }
+      if (!securityBootPromise) {
+        securityBootPromise = loadSecurityPrefs().finally(() => {
+          securityBootPromise = null;
+        });
+      }
+      return securityBootPromise;
+    },
+
+    resetSecurityState() {
+      lockPinRecord = null;
+      securityLoaded = false;
+      securityBootPromise = null;
+      writeTicketMaskedHint(false, false);
+      set({
+        privacyMasked: false,
+        hasLockPin: false,
+        lockUnlocked: true,
+        unmaskPromptOpen: false,
+      });
     },
 
     /* ───────── 對話框 ───────── */
@@ -3487,6 +3562,11 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     },
   };
 });
+
+(globalThis as Record<symbol, unknown>)[Symbol.for("ns.ticketStore")] = useTicketStore;
+if (typeof window !== "undefined") {
+  void useTicketStore.getState().ensureSecurityPrefsLoaded();
+}
 
 /* 己-2 B5（D-主-418）：視圖一變就記（頁首五格、手機左右滑、跳到某天回清單……每條路都會改到 view，所以在這裡收，不散在各動作裡）；
  * 冷啟動讀回來套之前不寫（prefsApplied），免得初值「清單」把上次的蓋掉 */
