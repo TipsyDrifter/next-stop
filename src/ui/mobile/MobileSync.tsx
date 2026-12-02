@@ -65,6 +65,7 @@ import { NEEDS_PASSPHRASE_TEXT } from "../common/SyncBanner";
 import { RECOVERY_CODE_LEN, formatRecoveryInput } from "../common/RecoveryCodeDialog";
 import { MergeNotices } from "../common/MergeNotices";
 import { PendingOutboxList, PendingOutboxToggle } from "../common/PendingOutboxList";
+import { CloudAccountPanel } from "../common/CloudAccountPanel";
 import { useDataExport } from "../settings/DataExportBlock";
 import { useBackLayer } from "./backStack";
 
@@ -125,8 +126,19 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
 
       <section className="m2-sec" aria-labelledby="m2-sec-sync">
         <h2 id="m2-sec-sync" className="m2-sec-title">
-          同步
+          帳號與雲端同步
         </h2>
+
+        {/* β-3 & β-4：官方秒速帳號同步中心（兩殼同等） */}
+        <CloudAccountPanel shell="mobile" />
+
+        {/* β-4 雙軌無損相容：保留完整既有「自備 Cloudflare R2 空間」入口（已設定時預設展開不斷線） */}
+        <details className="ns-cloud-advanced" open={configured || !!pendingChoice || keyringUnreadable}>
+          <summary>
+            <span>進階：使用自備雲端空間（Cloudflare R2）</span>
+            <span className="m2-note" style={{ margin: 0 }}>{configured ? SYNC_PHASE_LABEL[phase] : "選用"}</span>
+          </summary>
+          <div className="ns-cloud-advanced-body">
 
         {/* ① 狀態 */}
         <div className="m2-block">
@@ -405,6 +417,8 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
             />
           </>
         )}
+          </div>
+        </details>
       </section>
     </div>
   );

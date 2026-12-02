@@ -30,10 +30,30 @@ pub struct R2Config {
     pub secret_access_key: String,
 }
 
+impl R2Config {
+    /// β-1：憑證指紋（SHA-256），供 `SyncState` 常駐複用 `R2Client` 連線池時比對設定是否變更。
+    /// 絕不將憑證明文輸出到 log 或錯誤訊息。
+    pub fn fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for part in [
+            self.endpoint.trim_end_matches('/'),
+            self.bucket.as_str(),
+            self.access_key_id.as_str(),
+            self.secret_access_key.as_str(),
+        ] {
+            h.update((part.len() as u32).to_le_bytes());
+            h.update(part.as_bytes());
+        }
+        h.finalize().into()
+    }
+}
+
 use futures_util::StreamExt;
 use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::path::Path as ObjPath;
-use object_store::{ObjectStore, PutPayload};
+use object_store::{ClientOptions, ObjectStore, PutPayload};
+use std::time::Duration;
 
 /// 客戶端（**不 derive Debug**：`AmazonS3` 的 Debug 會印出 endpoint／bucket，憑證雖不印但沒必要冒險）
 pub struct R2Client {
@@ -42,9 +62,18 @@ pub struct R2Client {
 }
 
 impl R2Client {
-    /// 建 client（不連線；第一次 put／list 才會）
+    /// 建 client（不連線；第一次 put／list 才會，並由 `SyncState` 跨趟常駐複用 TLS／HTTP2 連線池）
     pub fn new(cfg: R2Config) -> Result<Self, String> {
+        let client_opts = ClientOptions::new()
+            .with_allow_http(false)
+            .with_connect_timeout(Duration::from_secs(8))
+            .with_timeout(Duration::from_secs(25))
+            .with_pool_idle_timeout(Duration::from_secs(90))
+            .with_pool_max_idle_per_host(8)
+            .with_http2_keep_alive_interval(Duration::from_secs(30))
+            .with_http2_keep_alive_while_idle();
         let store = AmazonS3Builder::new()
+            .with_client_options(client_opts)
             .with_endpoint(cfg.endpoint.trim_end_matches('/').to_string())
             .with_bucket_name(cfg.bucket.clone())
             // R2 不分區；S3 SigV4 仍要求簽名帶 region，官方指定字面值 "auto"
@@ -53,8 +82,6 @@ impl R2Client {
             .with_secret_access_key(cfg.secret_access_key.clone())
             // R2 的 endpoint 是 `https://<account>.r2.cloudflarestorage.com`，bucket 走路徑段
             .with_virtual_hosted_style_request(false)
-            // 只准 https：憑證與密文都不該裸奔
-            .with_allow_http(false)
             .build()
             .map_err(|e| friendly(&e, "雲端連線設定不正確"))?;
         Ok(Self { cfg, store })
@@ -208,6 +235,23 @@ impl R2Client {
             .map_err(|e| friendly(&e, "刪除雲端同步資料失敗"))
     }
 
+    /// β-1：併發刪除多顆物件（上限 `concurrency`），供背景碎檔合併後安全收尾清理。
+    pub async fn delete_many(&self, keys: &[String], concurrency: usize) -> Result<usize, String> {
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let limit = concurrency.max(1);
+        let mut removed = 0usize;
+        let mut stream = futures_util::stream::iter(keys.iter().cloned())
+            .map(|k| async move { self.delete(&k).await })
+            .buffer_unordered(limit);
+        while let Some(res) = stream.next().await {
+            res?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
     pub fn bucket(&self) -> &str {
         &self.cfg.bucket
     }
@@ -245,6 +289,26 @@ fn friendly(e: &object_store::Error, what: &str) -> String {
 mod tests {
     use super::*;
     use crate::sync::crypto;
+
+    #[test]
+    fn r2_config_fingerprint_tracks_credential_changes() {
+        let base = R2Config {
+            endpoint: "https://acct.r2.cloudflarestorage.com/".into(),
+            bucket: "nextstop".into(),
+            access_key_id: "ak-1".into(),
+            secret_access_key: "sk-1".into(),
+        };
+        let trimmed = R2Config {
+            endpoint: "https://acct.r2.cloudflarestorage.com".into(),
+            ..base.clone()
+        };
+        let diff_sk = R2Config {
+            secret_access_key: "sk-2".into(),
+            ..base.clone()
+        };
+        assert_eq!(base.fingerprint(), trimmed.fingerprint(), "尾斜線不該造成無謂重連");
+        assert_ne!(base.fingerprint(), diff_sk.fingerprint(), "密鑰變動必須立刻讓連線快取失效");
+    }
 
     /// 對**真的** R2 bucket 跑一趟 put → list_after → get → 拆封 → delete。
     ///

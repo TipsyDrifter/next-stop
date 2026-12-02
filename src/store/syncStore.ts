@@ -87,6 +87,16 @@ import {
   mergeToastKey as latestMergeAt,
   mergeToastText,
 } from "../domain/syncMerge";
+import {
+  SYNC_STRIP_DELAY_MS,
+  SYNC_STRIP_OFFLINE_AUTO_HIDE_MS,
+  SYNC_STRIP_SLOW_MS,
+  SYNC_STRIP_UPDATED_MS,
+  isResumeEligible,
+  shouldShowActivityForTrigger,
+  type SyncActivityPhase,
+  type SyncActivityTrigger,
+} from "../domain/syncNotice";
 import { renameResidueKeys, resolveMergeNow, resolveToastParts } from "./syncMergeLabels";
 
 /** 拉取／推送節奏（P4）；去抖秒數見 Plan §6 */
@@ -560,6 +570,14 @@ export interface SyncStore {
    * 它不在 Rust 的任何回傳裡第二次出現，也不寫 log／settings。
    */
   recoveryDisplay: string | null;
+  /** β-1：開機與切回前景「同步感知防重記」微提示階段（idle／pending／syncing／slow_offline／updated） */
+  activityPhase: SyncActivityPhase;
+  /** β-1：本趟拉齊更新了幾顆遠端物件（供「已更新最新紀錄」微提示判斷） */
+  activityUpdatedObjects: number;
+  /** β-1：目前微提示是否因確定離線觸發 */
+  activityOffline: boolean;
+  /** β-1：手動收起微提示條 */
+  dismissActivityStrip: () => void;
 
   /** 啟動鉤子（App.tsx 在 loadSettings 之後叫；可重入）。shell 決定重載哪個畫面與「改用」前拍不拍備份。 */
   boot: (shell: SyncShell) => Promise<void>;
@@ -733,7 +751,101 @@ export function registerMergesOnScreen(): () => void {
  */
 let lastMergeToast: object | null = null;
 
+/** β-1：開機與切回前景「同步感知防重記」微提示計時器與冷卻追蹤（全部於 detachSchedule／收起時清乾淨） */
+let lastCycleCompletedAt = 0;
+let activityDelayTimer: number | null = null;
+let activitySlowTimer: number | null = null;
+let activityHideTimer: number | null = null;
+
+function clearActivityTimers(): void {
+  if (activityDelayTimer !== null) {
+    clearTimeout(activityDelayTimer);
+    activityDelayTimer = null;
+  }
+  if (activitySlowTimer !== null) {
+    clearTimeout(activitySlowTimer);
+    activitySlowTimer = null;
+  }
+  if (activityHideTimer !== null) {
+    clearTimeout(activityHideTimer);
+    activityHideTimer = null;
+  }
+}
+
+function resetActivityStrip(): void {
+  clearActivityTimers();
+  const s = useSyncStore.getState();
+  if (s.activityPhase !== "idle" || s.activityUpdatedObjects !== 0 || s.activityOffline) {
+    useSyncStore.setState({ activityPhase: "idle", activityUpdatedObjects: 0, activityOffline: false });
+  }
+}
+
+function startActivityWatch(trigger: SyncActivityTrigger): boolean {
+  if (!shouldShowActivityForTrigger(trigger)) return false;
+  clearActivityTimers();
+  useSyncStore.setState({ activityPhase: "pending", activityUpdatedObjects: 0, activityOffline: false });
+  activityDelayTimer = window.setTimeout(() => {
+    activityDelayTimer = null;
+    if (useSyncStore.getState().activityPhase === "pending") {
+      useSyncStore.setState({ activityPhase: "syncing" });
+    }
+  }, SYNC_STRIP_DELAY_MS);
+  activitySlowTimer = window.setTimeout(() => {
+    activitySlowTimer = null;
+    const cur = useSyncStore.getState().activityPhase;
+    if (cur === "pending" || cur === "syncing") {
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline });
+    }
+  }, SYNC_STRIP_SLOW_MS);
+  return true;
+}
+
+function finishActivityWatch(watched: boolean, ok: boolean, pulledObjects: number): void {
+  if (!watched) return;
+  clearActivityTimers();
+  const cur = useSyncStore.getState().activityPhase;
+  if (!ok) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline });
+    activityHideTimer = window.setTimeout(() => {
+      activityHideTimer = null;
+      resetActivityStrip();
+    }, SYNC_STRIP_OFFLINE_AUTO_HIDE_MS);
+    return;
+  }
+  // 250ms 內秒速拉齊且沒有把微提示亮出來時：若拉到遠端新紀錄也不必刻意閃動，
+  // 但若微提示已經亮出（syncing / slow_offline）則短暫顯示「已更新最新紀錄」後平滑收起。
+  if (cur === "syncing" || cur === "slow_offline") {
+    if (pulledObjects > 0) {
+      useSyncStore.setState({
+        activityPhase: "updated",
+        activityUpdatedObjects: pulledObjects,
+        activityOffline: false,
+      });
+      activityHideTimer = window.setTimeout(() => {
+        activityHideTimer = null;
+        resetActivityStrip();
+      }, SYNC_STRIP_UPDATED_MS);
+    } else {
+      resetActivityStrip();
+    }
+  } else {
+    resetActivityStrip();
+  }
+}
+
+function showOfflineActivityOnce(): void {
+  clearActivityTimers();
+  useSyncStore.setState({ activityPhase: "slow_offline", activityUpdatedObjects: 0, activityOffline: true });
+  activityHideTimer = window.setTimeout(() => {
+    activityHideTimer = null;
+    resetActivityStrip();
+  }, SYNC_STRIP_OFFLINE_AUTO_HIDE_MS);
+}
+
 function detachSchedule(): void {
+  clearActivityTimers();
   rerun = false;
   if (timer !== null) {
     clearInterval(timer);
@@ -777,7 +889,7 @@ function attachSchedule(): void {
 
   // 前景才動（背景分頁不必每分鐘吵雲端；回到前景那一刻另有 visibilitychange 補一趟）
   timer = window.setInterval(() => {
-    if (document.visibilityState === "visible") void runCycle();
+    if (document.visibilityState === "visible") void runCycle(false, "interval");
   }, SYNC_INTERVAL_MS);
 
   visibilityHandler = () => {
@@ -789,7 +901,8 @@ function attachSchedule(): void {
     if (document.visibilityState === "visible") {
       // 先補一次提示再跑一趟：離線／退避期 runCycle 不跑時，回前景也還是看得到（D-主-16）
       void maybeToastMerges(useSyncStore.getState().status);
-      void runCycle();
+      const trigger: SyncActivityTrigger = isResumeEligible(lastCycleCompletedAt, Date.now()) ? "resume" : "interval";
+      void runCycle(false, trigger);
     }
   };
   document.addEventListener("visibilitychange", visibilityHandler);
@@ -798,14 +911,20 @@ function attachSchedule(): void {
     if (focusTimer !== null) clearTimeout(focusTimer);
     focusTimer = window.setTimeout(() => {
       focusTimer = null;
-      if (document.visibilityState === "visible") void runCycle();
+      if (document.visibilityState === "visible") {
+        const trigger: SyncActivityTrigger = isResumeEligible(lastCycleCompletedAt, Date.now()) ? "resume" : "interval";
+        void runCycle(false, trigger);
+      }
     }, 1500);
   };
   window.addEventListener("focus", focusHandler);
 
   // v1.1.5 修正席（產品評審 B2）：離線那段一趟都不跑；網路回來那一刻補一趟（不必等下一個 60 秒）
   onlineHandler = () => {
-    if (document.visibilityState === "visible") void runCycle();
+    if (document.visibilityState === "visible") {
+      resetActivityStrip();
+      void runCycle(false, "resume");
+    }
   };
   window.addEventListener("online", onlineHandler);
 
@@ -814,7 +933,7 @@ function attachSchedule(): void {
     if (debounceTimer !== null) clearTimeout(debounceTimer);
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null;
-      void runCycle();
+      void runCycle(false, "write");
     }, SYNC_PUSH_DEBOUNCE_MS);
   };
   window.addEventListener(SYNC_WRITE_EVENT, writeHandler);
@@ -830,15 +949,19 @@ function messageOf(e: unknown): string {
  * 跑一趟同步＝**先 push 再 pull**。先推的理由：本機剛改的東西先出去，接著拉回來的遠端物件裡才帶得到
  * 「對方看過我哪一版」（`seen`），衝突判定才不會把單純的落後誤判成併發。
  * `manual`＝主人按了「立即同步」（失敗會 toast；自動節奏失敗只落在狀態列，不打擾）。
+ * `trigger`＝觸發來源（β-1：只有 `boot` 與 `resume` 啟動頁首「同步感知防重記」微提示）。
  */
-async function runCycle(manual = false): Promise<PushReport | PullReport | null> {
+async function runCycle(
+  manual = false,
+  trigger: SyncActivityTrigger = manual ? "manual" : "interval",
+): Promise<PushReport | PullReport | null> {
   const status = useSyncStore.getState().status;
   if (!status || !status.configured) return null;
   // v1.1.5 修正席（產品評審 B2 ①）：作業系統說沒網路＝整趟不跑（不推不拉、不補收尾、`fail_streak` 不加）。
-  // 捷運裡改票不該累積失敗；修改照樣在 outbox 排隊，網路回來由 `online` 事件補一趟。
-  // 只擋 `onLine === false`（確定離線）；true 不代表真的連得上，那種情況交給下面的失敗退避。
+  // β-1：若是在開機或切回前景時確定離線，給出溫和的離線安心微提示後即自動收起。
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     if (manual) useUiStore.getState().showToast({ message: SYNC_OFFLINE_TOAST });
+    else if (status.enabled && shouldShowActivityForTrigger(trigger)) showOfflineActivityOnce();
     return null;
   }
   // 還原收尾（契約 §6 步驟 4）：網路失敗時標記留著，這裡每 60 秒補一次；成功了下一趟就走正常路
@@ -867,16 +990,16 @@ async function runCycle(manual = false): Promise<PushReport | PullReport | null>
 
   inflight = true;
   useSyncStore.setState({ working: true });
+  const watched = startActivityWatch(trigger);
   try {
     const pushed = await syncRepo.push();
     const pulled = await syncRepo.pull();
     cycleRanThisProcess = true;
     lastFailAt = 0;
+    lastCycleCompletedAt = Date.now();
     await refreshStatusInner();
     if (pulled.changed_tables.length > 0) await refreshAfterPull(pulled);
-    // 主線③：兩台撞到的提示由 maybeToastMerges 統一出（pull 後／開機／回前景同一條路；uiStore 的 toast 是單槽，兩句會互蓋）。
-    // 主線④ #81：上面那趟 refreshStatusInner 在 inflight 期間不出 toast，等各線 reload（時刻表在這裡整理）跑完才組句，
-    // 句子才講得到「後來又不在了」。**不 await**：線的名字插槽可能等 `working` 放下（時刻表③ whenTimetableIdle），在這裡等會卡住整趟。
+    finishActivityWatch(watched, true, pulled.objects);
     let manualToast = false;
     if (manual) {
       if (pushed.busy || pulled.busy) {
@@ -887,28 +1010,20 @@ async function runCycle(manual = false): Promise<PushReport | PullReport | null>
         manualToast = true;
       }
     }
-    // 手動那句是主人剛按鈕要的回答，合併提示晚到會把它蓋掉（沒帶鈕，otherActionToastShowing 擋不到）⇒ 這一趟讓它；
-    // 鍵沒記，下一份 status（下一趟、回前景）再提
     if (!manualToast) void maybeToastMerges(useSyncStore.getState().status, true);
-    // v1.1.4（契約 §6 排程）：一趟成功之後順手問引擎「今天拍過雲端快照沒」——引擎判當日、這裡不另起 timer。
-    // 失敗不打擾（背景動作；狀態列的「上次上傳」會停在舊時刻，主人翻雲端備份區就看得到）。
     if (!pushed.busy && !pulled.busy && !pulled.gated) void autoCloudSnapshot();
     return pulled;
   } catch (e) {
     const message = messageOf(e);
     cycleRanThisProcess = true;
     lastFailAt = Date.now();
-    // pull 是「一個物件一個交易」，中途 Err 時前幾顆的遠端 hlc 已經戳進 sync_cells，但 `seedHlc(max_hlc)`
-    // 拿不到回報——忘掉探測快取，下一次寫入會重新 `seedHlc(MAX(hlc))`（v1.1.2 評審 S6）。
     resetSyncTablesProbe();
+    finishActivityWatch(watched, false, 0);
     useSyncStore.setState((s) => ({
       status: s.status ? { ...s.status, last_error: message, phase: "stopped" } : s.status,
     }));
     if (manual) useUiStore.getState().showToast({ message: `同步失敗：${message}` });
-    // v1.1.5（契約 §2.3）：`fail_streak` 是 Rust 記的（`record_error` +1），本機那份 status 沒有它——
-    // 失敗這趟也要重問一次，第 3 趟的橫幅與通知才會準時出現（不等下一個 60 秒）。
     await refreshStatusInner();
-    // pull 是一個物件一個交易：中途失敗前套上的那幾顆也可能留了通知（#81：inflight 期間 refreshStatusInner 不出 toast，這裡補）
     void maybeToastMerges(useSyncStore.getState().status, true);
     return null;
   } finally {
@@ -916,7 +1031,7 @@ async function runCycle(manual = false): Promise<PushReport | PullReport | null>
     useSyncStore.setState({ working: false });
     if (rerun) {
       rerun = false;
-      void runCycle();
+      void runCycle(false, "write");
     }
   }
 }
@@ -1265,6 +1380,13 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
   cloudSnapshots: null,
   cloudError: null,
   recoveryDisplay: null,
+  activityPhase: "idle",
+  activityUpdatedObjects: 0,
+  activityOffline: false,
+
+  dismissActivityStrip() {
+    resetActivityStrip();
+  },
 
   async boot(nextShell) {
     shell = nextShell;
@@ -1292,8 +1414,8 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
     }
     attachSchedule();
     // 收尾那一趟已經自己推（renewed）或自己起跑一趟（resumed），這裡再 `runCycle()` 只會撞成 `rerun`＝
-    // 白跑一次 push＋pull（冪等但多兩趟網路）。沒有還原要收時才由 boot 起跑開機那一趟。
-    if (!finishing) void runCycle();
+    // 白跑一次 push＋pull（冪等但多兩趟網路）。沒有還原要收時才由 boot 起跑開機那一趟（帶 "boot" 觸發感知微提示）。
+    if (!finishing) void runCycle(false, "boot");
     // v1.1.5 修正席（產品評審 B1）：已加入但從沒問過通知權限（v1.1.4 原地升級）⇒ 開機問這一次。
     // 不 await：Android 的系統詢問要等主人答，不該擋住開機那一趟同步。
     void askNotificationIfNeeded(get().status);

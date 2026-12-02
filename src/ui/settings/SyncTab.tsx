@@ -66,6 +66,7 @@ import { NEEDS_PASSPHRASE_TEXT } from "../common/SyncBanner";
 import { RECOVERY_CODE_LEN, formatRecoveryInput } from "../common/RecoveryCodeDialog";
 import { MergeNotices } from "../common/MergeNotices";
 import { PendingOutboxList, PendingOutboxToggle } from "../common/PendingOutboxList";
+import { CloudAccountPanel } from "../common/CloudAccountPanel";
 import "./settings.css";
 
 export function SyncTab() {
@@ -115,6 +116,16 @@ export function SyncTab() {
 
   return (
     <div className="ns-sync">
+      {/* β-3 & β-4：官方秒速帳號同步中心（Email / Google / Apple ＋ 100MB 配額 ＋ 合規刪帳） */}
+      <CloudAccountPanel shell="desktop" />
+
+      {/* β-4 雙軌無損相容：保留完整既有「自備 Cloudflare R2 空間」入口（舊設定已啟用時預設展開不斷線） */}
+      <details className="ns-cloud-advanced" open={configured || !!pendingChoice || keyringUnreadable}>
+        <summary>
+          <span>進階：使用自備雲端空間（Cloudflare R2）</span>
+          <span className="ns-note">{configured ? SYNC_PHASE_LABEL[phase] : "選用"}</span>
+        </summary>
+        <div className="ns-cloud-advanced-body">
       {bridgeError && (
         <p className="ns-note is-fail" role="alert">
           讀不到同步狀態——此版本尚未支援同步功能（{bridgeError}）。</p>
@@ -281,6 +292,8 @@ export function SyncTab() {
           onDecode={decodePairingCode}
         />
       )}
+        </div>
+      </details>
     </div>
   );
 }

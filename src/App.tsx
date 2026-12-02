@@ -57,6 +57,7 @@ import { useNodeStore } from "./store/nodeStore";
 import { useUiStore } from "./store/uiStore";
 import { useBackupStore, BACKUP_FAIL_BANNER_STREAK } from "./store/backupStore";
 import { useSyncStore } from "./store/syncStore";
+import { useCloudAccountStore } from "./store/cloudAccountStore";
 import { useDepotStore } from "./store/depotStore";
 import { startStarterSeed } from "./store/starterSeed";
 import { StampNotifier } from "./ui/depot/StampNotifier";
@@ -86,6 +87,7 @@ import { HotkeyGuide } from "./ui/shell/HotkeyGuide";
 import { Toast } from "./ui/common/Toast";
 import { ContextMenuHost } from "./ui/common/contextMenu";
 import { SyncBanner } from "./ui/common/SyncBanner";
+import { SyncActivityStrip } from "./ui/common/SyncActivityStrip";
 import { RecoveryCodeDialog } from "./ui/common/RecoveryCodeDialog";
 import { useShell } from "./ui/mobile/useShell";
 import { startReminders, stopReminders } from "./ui/reminders/reminderRuntime";
@@ -311,11 +313,13 @@ export default function App() {
         useDepotStore.getState().boot();
         // ⑨ 提醒的排程（兩殼；要讀日界線，排在 loadSettings 之後）
         startReminders(initialShell);
+        useCloudAccountStore.getState().startRealtime();
         return useSyncStore.getState().boot(initialShell);
       });
     void loadSidebar();
     return () => {
       stopSeed?.();
+      useCloudAccountStore.getState().stopRealtime();
       useSyncStore.getState().stop();
       useDepotStore.getState().stop();
       stopReminders();
@@ -358,6 +362,7 @@ export default function App() {
                 {error && <div className="px-8 pt-3 text-sm text-late">⚠ {error}</div>}
                 <BackupBanner />
                 <SyncBanner shell="desktop" />
+                <SyncActivityStrip shell="desktop" />
                 {DEV_FLAGS.gallery ? <Suspense fallback={null}><Gallery /></Suspense> : <View />}
                 <MoodStage background={!today} />
                 {/* 完成卡留在桌機樹：它是 `absolute bottom-6`、定位脈絡就是這顆 <main>，

@@ -87,17 +87,31 @@ pub const OPLOG_VERSION: u32 = 1;
 /// 一個物件最多帶幾筆 op（契約 §7.4）。太大就分多個物件，失敗重推的成本才有上限。
 pub const PUSH_BATCH: i64 = 2000;
 
+/// β-1：去瀑布化併發上限（對應 R2Client `pool_max_idle_per_host = 8`）
+const SYNC_LIST_CONCURRENCY: usize = 8;
+const SYNC_GET_CONCURRENCY: usize = 8;
+/// β-1：完整檢查 `KEY`/`RECOVERY`/`EPOCH.bin` 的快取週期（24 小時）；日常開機只與目錄列表併發校驗 `SALT`。
+const BUCKET_META_FULL_REVERIFY_SECS: i64 = 24 * 60 * 60;
+/// β-1：本機過碎歷史小變更包背景整理門檻（保守零遺失：只整理自己目錄、保留尾端最新 4 顆）
+const COMPACT_MIN_FILES: usize = 24;
+const COMPACT_KEEP_TAIL: usize = 4;
+const COMPACT_MAX_BATCH: usize = 20;
+const COMPACT_MAX_FILE_BYTES: u64 = 64 * 1024;
+
 // settings 同步白名單搬到同步表登記表（並行地基 A-1）：生產碼一律 `Registry::production().settings_keys()`。
 // 這裡只留一個**測試專用**別名給凍結的 G0 金樣（`foundation_golden.rs` 的 T-甲1 以這個名字斷言），
 // 指向 `tables::core::SETTINGS_KEYS`，不是第二份真相。
 #[cfg(test)]
 pub(crate) const SYNC_SETTINGS_KEYS: &[&str] = super::tables::core::SETTINGS_KEYS;
 
+use futures_util::future::{join3, join4};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sqlx::{Pool, Row, Sqlite};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 use super::credstore::{self, SyncCredentials};
@@ -414,6 +428,10 @@ pub struct Runtime {
     /// 為什麼記紀元而不是一個 bool：換紀元（還原／改用那份／換鑰匙）之後舊紀元才真的變成垃圾，
     /// 那時要再掃一次；記 bool 就得等主人重開 App。
     pub swept_epoch: Option<String>,
+    /// β-1：跨趟常駐複用的 `R2Client`（TLS／HTTP2 連線池常駐，依憑證指紋驗證；不留明文憑證）
+    pub cached_client: Option<([u8; 32], Arc<R2Client>)>,
+    /// β-1：這個進程已經對哪個紀元跑過本機歷史碎檔整理（每進程每紀元最多一次）
+    pub compacted_epoch: Option<String>,
 }
 
 impl SyncState {
@@ -436,10 +454,31 @@ impl SyncState {
     /// 工程評審 S-9：`reset_local`／`join` 清的是 `sync_meta`，**進程旗標不會跟著清**。
     /// 不清的話重新加入之後 `ensure_bucket_meta` 會直接短路——新血統的 SALT 比對、`key_sealed`、
     /// 舊紀元的 `EPOCH.bin` 補寫全部要等主人重開 App 才會做。
+    /// β-1：一併清掉常駐 `R2Client` 快取與碎檔整理佔位，確保憑證或紀元變更立即生效。
     fn clear_bucket_meta_done(&self) {
         if let Ok(mut r) = self.inner.lock() {
             r.bucket_meta_checked = false;
+            r.cached_client = None;
+            r.compacted_epoch = None;
         }
+    }
+    /// β-1：常駐複用 `R2Client` 連線池；憑證指紋一致就直接回傳既有 `Arc<R2Client>`，
+    /// 省下每次 push／pull 重做 DNS 解析與 TLS 握手。鎖內不跨 await。
+    pub(crate) fn cached_client(&self, creds: &SyncCredentials) -> Result<Arc<R2Client>, String> {
+        let cfg = r2_config_of(creds);
+        let fp = cfg.fingerprint();
+        if let Ok(r) = self.inner.lock() {
+            if let Some((cached_fp, ref client)) = r.cached_client {
+                if cached_fp == fp {
+                    return Ok(Arc::clone(client));
+                }
+            }
+        }
+        let fresh = Arc::new(R2Client::new(cfg)?);
+        if let Ok(mut r) = self.inner.lock() {
+            r.cached_client = Some((fp, Arc::clone(&fresh)));
+        }
+        Ok(fresh)
     }
     /// v1.1.4 §4.5：這個紀元還沒掃過就佔位（回 true＝這趟由我掃）。鎖內不跨 await。
     fn claim_sweep(&self, epoch: &str) -> bool {
@@ -459,6 +498,25 @@ impl SyncState {
     fn release_sweep(&self) {
         if let Ok(mut r) = self.inner.lock() {
             r.swept_epoch = None;
+        }
+    }
+    /// β-1：這個紀元還沒跑過背景碎檔整理就佔位（每進程每紀元最多一次）。
+    fn claim_compact(&self, epoch: &str) -> bool {
+        match self.inner.lock() {
+            Ok(mut r) => {
+                if r.compacted_epoch.as_deref() == Some(epoch) {
+                    false
+                } else {
+                    r.compacted_epoch = Some(epoch.to_string());
+                    true
+                }
+            }
+            Err(_) => false,
+        }
+    }
+    fn release_compact(&self) {
+        if let Ok(mut r) = self.inner.lock() {
+            r.compacted_epoch = None;
         }
     }
 }
@@ -1691,6 +1749,15 @@ pub async fn push(app: &AppHandle) -> Result<PushReport, String> {
     }
 }
 
+/// β-1：檢查 `sync_outbox` 是否有待上傳的 op（1 次極快本地主鍵查表，讓日常開機空推 0 網路請求秒返）
+async fn has_pending_outbox(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    let row = sqlx::query("SELECT 1 FROM sync_outbox LIMIT 1")
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+    Ok(row.is_some())
+}
+
 async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, String> {
     let empty = PushReport {
         pushed_ops: 0,
@@ -1718,6 +1785,15 @@ async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, 
     if meta.get("pending_epoch").is_some_and(|e| !e.is_empty()) {
         return Ok(empty);
     }
+
+    // β-1（去瀑布化）：沒有 `join_pending`、且本地 `sync_outbox` 全空時，直接 0 網路秒回！
+    // 緊接著同一趟 `runCycle` 會呼叫 `pull`，由 `pull_inner` 單波併發完成血統與紀元檢查，
+    // 省下開機空推浪費的冷連線與 6 次串行跨海請求。
+    let has_join_pending = meta.get("join_pending").is_some_and(|v| !v.is_empty());
+    if !has_join_pending && !has_pending_outbox(pool).await? {
+        return Ok(empty);
+    }
+
     let epoch = meta
         .get("epoch")
         .cloned()
@@ -1732,25 +1808,44 @@ async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, 
     let key = crypto::key_from_b64(&creds.data_key_b64)?;
     let root = creds.root.clone();
     guard_sandbox_root(app, &root)?; // 工程評審 B-3：鑰匙圈裡已經是 `v1` 的沙盒也要擋住
-    let client = client_of(&creds)?;
+    let client = cached_client_of(app, &creds)?;
 
-    // v1.1.3 §4.7／§7 ④⑥：桶裡的血統標記（`<root>/SALT`）與目前紀元的 `EPOCH.bin` 缺就補；
-    // SALT 與這台不同＝血統被別的密語重建過 ⇒ `locked='salt'`（鍵違い），停在這裡等主人重新加入。
-    if ensure_bucket_meta(app, pool, &client, &creds, &epoch, &device_id).await? {
+    // β-1（去瀑布化）：把「血統檢查 + 頂層紀元列舉 + 目前紀元標記存活檢查」三路單波併發，
+    // 從 6 趟串行請求縮成 1 個 RTT（同時保留評審 B2 與 S-11 的所有安全保證）。
+    let root_prefix = format!("{root}/");
+    let marker_key = epoch_marker_key(&root, &epoch);
+    let can_scan_epoch = epoch.parse::<u64>().is_ok();
+    let (meta_res, root_dirs_res, marker_res) = join3(
+        ensure_bucket_meta(app, pool, &client, &creds, &epoch, &device_id),
+        async {
+            if can_scan_epoch {
+                client.list_prefixes(&root_prefix).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        },
+        async {
+            if has_join_pending {
+                Ok(None)
+            } else {
+                client.get_opt(&marker_key).await
+            }
+        },
+    )
+    .await;
+
+    // v1.1.3 §4.7／§7 ④⑥：SALT 不同＝鍵違い，停在這裡等主人重新加入。
+    if meta_res? {
         return Ok(empty);
     }
 
-    // 評審 B2：紀元偵測以前只在 pull 做，而一趟同步是**先 push 再 pull**。
-    // 時序：桌機還原 → 開新紀元；手機下一趟先把這段期間蓋的章 push 進**舊紀元**（成功、outbox 清空），
-    // pull 才偵測到新紀元 ⇒ `adopt_epoch` 匯出的孤兒 JSON 是空的。那些章正本永遠 list 不到，
-    // 檔案也沒有——D-1.1-4「未同步修改先存本機 JSON」在這個窗口（還原到手機下次前景，可能數小時）
-    // 完全失守，而且零痕跡。所以副本推之前先看一眼雲端有沒有更新的紀元（一次 Class B list）。
-    // v1.1.3 §5.6：**所有裝置都偵測**（沒有 replica 限定了），判準是「拆得開即承認」。
+    // 評審 B2 / v1.1.3 §5.6：推之前先確認雲端有沒有更新的紀元（複用剛才併發列回的 root_dirs）。
+    let root_dirs = root_dirs_res?;
     if record_epoch_scan(
         pool,
         &client,
         &root,
-        scan_new_epoch(&client, &key, &root, &epoch).await?,
+        scan_new_epoch_with_dirs(&client, &key, &root, &epoch, root_dirs).await?,
     )
     .await?
     {
@@ -1760,17 +1855,9 @@ async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, 
 
     // 工程評審 B-2：上一次加入做到一半就斷了（鑰匙圈已存、`joined=1`、outbox 已清、**快照沒做**）。
     // 補做的順序是硬的：**先完整拉取 → 再補戳格子 → 最後快照**。
-    //   * 拉取要完整：快照在「拉到一半」時做，本機的舊墓碑會以舊戳推出去被對方套用，
-    //     而這台又被對方的新值復活 ⇒ 兩邊永久分歧。
-    //   * 補戳要在快照之前：沒有格子的列在合併時會被遠端無條件蓋掉。
-    if meta.get("join_pending").is_some_and(|v| !v.is_empty()) {
+    if has_join_pending {
         let st_ref = app.try_state::<SyncState>();
-        // 主線③：重播的部分由 `replay_until_prepare` 存下來的界線擋掉；界線之外（沒被閘住那幾台的日常新物件）
-        // 是真的新事件——以前這裡傳 false，信号待ち卡住的那段期間（可能好幾天）每 60 秒先被這條路吃掉游標，
-        // 之後的 `pull_inner` 就拿不到，真通知全丟。
         let pulled = pull_core(pool, &client, &key, &root, &epoch, &device_id, st_ref.as_deref(), true).await?;
-        // 信号待ち（對方的 schema 比較新）＝這一趟**沒有拉完整**。旗標留著，等主人更新那一台之後再補做；
-        // 在這裡快照會把「只拉了一半」的狀態當成完整基準推出去。
         if pulled.gated {
             return Ok(empty);
         }
@@ -1785,17 +1872,13 @@ async fn push_inner(app: &AppHandle, pool: &Pool<Sqlite>) -> Result<PushReport, 
     }
 
     // v1.1.4 修正席（工程評審 S-11）：推之前先確認**這個紀元還在**。
-    // 輪替步驟 6 會把舊紀元整顆刪掉；在那之後、這台掃到 E2 之前的那一小段窗口裡，
-    // 這台會把物件 PUT 進一個已經不存在的目錄（R2 會默默把目錄建回來，掃地工下次再刪），
-    // 而本機的 outbox 已經清空＝它以為送出去了，其實沒有人會讀到。停手比較誠實：
-    // 下一趟 pull 的紀元偵測會把它帶進鍵違い，出路是重新加入並「兩邊都保留」。
-    // 代價＝每趟 push 多一次 Class B GET（只在真的有東西要推時）。
-    if client
-        .get_opt(&epoch_marker_key(&root, &epoch))
-        .await?
-        .is_none()
-    {
-        eprintln!("[sync:push] 目前紀元的標記不在了，這趟不推：{}", epoch_marker_key(&root, &epoch));
+    let marker_exists = if has_join_pending {
+        client.get_opt(&marker_key).await?.is_some()
+    } else {
+        marker_res?.is_some()
+    };
+    if !marker_exists {
+        eprintln!("[sync:push] 目前紀元的標記不在了，這趟不推：{marker_key}");
         return Ok(empty);
     }
 
@@ -2053,20 +2136,42 @@ async fn pull_inner(app: &AppHandle, pool: &Pool<Sqlite>, st: &SyncState) -> Res
     let key = crypto::key_from_b64(&creds.data_key_b64)?;
     let root = creds.root.clone();
     guard_sandbox_root(app, &root)?; // 工程評審 B-3
-    let client = client_of(&creds)?;
+    let client = cached_client_of(app, &creds)?;
 
-    // ① v1.1.3 §4.7／§7 ④⑥：桶裡的 SALT／EPOCH.bin 缺就補；SALT 不同＝鍵違い，停在這裡。
-    if ensure_bucket_meta(app, pool, &client, &creds, &epoch, &me).await? {
+    // β-1（去瀑布化）：開機與日常拉取的前置三步——
+    // ① 血統／固定憑證檢查（`ensure_bucket_meta`，日常開機快路徑僅 1 次 SALT）
+    // ② 頂層紀元列舉（`LIST <root>/` 供 `scan_new_epoch_with_dirs` 複用）
+    // ③ 本紀元裝置目錄列舉（`LIST <root>/<epoch>/` 供 `pull_core_with_dirs` 複用）
+    // 全部單波併發發出，把原本 6～7 次串行跨海 RTT 壓縮成 1 個 RTT！
+    let root_prefix = format!("{root}/");
+    let epoch_prefix = format!("{root}/{epoch}/");
+    let can_scan_epoch = epoch.parse::<u64>().is_ok();
+    let (meta_res, root_dirs_res, epoch_dirs_res) = join3(
+        ensure_bucket_meta(app, pool, &client, &creds, &epoch, &me),
+        async {
+            if can_scan_epoch {
+                client.list_prefixes(&root_prefix).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        },
+        client.list_prefixes(&epoch_prefix),
+    )
+    .await;
+
+    // ① v1.1.3 §4.7／§7 ④⑥：桶裡的 SALT 不同＝鍵違い，停在這裡。
+    if meta_res? {
         return Ok(empty);
     }
 
     // ② 紀元偵測（契約 §5.6，**所有裝置都做**、拆得開即承認）。偵測到就不再拉舊紀元的東西，
     //    等主人在改正待ち按「改用那份」。
+    let root_dirs = root_dirs_res?;
     if record_epoch_scan(
         pool,
         &client,
         &root,
-        scan_new_epoch(&client, &key, &root, &epoch).await?,
+        scan_new_epoch_with_dirs(&client, &key, &root, &epoch, root_dirs).await?,
     )
     .await?
     {
@@ -2076,7 +2181,19 @@ async fn pull_inner(app: &AppHandle, pool: &Pool<Sqlite>, st: &SyncState) -> Res
     }
 
     // 主線③：只有這一條（日常 pull）才把通知落進 sync_meta（persist_notices=true）
-    let report = pull_core(pool, &client, &key, &root, &epoch, &me, Some(st), true).await?;
+    let epoch_dirs = epoch_dirs_res?;
+    let report = pull_core_with_dirs(
+        pool,
+        &client,
+        &key,
+        &root,
+        &epoch,
+        &me,
+        Some(st),
+        true,
+        Some(epoch_dirs),
+    )
+    .await?;
 
     if report.objects > 0 {
         record_success(pool).await?;
@@ -2084,36 +2201,31 @@ async fn pull_inner(app: &AppHandle, pool: &Pool<Sqlite>, st: &SyncState) -> Res
         clear_error(pool).await?;
     }
 
-    // ③ v1.1.4（契約 §4.5）掃地工：拉成功、而且這台真的在 running（沒有改正待ち／鍵違い／加入沒做完）
-    //    ⇒ 順手把「比目前紀元小、且不在最近兩個」的舊紀元整顆刪掉。**每個進程每個紀元一次**。
-    //
-    //    為什麼掛在 pull 尾巴而不是另起排程：這裡是唯一「已經確定自己看得到目前紀元、而且沒有待處理狀態」
-    //    的地方；別的裝置若還停在舊紀元（改正待ち），它 adopt 時只拉**最新**紀元，被刪的那些它本來就不讀。
-    //    為什麼 `!gated`：信号待ち代表別台的 schema 比我新——那是「我該更新」，不是「我該掃別人的地」。
+    // ③ v1.1.4（契約 §4.5）掃地工 ＋ β-1 安全背景碎檔整理（各每進程每紀元最多一次）
     if !report.gated {
         let m = meta_all(pool).await?;
         let idle = !m.contains_key("pending_epoch")
             && m.get("locked").is_none_or(|v| v.is_empty())
             && m.get("join_pending").is_none_or(|v| v.is_empty());
         if idle && st.claim_sweep(&epoch) {
-            // B2-5（D-主-123）：目前紀元是換鑰匙開的（有 ROTATED 旗標）而且旗標已經放了超過時效
-            // ⇒ 換鑰匙那台多半死在步驟 6 之前，K1 加密的舊紀元會一直留在桶裡（拿到舊密語的人仍讀得到）。
-            // 這台替它收尾，用輪替自己的 `keep=1`。能跑到這裡＝我拆得開這個紀元＝手上是 K2＝輪替已過提交點。
-            // 未逾時就照常 keep=2：那台可能還在跑步驟 5、6；就算搶著掃也無害（掃地冪等、只刪 < 目前紀元）。
-            // 使用者 2026-10-26 ☎4 拍板「真撤銷優先於多留一份舊備份」（安全快照在 `snapshots/`，不受影響）。
             let keep = match client.get_opt(&rotated_flag_key(&root, &epoch)).await {
                 Ok(Some(flag)) if rotation_flag_stale(&parse_rotated_flag(&flag), chrono::Utc::now()) => 1,
                 Ok(_) => SWEEP_KEEP_DEFAULT,
                 Err(e) => {
-                    // 讀旗標失敗＝當成沒旗標（保守：多留一份，下個進程再看）
                     eprintln!("[sync:sweep] rotated flag: {e}");
                     SWEEP_KEEP_DEFAULT
                 }
             };
             if let Err(e) = sweep_old_epochs(&client, &root, &epoch, keep).await {
-                // 失敗只 log、不影響這趟 pull 的回報（契約 §4.5）
                 eprintln!("[sync:sweep] {e}");
                 st.release_sweep();
+            }
+        }
+        // β-1：背景整理合併過碎的本機歷史小變更包（只整理自己目錄、保留最新 4 顆、先 PUT 新合併檔再刪舊檔，失敗完全不影響同步）
+        if idle && st.claim_compact(&epoch) {
+            if let Err(e) = compact_self_oplogs(&client, &key, &root, &epoch, &me).await {
+                eprintln!("[sync:compact] {e}");
+                st.release_compact();
             }
         }
     }
@@ -2122,13 +2234,6 @@ async fn pull_inner(app: &AppHandle, pool: &Pool<Sqlite>, st: &SyncState) -> Res
 
 /// pull 的核心（契約 §4.7）：`pull_inner` 去掉「讀鑰匙圈／enabled／閘門／紀元偵測」之後的那一段，
 /// 讓 `sync_join` 在同一趟裡直接拉全量（它已經握著憑證與資料鑰匙，也不該再被 `enabled` 擋住）。
-///
-/// `st` 為 None＝呼叫端自己管信号待ち（join 期間 UI 還在等回覆，`report.gated` 會照實回報）。
-///
-/// 主線③ `persist_notices`：`pull_inner`（日常 pull）與 `join_pending` 補做傳 true＝每顆物件套完後把「兩台撞到」的通知
-/// 落進 `sync_meta.merge_notices`；`sync_join` 的全量拉取是整個目錄重播，傳 false、不落清單。
-/// 無論 true／false，落在「重播界線」內的物件（游標為空的裝置從頭重播的那一段，含被中斷後接著跑的；
-/// 見 `replay_until_prepare`）產生的通知一律丟棄（契約 §0-1 第 19 條）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn pull_core(
     pool: &Pool<Sqlite>,
@@ -2139,6 +2244,22 @@ pub(crate) async fn pull_core(
     me: &str,
     st: Option<&SyncState>,
     persist_notices: bool,
+) -> Result<PullReport, String> {
+    pull_core_with_dirs(pool, client, key, root, epoch, me, st, persist_notices, None).await
+}
+
+/// β-1：支援複用 `pull_inner` 預先併發拉回的 `epoch_dirs`，並將多裝置 `list_after` 與多物件 `get` 全面併發化。
+#[allow(clippy::too_many_arguments)]
+async fn pull_core_with_dirs(
+    pool: &Pool<Sqlite>,
+    client: &R2Client,
+    key: &[u8; crypto::KEY_LEN],
+    root: &str,
+    epoch: &str,
+    me: &str,
+    st: Option<&SyncState>,
+    persist_notices: bool,
+    prefetched_dirs: Option<Vec<String>>,
 ) -> Result<PullReport, String> {
     let mut report = PullReport {
         objects: 0,
@@ -2154,13 +2275,11 @@ pub(crate) async fn pull_core(
     };
     let meta = meta_all(pool).await?;
 
-    // ③ 裝置發現（契約 §2.2）：這個紀元底下有哪些 device 目錄。
-    // `EPOCH.bin` 是直接放在該層的**物件**，不會混進 common prefixes。
-    let dirs = client.list_prefixes(&format!("{root}/{epoch}/")).await?;
-    // 主人真機 2026-09-20「重設後再配對，這台自己蓋過的章／改過的票不見了」：以前把自己的目錄跳過
-    // （`*d != me`），理由是「自己推的自己早就有」——但清空後就沒有了，而另一台收進來的只是格子、
-    // 不會再替這台重播一次。所以自己的目錄也要拉；平常不重複下載靠 push 成功時把
-    // `last_pull_key:<me>` 推到剛推的那把 key（見 push_loop）。
+    // ③ 裝置發現（契約 §2.2）：複用預先拉回的目錄清單（省一次跨海 LIST）
+    let dirs = match prefetched_dirs {
+        Some(d) => d,
+        None => client.list_prefixes(&format!("{root}/{epoch}/")).await?,
+    };
     let mut devices: Vec<String> = dirs
         .iter()
         .filter_map(|p| p.rsplit('/').next())
@@ -2170,25 +2289,31 @@ pub(crate) async fn pull_core(
     devices.sort();
     devices.dedup();
 
-    // 主人真機 2026-09-20 第二回合：自己的目錄拉回來了，票還是不見——因為以前是「一台一台輪流套」，
-    // 手機（2d7c…）排在桌機（edcf…）前面：手機 18:03:26 蓋章的那一筆先到，票卻要等桌機 18:03:10 的
-    // 建立指令才存在 ⇒ 蓋章被當孤兒跳過；接著桌機 18:03:31 的刪除照套，「編輯勝刪除」根本沒機會發生。
-    // 改成**所有裝置的物件先收齊，依檔名（推送戳記）全域排序再套**——因果順序才對得上。
-    // 游標與 seen 仍在 apply_object 的交易裡逐物件推進，與順序無關。
-    let mut dev_lists: Vec<(String, Vec<String>)> = Vec::new();
-    for dev in &devices {
-        let cursor = meta
-            .get(&format!("last_pull_key:{dev}"))
-            .cloned()
-            .unwrap_or_default();
-        let keys = client
-            .list_after(&format!("{root}/{epoch}/{dev}/"), &cursor)
-            .await?;
-        dev_lists.push((dev.clone(), keys));
+    // β-1（去瀑布化）：多裝置目錄增量 `list_after` 全面併發查詢（上限 8），消滅逐台排隊延遲！
+    let list_tasks: Vec<(String, String, String)> = devices
+        .iter()
+        .map(|dev| {
+            let cursor = meta
+                .get(&format!("last_pull_key:{dev}"))
+                .cloned()
+                .unwrap_or_default();
+            let prefix = format!("{root}/{epoch}/{dev}/");
+            (dev.clone(), prefix, cursor)
+        })
+        .collect();
+    let mut dev_lists: Vec<(String, Vec<String>)> = Vec::with_capacity(list_tasks.len());
+    let mut list_stream = stream::iter(list_tasks)
+        .map(|(dev, prefix, cursor)| async move {
+            let keys = client.list_after(&prefix, &cursor).await?;
+            Ok::<_, String>((dev, keys))
+        })
+        .buffer_unordered(SYNC_LIST_CONCURRENCY);
+    while let Some(res) = list_stream.next().await {
+        dev_lists.push(res?);
     }
+    dev_lists.sort_by(|a, b| a.0.cmp(&b.0));
+
     // 主線③：游標為空的裝置＝這台從頭重播它的目錄，歷史併發會被重判一次——那些通知不落清單。
-    // 「重播到哪」要先存進 sync_meta（`replay_until_prepare`）：重播被中斷後，下一趟游標已非空，
-    // 只看游標會把剩下的歷史物件當成新事件。
     let mut replay_until = replay_until_prepare(pool, &meta, &dev_lists).await?;
     let mut queue: Vec<(String, String)> = Vec::new(); // (device, object_key)
     for (dev, keys) in dev_lists {
@@ -2205,20 +2330,24 @@ pub(crate) async fn pull_core(
     let mut tables: BTreeSet<String> = BTreeSet::new();
     let mut gated_devices: BTreeSet<String> = BTreeSet::new();
     let now_ms = hlc::now_ms();
-    for (dev, object_key) in queue {
+
+    // β-1（去瀑布化）：變更檔改為 `buffered(8)` 流水線併發下載——同時最多 8 顆在飛，
+    // 且嚴格維持原本全域時間戳排序逐顆解密與 `apply_and_settle`（零破壞因果序與 signal_gate 語義）。
+    let mut fetch_stream = stream::iter(queue)
+        .map(|(dev, object_key)| async move {
+            let res = client.get(&object_key).await;
+            (dev, object_key, res)
+        })
+        .buffered(SYNC_GET_CONCURRENCY);
+
+    while let Some((dev, object_key, blob_res)) = fetch_stream.next().await {
         // 信号待ち只擋**那一台**之後的物件，其他裝置照套
         if gated_devices.contains(&dev) {
             continue;
         }
-        let blob = client.get(&object_key).await?;
+        let blob = blob_res?;
         let plain = crypto::open(key, &object_key, &blob)?;
 
-        // 信号待ち：只有**對方比較新**才停在這裡、**不推進游標**，等這台更新到同一版再繼續。
-        // 評審 S1：以前是 `!=`，於是 0005 上線後、R2 上還沒被拉走的 schema 4 舊物件，
-        // 對已升級的那台永遠是信号待ち，唯一出口是重配對。白名單 apply 本來就前向相容
-        // （未知欄整欄丟、缺欄吃 DEFAULT），舊物件照套才對。
-        // 評審 S7：閘門排在**完整解析之前**——較新版本若真的改了 `ops` 的形狀，整包解析會先失敗，
-        // 閘門就永遠到不了（見 `OplogHead` 的註解）。
         let head: OplogHead = serde_json::from_slice(&plain).map_err(|_| UNREADABLE_OBJECT.to_string())?;
         if head_blocks(&head) {
             if let Some(st) = st {
@@ -2240,9 +2369,6 @@ pub(crate) async fn pull_core(
         report.skipped_missing += outcome.skipped_missing;
         report.conflicts += outcome.conflicts;
         tables.extend(outcome.changed);
-        // §5：把這趟收到的最大 hlc 回報給 TS 當種子（時鐘偏差防護）
-        // B2-6（D-主-126）：超前本機時鐘 24h 以上的不回報——op 上面已經照套（不掉資料），
-        // 只是不讓一台飛到未來的時鐘經由 TS `seedHlc` 把全家拖過去。
         if hlc::within_drift(&obj.hlc_to, now_ms, hlc::MAX_DRIFT_MS)
             && report.max_hlc.as_deref().unwrap_or("") < obj.hlc_to.as_str()
         {
@@ -2411,10 +2537,24 @@ pub(crate) async fn scan_new_epoch(
     root: &str,
     my_epoch: &str,
 ) -> Result<EpochScan, String> {
+    scan_new_epoch_with_dirs(client, key, root, my_epoch, None).await
+}
+
+/// β-1：支援複用 `push_inner`／`pull_inner` 單波併發拉回的 `root/` 頂層目錄清單，免重打一次 `LIST`。
+async fn scan_new_epoch_with_dirs(
+    client: &R2Client,
+    key: &[u8; crypto::KEY_LEN],
+    root: &str,
+    my_epoch: &str,
+    prefetched_dirs: Option<Vec<String>>,
+) -> Result<EpochScan, String> {
     if my_epoch.parse::<u64>().is_err() {
         return Ok(EpochScan::None);
     }
-    let dirs = client.list_prefixes(&format!("{root}/")).await?;
+    let dirs = match prefetched_dirs {
+        Some(d) => d,
+        None => client.list_prefixes(&format!("{root}/")).await?,
+    };
     // 由大到小：承認最大的那一個（後做的為準）
     let newer = newer_epochs_of(dirs.iter().map(String::as_str), my_epoch);
 
@@ -4056,14 +4196,28 @@ fn stamp_of_object_key(object_key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 憑證 → R2 client（四欄都要 clone，`R2Config` 是 by-value）
-pub(crate) fn client_of(creds: &SyncCredentials) -> Result<R2Client, String> {
-    R2Client::new(R2Config {
+/// 憑證 → R2Config（四欄都要 clone，`R2Config` 是 by-value）
+fn r2_config_of(creds: &SyncCredentials) -> R2Config {
+    R2Config {
         endpoint: creds.endpoint.clone(),
         bucket: creds.bucket.clone(),
         access_key_id: creds.access_key_id.clone(),
         secret_access_key: creds.secret_access_key.clone(),
-    })
+    }
+}
+
+/// 憑證 → R2 client（單次建立；常規同步請走 `cached_client_of` 複用常駐 TLS 連線池）
+pub(crate) fn client_of(creds: &SyncCredentials) -> Result<R2Client, String> {
+    R2Client::new(r2_config_of(creds))
+}
+
+/// β-1：優先從 `SyncState` 取常駐複用的 `Arc<R2Client>`，免去每趟重建冷連線與 TLS 握手。
+pub(crate) fn cached_client_of(app: &AppHandle, creds: &SyncCredentials) -> Result<Arc<R2Client>, String> {
+    if let Some(st) = app.try_state::<SyncState>() {
+        st.cached_client(creds)
+    } else {
+        Ok(Arc::new(client_of(creds)?))
+    }
 }
 
 /// argon2id 是 CPU 密集的同步工作（19 MiB／數百 ms），直接跑在 tokio worker 上會卡住整個 runtime
@@ -4242,6 +4396,21 @@ pub(crate) async fn local_alive_count_with(reg: &Registry, pool: &Pool<Sqlite>) 
 ///
 /// 為什麼要有 SALT 這顆物件：v1.1.2 的鹽只活在配對碼與 `sync_meta` 裡，於是「第二台桌機手填四欄」
 /// 會產生一組不同的鹽、兩台互相看不見卻都以為自己在同步（評審 B3）。把鹽放進桶裡，血統就有了唯一來源。
+/// β-1：判斷是否需要做完整的固定憑證檔四件套檢查（首次、缺快取、或距上次完整校驗超過 24 小時）。
+fn needs_full_bucket_meta_verify(meta: &HashMap<String, String>, now_secs: i64) -> bool {
+    if meta.get("bucket_meta_checked").map(String::as_str) != Some("1") {
+        return true;
+    }
+    if meta.get("key_sealed").is_none() || meta.get("recovery_set").is_none() {
+        return true;
+    }
+    let verified_at = meta
+        .get("bucket_meta_verified_at")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    now_secs.saturating_sub(verified_at) >= BUCKET_META_FULL_REVERIFY_SECS
+}
+
 async fn ensure_bucket_meta(
     app: &AppHandle,
     pool: &Pool<Sqlite>,
@@ -4265,9 +4434,63 @@ async fn ensure_bucket_meta(
         .filter(|s| !s.is_empty())
         .or_else(|| meta.get("salt").filter(|s| !s.is_empty()).cloned());
 
-    // ① 血統標記
     let salt_obj = salt_object_key(root);
-    match client.get_opt(&salt_obj).await? {
+    let now_secs = chrono::Utc::now().timestamp();
+    let full_verify = needs_full_bucket_meta_verify(&meta, now_secs);
+
+    if !full_verify {
+        // β-1（去瀑布化）：24 小時內已完整校驗過 `KEY`/`RECOVERY`/`EPOCH.bin` ⇒ 日常開機只查 1 次 `SALT`
+        // （且在 `pull_inner` 中與目錄列表同時併發發出，零額外等待！），跳過 3 趟固定憑證檔的重複下載。
+        match client.get_opt(&salt_obj).await? {
+            None => {
+                if let Some(mine) = mine.as_deref() {
+                    client.put(&salt_obj, mine.as_bytes().to_vec()).await?;
+                }
+            }
+            Some(bytes) => {
+                let theirs = String::from_utf8_lossy(&bytes).trim().to_string();
+                match mine.as_deref() {
+                    Some(mine) if mine != theirs => {
+                        meta_set(pool, "locked", "salt").await?;
+                        return Ok(true);
+                    }
+                    _ => {
+                        if meta.get("locked").map(String::as_str) == Some("salt") {
+                            sqlx::query("DELETE FROM sync_meta WHERE key = 'locked'")
+                                .execute(pool)
+                                .await
+                                .map_err(db_err)?;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(st) = app.try_state::<SyncState>() {
+            st.set_bucket_meta_done();
+        }
+        return Ok(false);
+    }
+
+    // β-1（去瀑布化）：首次或滿 24h 完整校驗時，將 `SALT`、`KEY`、`RECOVERY`、`EPOCH.bin` 四個請求
+    // 透過 `join4` 單波併發發出（4 趟串行 RTT → 1 個 RTT）！
+    let key_obj = key_object_key(root);
+    let epoch_obj = epoch_marker_key(root, epoch);
+    let (salt_res, key_res, rec_res, epoch_res) = join4(
+        client.get_opt(&salt_obj),
+        client.get_opt(&key_obj),
+        super::recovery::has_recovery(client, root),
+        async {
+            if epoch.is_empty() {
+                Ok(Some(Vec::new()))
+            } else {
+                client.get_opt(&epoch_obj).await
+            }
+        },
+    )
+    .await;
+
+    // ① 血統標記
+    match salt_res? {
         None => {
             if let Some(mine) = mine.as_deref() {
                 client.put(&salt_obj, mine.as_bytes().to_vec()).await?;
@@ -4293,14 +4516,12 @@ async fn ensure_bucket_meta(
     }
 
     // ② 桶裡有沒有 KEY（改密語頁要據此決定「第一次要先打現密語」）
-    let sealed = client.get_opt(&key_object_key(root)).await?.is_some();
+    let sealed = key_res?.is_some();
     meta_set_if_changed(pool, meta.get("key_sealed"), "key_sealed", if sealed { "1" } else { "0" })
         .await?;
 
     // ②′ v1.1.5（契約 §4.7）：桶裡有沒有 `<root>/RECOVERY` ⇒ `sync_meta.recovery_set` 快取
-    // （`status()` 永不打網路，設定頁的「已設定／未設定」讀這把）。別台重生／作廢過也在這裡對齊。
-    // 失敗只記一行：這是顯示用的快取，不值得讓整趟同步停車。
-    match super::recovery::has_recovery(client, root).await {
+    match rec_res {
         Ok(has) => {
             if let Err(e) =
                 meta_set_if_changed(pool, meta.get("recovery_set"), "recovery_set", if has { "1" } else { "0" }).await
@@ -4312,12 +4533,13 @@ async fn ensure_bucket_meta(
     }
 
     // ③ 目前紀元缺 EPOCH.bin（v1.1.1／v1.1.2 開的紀元都沒有）⇒ 補寫，之後別台的偵測才有依據
-    if !epoch.is_empty() && client.get_opt(&epoch_marker_key(root, epoch)).await?.is_none() {
+    if !epoch.is_empty() && epoch_res?.is_none() {
         let key = crypto::key_from_b64(&creds.data_key_b64)?;
         put_epoch_marker(client, &key, root, epoch, me, "backfill", None).await?;
     }
 
     meta_set_if_changed(pool, meta.get("bucket_meta_checked"), "bucket_meta_checked", "1").await?;
+    meta_set(pool, "bucket_meta_verified_at", &now_secs.to_string()).await?;
     if let Some(st) = app.try_state::<SyncState>() {
         st.set_bucket_meta_done();
     }
@@ -4499,7 +4721,7 @@ pub(crate) fn write_export_file(app: &AppHandle, text: &str) -> Result<String, S
 /// 回 Err 的三種：沒鑰匙圈（「這台還沒加入同步」）、鑰匙圈讀不到（原句）、沙盒用了正本的根（`guard_sandbox_root`）。
 /// `epoch`＝`sync_meta.epoch`（可能是 None：還原到加入之前的備份）。
 pub(crate) struct KeyedClient {
-    pub client: R2Client,
+    pub client: Arc<R2Client>,
     pub data_key: [u8; crypto::KEY_LEN],
     pub root: String,
     pub device_id: String,
@@ -4512,7 +4734,7 @@ pub(crate) async fn keyed_client(app: &AppHandle, pool: &Pool<Sqlite>) -> Result
     let root = creds.root.clone();
     guard_sandbox_root(app, &root)?;
     let data_key = crypto::key_from_b64(&creds.data_key_b64)?;
-    let client = client_of(&creds)?;
+    let client = cached_client_of(app, &creds)?;
     let meta = meta_all(pool).await?;
     let device_id = match creds.device_id.clone().filter(|d| !d.is_empty()) {
         Some(d) => d,
@@ -4642,6 +4864,183 @@ pub(crate) fn sweep_victims(epochs: &[u64], mine: u64, keep: usize) -> Vec<u64> 
         .filter(|(i, e)| *i >= keep && *e < mine)
         .map(|(_, e)| e)
         .collect()
+}
+
+/// β-1：本機過碎歷史小變更包整理計畫（純函式，便於嚴謹單測）。
+///
+/// 規則（零遺失保證）：
+/// - 只在物件總數 ≥ `COMPACT_MIN_FILES` 時啟動；
+/// - 永遠保留尾端最新 `COMPACT_KEEP_TAIL` 顆物件不動；
+/// - 從最舊端連續挑選單顆大小 ≤ `COMPACT_MAX_FILE_BYTES`、且非既有 `-c.bin`（或連續小檔）之最多 `COMPACT_MAX_BATCH` 顆；
+/// - 合併後目標檔名為 `<最後一顆檔名去.bin>-c.bin`：
+///   因 ASCII `'-' (0x2D) < '.' (0x2E)`，新合併檔嚴格介於倒數第二顆與最後一顆之間！
+///   ① 已拉過最後一顆的裝置游標 `>= 最後一顆 > 合併檔`，零重拉；
+///   ② 新加入的裝置只看到 1 顆合併檔，拉取速度倍增；
+///   ③ 中途斷線停在前段的舊機游標 `< 合併檔`，會拉到整批完整 op 並由 HLC 欄位級 LWW 冪等補齊！
+pub(crate) struct CompactPlan {
+    pub source_keys: Vec<String>,
+    pub target_key: String,
+}
+
+pub(crate) fn plan_self_compaction(objects: &[(String, u64)], prefix: &str) -> Option<CompactPlan> {
+    let valid: Vec<&(String, u64)> = objects
+        .iter()
+        .filter(|(k, _)| k.starts_with(prefix) && k.ends_with(".bin"))
+        .collect();
+    if valid.len() < COMPACT_MIN_FILES {
+        return None;
+    }
+    let eligible_end = valid.len().saturating_sub(COMPACT_KEEP_TAIL);
+    let mut batch: Vec<String> = Vec::new();
+    for (key, size) in valid.into_iter().take(eligible_end) {
+        if *size > COMPACT_MAX_FILE_BYTES {
+            if batch.len() >= 2 {
+                break;
+            }
+            batch.clear();
+            continue;
+        }
+        batch.push(key.clone());
+        if batch.len() >= COMPACT_MAX_BATCH {
+            break;
+        }
+    }
+    if batch.len() < 2 {
+        return None;
+    }
+    let last_key = batch.last()?;
+    // 若最後一顆本身已經是 `-c.bin`，不可再拼 `-c-c.bin`（避免重複改名）；改用其前一顆或略過
+    if last_key.ends_with("-c.bin") {
+        batch.pop();
+        if batch.len() < 2 {
+            return None;
+        }
+    }
+    let anchor = batch.last()?;
+    let stem = anchor.strip_suffix(".bin")?;
+    let target_key = format!("{stem}-c.bin");
+    // 守門：合併檔名必須嚴格小於錨點原檔名（ASCII '-' < '.'）
+    if target_key.as_str() >= anchor.as_str() {
+        return None;
+    }
+    Some(CompactPlan {
+        source_keys: batch,
+        target_key,
+    })
+}
+
+/// β-1：將多顆同裝置歷史 `OplogObject` 合併為單一等價封包（保留原序 `ops`、最大 `schema`、最大 `seen` 與完整 HLC 範圍）。
+pub(crate) fn merge_oplog_batch(
+    objs: Vec<OplogObject>,
+    epoch: &str,
+    device_id: &str,
+) -> Option<OplogObject> {
+    if objs.is_empty() {
+        return None;
+    }
+    let total_ops: usize = objs.iter().map(|o| o.ops.len()).sum();
+    if total_ops == 0 || (total_ops as i64) > PUSH_BATCH {
+        return None;
+    }
+    let mut merged_ops = Vec::with_capacity(total_ops);
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    let mut hlc_from: Option<String> = None;
+    let mut hlc_to: Option<String> = None;
+    let mut schema: u32 = 0;
+
+    for obj in objs {
+        schema = schema.max(obj.schema);
+        if !obj.hlc_from.is_empty() {
+            hlc_from = Some(match hlc_from {
+                Some(cur) if cur <= obj.hlc_from => cur,
+                _ => obj.hlc_from,
+            });
+        }
+        if !obj.hlc_to.is_empty() {
+            hlc_to = Some(match hlc_to {
+                Some(cur) if cur >= obj.hlc_to => cur,
+                _ => obj.hlc_to,
+            });
+        }
+        for (dev, h) in obj.seen {
+            match seen.get(&dev) {
+                Some(cur) if cur.as_str() >= h.as_str() => {}
+                _ => {
+                    seen.insert(dev, h);
+                }
+            }
+        }
+        merged_ops.extend(obj.ops);
+    }
+
+    Some(OplogObject {
+        version: OPLOG_VERSION,
+        epoch: epoch.to_string(),
+        device_id: device_id.to_string(),
+        hlc_from: hlc_from.unwrap_or_default(),
+        hlc_to: hlc_to.unwrap_or_default(),
+        schema,
+        seen,
+        ops: merged_ops,
+    })
+}
+
+/// β-1：背景整理合併本機過碎的歷史小變更包（先 PUT 合併檔成功，再併發 DELETE 舊碎檔；全程零遺失）。
+async fn compact_self_oplogs(
+    client: &R2Client,
+    key: &[u8; crypto::KEY_LEN],
+    root: &str,
+    epoch: &str,
+    me: &str,
+) -> Result<usize, String> {
+    if me.is_empty() || epoch.is_empty() {
+        return Ok(0);
+    }
+    let prefix = format!("{root}/{epoch}/{me}/");
+    let objects = client.list_objects(&prefix).await?;
+    let Some(plan) = plan_self_compaction(&objects, &prefix) else {
+        return Ok(0);
+    };
+
+    // 併發下載待合併碎檔（保持順序）
+    let mut fetched: Vec<OplogObject> = Vec::with_capacity(plan.source_keys.len());
+    {
+        let mut s = stream::iter(plan.source_keys.iter().cloned())
+            .map(|k| async move {
+                let blob = client.get(&k).await?;
+                Ok::<_, String>((k, blob))
+            })
+            .buffered(SYNC_GET_CONCURRENCY);
+        while let Some(res) = s.next().await {
+            let (k, blob) = res?;
+            let plain = crypto::open(key, &k, &blob)?;
+            let head: OplogHead = serde_json::from_slice(&plain).map_err(|_| UNREADABLE_OBJECT.to_string())?;
+            if head_blocks(&head) {
+                // 不碰比自己新版的物件
+                return Ok(0);
+            }
+            let obj: OplogObject = serde_json::from_slice(&plain).map_err(|_| UNREADABLE_OBJECT.to_string())?;
+            fetched.push(obj);
+        }
+    }
+
+    let Some(merged) = merge_oplog_batch(fetched, epoch, me) else {
+        return Ok(0);
+    };
+    let plain = serde_json::to_vec(&merged).map_err(|_| "無法序列化合併同步檔。".to_string())?;
+    let blob = crypto::seal(key, &plan.target_key, &plain)?;
+
+    // ① 先 PUT 合併檔成功（提交點；中途失敗＝舊檔全在，零遺失）
+    client.put(&plan.target_key, blob).await?;
+
+    // ② 再併發刪除已安全併入的舊碎檔（過濾掉與目標同名的保護）
+    let to_delete: Vec<String> = plan
+        .source_keys
+        .into_iter()
+        .filter(|k| k.starts_with(&prefix) && k != &plan.target_key)
+        .collect();
+    let removed = client.delete_many(&to_delete, SYNC_LIST_CONCURRENCY).await?;
+    Ok(removed)
 }
 
 /// 換鑰匙的階段（契約 §5 狀態表；標記檔 `sync/rotation-pending` 的 `stage`）。
@@ -6531,6 +6930,121 @@ mod tests {
     use super::*;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn beta1_sync_state_caches_and_invalidates_r2_client() {
+        let st = SyncState::default();
+        let mut creds = SyncCredentials {
+            endpoint: "https://acct.r2.cloudflarestorage.com".into(),
+            bucket: "nextstop-test".into(),
+            access_key_id: "ak-test".into(),
+            secret_access_key: "sk-test".into(),
+            data_key_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            data_key_next_b64: None,
+            salt_b64: None,
+            root: "v1-sb-test".into(),
+            device_id: Some("dev-a".into()),
+            recovery_salt_b64: None,
+            recovery_wrap_b64: None,
+        };
+        let c1 = st.cached_client(&creds).expect("首次建立快取 client");
+        let c2 = st.cached_client(&creds).expect("同憑證應直接復用");
+        assert!(Arc::ptr_eq(&c1, &c2), "同憑證必須復用同一份常駐連線池 Arc<R2Client>");
+
+        creds.secret_access_key = "sk-rotated".into();
+        let c3 = st.cached_client(&creds).expect("換憑證應重建");
+        assert!(!Arc::ptr_eq(&c1, &c3), "憑證變更必須立刻替換連線池");
+
+        st.clear_bucket_meta_done();
+        let c4 = st.cached_client(&creds).expect("清除快取後應重建");
+        assert!(!Arc::ptr_eq(&c3, &c4), "clear_bucket_meta_done 必須同步清空連線快取");
+    }
+
+    #[test]
+    fn beta1_needs_full_bucket_meta_verify_respects_24h_cache() {
+        let mut meta = HashMap::new();
+        assert!(needs_full_bucket_meta_verify(&meta, 1_000_000));
+
+        meta.insert("bucket_meta_checked".into(), "1".into());
+        meta.insert("key_sealed".into(), "1".into());
+        meta.insert("recovery_set".into(), "1".into());
+        meta.insert("bucket_meta_verified_at".into(), "1000000".into());
+
+        assert!(
+            !needs_full_bucket_meta_verify(&meta, 1_000_000 + 3600),
+            "24 小時內已完成完整校驗 ⇒ 日常開機走輕量 SALT 快路徑"
+        );
+        assert!(
+            needs_full_bucket_meta_verify(&meta, 1_000_000 + BUCKET_META_FULL_REVERIFY_SECS),
+            "滿 24 小時應重新完整校驗"
+        );
+    }
+
+    #[test]
+    fn beta1_plan_self_compaction_orders_safely_and_keeps_tail() {
+        let prefix = "v1/1758000000000/devA/";
+        // 少於門檻不啟動
+        let small: Vec<(String, u64)> = (0..10)
+            .map(|i| (format!("{prefix}000000000000{i:02}-0000-devA.bin"), 1024))
+            .collect();
+        assert!(plan_self_compaction(&small, prefix).is_none());
+
+        // 達門檻（26 顆）：保留最新 4 顆，合併前 20 顆，目標檔名嚴格夾在倒數第二與最後一顆之間
+        let many: Vec<(String, u64)> = (0..26)
+            .map(|i| (format!("{prefix}000000000000{i:02}-0000-devA.bin"), 2048))
+            .collect();
+        let plan = plan_self_compaction(&many, prefix).expect("達門檻應產出合併計畫");
+        assert_eq!(plan.source_keys.len(), COMPACT_MAX_BATCH);
+        let anchor = plan.source_keys.last().unwrap();
+        let prev = &plan.source_keys[plan.source_keys.len() - 2];
+        assert!(
+            plan.target_key.as_str() < anchor.as_str() && plan.target_key.as_str() > prev.as_str(),
+            "合併檔名 {} 必須嚴格介於 {} 與 {} 之間（已同步裝置零重拉、中途機零遺失）",
+            plan.target_key,
+            prev,
+            anchor
+        );
+        // 最新 4 顆（22..25）絕不在待合併清單中
+        for tail in &many[22..] {
+            assert!(!plan.source_keys.contains(&tail.0));
+        }
+    }
+
+    #[test]
+    fn beta1_merge_oplog_batch_preserves_ops_hlc_bounds_and_max_seen() {
+        let mk = |hlc: &str, dev_seen: &str, schema: u32, row: &str| OplogObject {
+            version: OPLOG_VERSION,
+            epoch: "1758".into(),
+            device_id: "devA".into(),
+            hlc_from: hlc.into(),
+            hlc_to: hlc.into(),
+            schema,
+            seen: BTreeMap::from([("devB".into(), dev_seen.into())]),
+            ops: vec![Op {
+                hlc: hlc.into(),
+                tbl: "nodes".into(),
+                row_id: row.into(),
+                op: OpKind::Upsert,
+                cols: Map::new(),
+            }],
+        };
+        let merged = merge_oplog_batch(
+            vec![
+                mk("00010-0000-devA", "00005-0000-devB", 29, "r1"),
+                mk("00020-0000-devA", "00018-0000-devB", 30, "r2"),
+            ],
+            "1758",
+            "devA",
+        )
+        .expect("應成功合併");
+        assert_eq!(merged.hlc_from, "00010-0000-devA");
+        assert_eq!(merged.hlc_to, "00020-0000-devA");
+        assert_eq!(merged.schema, 30);
+        assert_eq!(merged.seen.get("devB").map(String::as_str), Some("00018-0000-devB"));
+        assert_eq!(merged.ops.len(), 2);
+        assert_eq!(merged.ops[0].row_id, "r1");
+        assert_eq!(merged.ops[1].row_id, "r2");
+    }
 
     static SEQ: AtomicU32 = AtomicU32::new(0);
 

@@ -135,3 +135,581 @@
 }
 .ns-recovery-ack input { flex: none; accent-color: var(--accent); }   /* 勾選框＝控件作用中色（UI 丙-1） */
 .ns-recovery-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+/* ─────────────────────────────────────────────────────
+ * β-1：開機與切回前景「同步感知防重記」微提示帶（兩殼共用）
+ * 嚴守視覺規範：紙面輕霧材質（不開深面）、全語意 Token 零裸色碼、
+ * compositor-only 動畫（opacity / transform），並尊重 prefers-reduced-motion。
+ * ───────────────────────────────────────────────────── */
+.ns-sync-strip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 5px 32px;
+  background: color-mix(in srgb, var(--color-paper-high) 82%, transparent);
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  overflow: hidden;
+  animation: ns-strip-in .2s ease-out both;
+}
+
+.ns-sync-strip[data-shell="mobile"] {
+  padding: 6px 14px;
+}
+
+.ns-sync-strip-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.ns-sync-strip-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ns-sync-strip[data-tone="syncing"] .ns-sync-strip-dot {
+  animation: ns-sync-breathe 1.4s ease-in-out infinite;
+}
+
+.ns-sync-strip[data-tone="offline"] {
+  background: color-mix(in srgb, var(--color-late) 8%, var(--color-paper-high));
+  color: color-mix(in srgb, var(--color-late) 78%, var(--color-ink));
+}
+
+.ns-sync-strip[data-tone="offline"] .ns-sync-strip-dot {
+  background: var(--color-late);
+}
+
+.ns-sync-strip[data-tone="updated"] .ns-sync-strip-dot {
+  background: var(--mood-good);
+}
+
+.ns-sync-strip-text {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ns-sync-strip-dismiss {
+  flex: none;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--color-late) 32%, transparent);
+  border-radius: var(--radius-ctl);
+  color: inherit;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  padding: 1px 7px;
+  cursor: pointer;
+}
+
+.ns-sync-strip-dismiss:hover {
+  background: var(--hover-bg);
+}
+
+/* 極柔和細光掃過（僅動 transform，零 repaint，低功耗） */
+.ns-sync-strip-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 12%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: ns-strip-sheen 2.1s ease-in-out infinite;
+}
+
+@keyframes ns-strip-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ns-strip-sheen {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns-sync-strip,
+  .ns-sync-strip[data-tone="syncing"] .ns-sync-strip-dot,
+  .ns-sync-strip-sheen {
+    animation: none;
+  }
+  .ns-sync-strip-sheen {
+    display: none;
+  }
+}
+
+/* ─────────────────────────────────────────────────────
+ * β-3 & β-4：兩殼共用〈帳號與雲端同步〉普及帳號中心 ＆ 雙軌進階摺疊
+ * 嚴守視覺規範：紙卡 4px / 控件 2px、全語意 Token 零裸色碼、手機按鈕 ≥ 44px。
+ * ───────────────────────────────────────────────────── */
+.ns-cloud-acct {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-high);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+}
+
+.ns-cloud-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ns-cloud-title {
+  margin: 0 0 3px;
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  letter-spacing: .12em;
+  color: var(--color-ink);
+}
+
+.ns-cloud-sub,
+.ns-cloud-hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--color-ink-soft);
+  line-height: 1.55;
+}
+
+.ns-cloud-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--color-late);
+  border-radius: var(--radius-ctl);
+  background: var(--danger-bg);
+  color: color-mix(in srgb, var(--color-late) 82%, var(--color-ink));
+  font-size: var(--fs-sm);
+}
+
+.ns-cloud-ws-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+  font-size: var(--fs-xs);
+  color: var(--color-ink-soft);
+}
+
+.ns-cloud-ws-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-ink-faint);
+}
+
+.ns-cloud-ws-badge[data-state="connected"] .ns-cloud-ws-dot {
+  background: var(--mood-good);
+}
+
+.ns-cloud-ws-badge[data-state="connecting"] .ns-cloud-ws-dot {
+  background: var(--accent);
+  animation: ns-sync-breathe 1.4s ease-in-out infinite;
+}
+
+.ns-cloud-auth-box,
+.ns-cloud-vault-setup,
+.ns-cloud-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ns-cloud-oauth-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-oauth-row {
+  grid-template-columns: 1fr;
+}
+
+.ns-cloud-oauth-btn {
+  justify-content: center;
+  min-height: 36px;
+  background: var(--color-paper-used);
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
+}
+
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-oauth-btn,
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-submit,
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-send-btn,
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-danger-btn {
+  min-height: 44px;
+}
+
+.ns-cloud-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-ink-faint);
+  font-size: var(--fs-xs);
+}
+
+.ns-cloud-divider::before,
+.ns-cloud-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--color-dash);
+}
+
+.ns-cloud-mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+  align-self: flex-start;
+}
+
+.ns-cloud-mode-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-soft);
+  padding: 5px 11px;
+  border-radius: var(--radius-ctl);
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.ns-cloud-mode-tabs button.is-active {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-weight: 600;
+}
+
+.ns-cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ns-cloud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--color-ink-soft);
+}
+
+.ns-cloud-field input,
+.ns-cloud-origin-row input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+}
+
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-field input,
+.ns-cloud-acct[data-shell="mobile"] .ns-cloud-origin-row input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.ns-cloud-field input:focus-visible,
+.ns-cloud-origin-row input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-cloud-code-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ns-cloud-id-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--color-dash);
+}
+
+.ns-cloud-email {
+  font-weight: 600;
+  font-size: var(--fs-ticket);
+  color: var(--color-ink);
+}
+
+.ns-cloud-provider {
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+.ns-cloud-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+}
+
+.ns-cloud-quota-head,
+.ns-cloud-quota-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.ns-cloud-quota-num {
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-cloud-quota-meta {
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+.ns-cloud-quota-track {
+  height: 6px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 10%, transparent);
+  overflow: hidden;
+}
+
+.ns-cloud-quota-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width .25s ease;
+}
+
+.ns-cloud-quota[data-tone="warn"] .ns-cloud-quota-fill,
+.ns-cloud-quota[data-tone="critical"] .ns-cloud-quota-fill {
+  background: var(--color-late);
+}
+
+.ns-cloud-subhead {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-ink-soft);
+  margin-bottom: 6px;
+}
+
+.ns-cloud-device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ns-cloud-device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+  font-size: var(--fs-sm);
+}
+
+.ns-cloud-this-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-ctl);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-size: var(--fs-micro);
+}
+
+.ns-cloud-device-meta {
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+.ns-cloud-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ns-cloud-subbox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+}
+
+.ns-cloud-subbox.is-danger {
+  border-color: color-mix(in srgb, var(--color-late) 45%, transparent);
+  background: var(--danger-bg);
+}
+
+.ns-cloud-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.ns-cloud-radio input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.ns-cloud-danger-link {
+  color: var(--danger);
+}
+
+.ns-cloud-danger-btn {
+  align-self: flex-start;
+  border: 1px solid var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+
+.ns-cloud-danger-btn:hover {
+  background: var(--danger-bg);
+}
+
+.ns-cloud-migrate {
+  border-top: 1px dashed var(--color-dash);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ns-cloud-migrate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--color-ink-soft);
+}
+
+.ns-cloud-migrate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+}
+
+.ns-cloud-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--color-ink-soft);
+}
+
+.ns-cloud-steps li[data-done="1"] {
+  color: var(--mood-good);
+  font-weight: 500;
+}
+
+.ns-cloud-foot-link {
+  border-top: 1px solid var(--color-line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ns-cloud-text-btn {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+  cursor: pointer;
+}
+
+.ns-cloud-text-btn:hover {
+  color: var(--color-ink);
+}
+
+.ns-cloud-origin-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ns-cloud-advanced {
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--color-paper-used) 65%, transparent);
+}
+
+.ns-cloud-advanced > summary {
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-ink-soft);
+  padding: 4px 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ns-cloud-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ns-cloud-advanced-body {
+  margin-top: 12px;
+}

@@ -54,6 +54,7 @@ import MobileWaitroom from "../waitroom/MobileWaitroom";
 // 第六本第四梯 車窓・理想手札（扉頁）：同上
 import MobileIdealTecho from "../ideal/MobileIdealTecho";
 import { SyncBanner } from "../common/SyncBanner";
+import { SyncActivityStrip } from "../common/SyncActivityStrip";
 import { LINE_MOUNTS, lineOverlays } from "../../lines/mounts";
 import { MoodStage } from "../ambience";
 import { useScheduleUiStore } from "../schedule/scheduleUiStore";
@@ -145,6 +146,7 @@ export default function MobileShell() {
         }
       />
       <SyncBanner shell="mobile" />
+      <SyncActivityStrip shell="mobile" />
       {/* 磨光① A2（契約 §2.2）：同桌機那列，同一個來源與文案；下一次成功載入自己清掉 */}
       {error && (
         <div className="m-error" role="alert">
