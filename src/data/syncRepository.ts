@@ -53,6 +53,7 @@
 import type Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "../lib/db";
+import { onIOS } from "../lib/platform";
 import { SYNC_TABLE_NAMES, type SyncTable } from "./syncTables";
 import { mergeCellKey, mergeObjectKey } from "../domain/syncMerge";
 import type { CloudSnapshot } from "../domain/lostFound";
@@ -548,9 +549,10 @@ export class TauriSyncRepository implements SyncRepository {
   cloudSnapshotRead(key: string): Promise<CloudSnapshot> {
     return invoke<CloudSnapshot>(SYNC_COMMANDS.cloudSnapshotRead, { key });
   }
-  /** 成功不會回來（Rust 端 `app.restart()`）；沿 `backupRepo.restore` 的手法，回來了就當失敗 */
+  /** 桌機／Android 不會回來；iOS 走主 WebView 軟重載後回 Ok，保持 pending 等頁面刷新 */
   async cloudRestore(key: string, choice: RestoreChoice, label?: string): Promise<never> {
     await invoke<void>(SYNC_COMMANDS.cloudRestore, { input: { key, choice, label: label ?? null } });
+    if (onIOS()) return new Promise<never>(() => undefined);
     throw new Error("還原指令回來了但 App 沒有重新啟動，請手動重開私鐵手帳確認資料。");
   }
   finishRotation(): Promise<RotationReport> {
@@ -569,9 +571,10 @@ export class TauriSyncRepository implements SyncRepository {
     await writeSyncMeta(await getDb(), "notif_asked", "1");
   }
   /* ── v1.1.6 ── */
-  /** 成功不會回來（Rust `restart_app`：Android 前景重啟、其餘 `app.restart()`）；沿 `cloudRestore` 的手法，回來了就當失敗 */
+  /** 桌機／Android 不會回來；iOS 走主 WebView 軟重載後回 Ok，保持 pending 等頁面刷新 */
   async startOver(scope: StartOverScope): Promise<never> {
     await invoke<void>(SYNC_COMMANDS.startOver, { scope });
+    if (onIOS()) return new Promise<never>(() => undefined);
     throw new Error("重新開始的指令回來了但 App 沒有重新啟動，請手動重開私鐵手帳確認資料。");
   }
   /* ── 主線③ ── */

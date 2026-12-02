@@ -21,7 +21,7 @@
 
 import type { PageId } from "../../store/uiStore.ts";
 import type { Chord, Hotkey, HotkeyScope } from "./hotkeys";
-import { byScope, capsOfHotkey, formatChord, hotkeyById } from "./hotkeys.ts";
+import { byScope, capsOfHotkey, formatChord, hotkeyById, joinChordCaps } from "./hotkeys.ts";
 // 並行地基（契約 §8.3／§6.2 C-13）：三線的分組來自各線登記檔；頁 → scope 查頁面登記表。probe 會載入本檔，值 import 含 .ts
 import { LINE_MANIFESTS } from "../../lines/index.ts";
 import { pageById } from "./pages.ts";
@@ -104,9 +104,9 @@ export function sceneOf(scope: HotkeyScope): Scene {
 /** 開始打字的兩顆鍵（Enter 新增、F2 改名；可自訂），查 registry */
 const typingKeys = (): string => `${capsOfHotkey("outline.add.sibling")} 或 ${capsOfHotkey("outline.rename")}`;
 
-/** 改了鍵句子要跟著變，所以是函式：鍵帽字現查 registry（Mac 顯 ⌘+/，Windows 顯 Ctrl+/），不手抄 */
+/** 改了鍵句子要跟著變，所以是函式：鍵帽字現查 registry（Mac 顯 ⌘/，Windows 顯 Ctrl+/），不手抄 */
 export function dualModeNote(): readonly string[] {
-  const [guideKey, guideFallback] = hotkeyById("global.guide")!.chords.map((c) => formatChord(c).join("+"));
+  const [guideKey, guideFallback] = hotkeyById("global.guide")!.chords.map((c) => joinChordCaps(formatChord(c)));
   return [
     // 這三句只出現在設定籤；`?` 叫出的是「目前這一頁」的情境卡，不是這張七組全表——照實說
     `選取項目（非打字狀態）時，按單鍵就能直接操作；按 ${guideKey} 可查看本頁快捷鍵。`,

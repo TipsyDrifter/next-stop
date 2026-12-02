@@ -69,6 +69,8 @@
    */
   --mobile-bottom-fallback: 24px;
   --m-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--mobile-bottom-fallback));
+  --m-safe-left: env(safe-area-inset-left, 0px);
+  --m-safe-right: env(safe-area-inset-right, 0px);
 
   --m-band-h: 52px;    /* 頂帶「內容」高（不含 safe-top） */
   --m-tabbar-h: 60px;  /* 底部 tab「內容」高（不含 safe-bottom）；44 觸控目標 ＋ 圖示與字的行高 */
@@ -81,9 +83,22 @@
   --m-newticket-h: 59px;
 }
 
-/* 斷點兩段式（與 useShell.ts 的 MOBILE_MEDIA_QUERY 同值）：直向靠寬度，橫向靠「粗指標＋短邊」——
-   2026-09-18 主人真機回報橫向變回桌機版且破版（橫向寬 853dp > 768）。*/
-@media (max-width: 767px), ((pointer: coarse) and (max-height: 767px)) {
+/* 專卷 α 第三梯（iOS／iPadOS／iPhone Duo）：WKWebView 的 env(safe-area-inset-*) 原生精準回報動態島、
+   瀏海、底部 Home 橫條與橫屏非對稱安全區，不需套用 Android 的 48px／24px 狀態列保底，避免橫屏與折疊展開多出假留白。 */
+:root[data-platform="ios"] {
+  --mobile-top-fallback: 0px;
+  --mobile-bottom-fallback: 0px;
+}
+
+/* iOS 軟鍵盤展開時 Home 橫條已被鍵盤本體覆蓋，歸零底部安全區避免輸入列與鍵盤之間多出一條 34px 死空白 */
+:root[data-platform="ios"][data-kb-open="1"] {
+  --m-safe-bottom: 0px;
+}
+
+/* 斷點兩段式（與 shellClassifier.ts / useShell.ts 的 MOBILE_MEDIA_QUERY 同值）：
+   直向靠寬度 ≤767px；橫向觸控手機靠短邊 ≤559px（直板機橫向 375–440pt 留在手機殼，
+   iPhone Duo 展開橫放 669pt 與 iPad mini 橫放 744pt 則自然展開手帳跨頁）。 */
+@media (max-width: 767px), ((pointer: coarse) and (max-height: 559px)) {
   /* body 的桌機 min-width:1180px（techo.css）在橫向手機會重新命中；殼判定為手機時一律解除 */
   html[data-shell="mobile"] body { min-width: 0; }
 
@@ -1588,4 +1603,78 @@ html[data-scanning] .m2-scan-overlay { visibility: visible; }
     cursor: pointer;
   }
   [data-shell="mobile"] .m2-day-start-note { margin-top: 6px; }
+
+  /* ═════════════════════════════════════════════════════
+   * ── 專卷 α 第三梯 ── iOS 非對稱安全區、鍵盤頂起、折疊過渡寬度與左緣右滑返回膠囊
+   * ═════════════════════════════════════════════════════ */
+
+  /* 橫向 iPhone / iPhone Duo 左右非對稱安全區（動態島／鏡頭孔避讓），不假設左右永遠對稱 */
+  [data-shell="mobile"] .m-band {
+    padding-left: max(var(--m-gutter), var(--m-safe-left));
+    padding-right: max(var(--m-gutter), var(--m-safe-right));
+  }
+  [data-shell="mobile"] .m-page {
+    padding-left: max(var(--m-gutter), var(--m-safe-left));
+    padding-right: max(var(--m-gutter), var(--m-safe-right));
+  }
+  [data-shell="mobile"] .m-tabbar {
+    padding-left: var(--m-safe-left);
+    padding-right: var(--m-safe-right);
+  }
+  [data-shell="mobile"] .m-newticket {
+    padding-left: max(var(--m-gutter), var(--m-safe-left));
+    padding-right: max(var(--m-gutter), var(--m-safe-right));
+  }
+
+  /* iOS 軟鍵盤展開時收起底部 tab bar，讓出可視空間給輸入列與上方票面（離開輸入框即刻恢復） */
+  :root[data-platform="ios"][data-kb-open="1"] [data-shell="mobile"] .m-tabbar {
+    display: none;
+  }
+
+  /* iOS 左緣右滑返回指示膠囊（只動 transform／opacity，compositor-only） */
+  .ns-ios-edge-back {
+    position: fixed;
+    left: var(--m-safe-left, 0px);
+    z-index: 49;
+    width: 34px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background: var(--float-bg);
+    -webkit-backdrop-filter: var(--float-blur);
+    backdrop-filter: var(--float-blur);
+    border: 1px solid var(--glass-edge);
+    border-left: 0;
+    box-shadow: var(--shadow-card);
+    color: var(--color-ink);
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .ns-ios-edge-back.is-ready {
+    background: var(--color-book);
+    color: var(--color-gold);
+    border-color: color-mix(in srgb, var(--color-gold) 45%, transparent);
+  }
+  .ns-ios-edge-back-chev {
+    font-size: 22px;
+    line-height: 1;
+    font-weight: 600;
+    transform: translateX(-1px);
+  }
+
+  /* 折疊機展開直拿過渡帶（600px–767px，如 iPhone Duo 展開直拿 669pt）：
+     單欄不硬拉到過寬，讓內容維持手帳最舒適閱讀寬度（≤ 600px）並自然置中留出呼吸頁邊 */
+  @media (min-width: 600px) and (max-width: 767px) {
+    [data-shell="mobile"] .m-page > * {
+      max-width: 600px;
+      margin-inline: auto;
+    }
+    [data-shell="mobile"] .m-band,
+    [data-shell="mobile"] .m-tabbar {
+      padding-left: max(28px, var(--m-safe-left));
+      padding-right: max(28px, var(--m-safe-right));
+    }
+  }
 }

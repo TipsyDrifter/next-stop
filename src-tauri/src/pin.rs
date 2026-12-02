@@ -357,6 +357,10 @@ fn build_and_reveal<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let w = tauri::WebviewWindowBuilder::from_config(app, &cfg)
         .and_then(|b| b.build())
         .map_err(|e| format!("建立桌面小窗失敗（{e}）"))?;
+    #[cfg(target_os = "macos")]
+    if let Err(e) = w.set_visible_on_all_workspaces(true) {
+        eprintln!("[pin] set_visible_on_all_workspaces 失敗：{e}");
+    }
     if let Some(shell) = app.try_state::<PinShell>() {
         shell.hidden_by_minimize.store(false, Ordering::SeqCst);
         // 建窗這段時間使用者又按了關 ⇒ 建好就銷毀

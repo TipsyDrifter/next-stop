@@ -326,7 +326,21 @@ pub fn run() {
     // opener 兩端都留（v1.1.1 同步分頁可能要開外部連結）；capabilities 兩邊都給 `opener:default`。
     let builder = builder.plugin(tauri_plugin_opener::init());
 
-    builder
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app, _event| {
+        // macOS 與 iOS 的 `nextstop://` 深層連結均透過 Apple Event / Scene 走 `RunEvent::Opened`
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            let list: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
+            external::handle_urls(_app, &list);
+        }
+        #[cfg(target_os = "ios")]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            let list: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
+            tauri_plugin_tt_notice::handle_ios_urls(_app, &list);
+        }
+    });
 }

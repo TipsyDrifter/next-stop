@@ -86,6 +86,18 @@ declare global {
   }
 }
 
+/** 查詢目前返回堆疊或頁籤規則是否有可退的上一層（iOS 左緣右滑手勢用） */
+export function canGoBack(): boolean {
+  return getBridge().canGoBack;
+}
+
+/** 主動觸發一次與原生返回鍵等價的返回動作（iOS 左緣右滑手勢觸發） */
+export function triggerBack(): BackResult | null {
+  const b = getBridge();
+  if (!b.canGoBack) return null;
+  return b.handle();
+}
+
 /**
  * MobileShell 呼叫一次。`tabRule`：堆疊空時，不在今日 tab ⇒ 回傳「回去」的動作；在今日 ⇒ null。
  * 每次 render 都傳最新的規則（內部只存 ref）；tab 變了要叫 `reconcile`，所以依賴放 `tabKey`。

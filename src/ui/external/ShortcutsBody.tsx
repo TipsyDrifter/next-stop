@@ -17,7 +17,7 @@ import { MSheet } from "../common/MSheet";
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { CategoryBadge } from "../timetable/CategoryBadge";
-import { onAndroid } from "../timetable/ttNoticeBridge";
+import { isIosUi, onMobileOS } from "../../lib/platform";
 import {
   externalScheme,
   nfcCancel,
@@ -223,6 +223,7 @@ function useForegroundValue<T>(read: () => Promise<T>): T | null {
 }
 
 function WidgetRow() {
+  const ios = isIosUi();
   const status: WidgetStatus | null = useForegroundValue(widgetStatus);
   const add = async () => {
     try {
@@ -232,7 +233,19 @@ function WidgetRow() {
       useUiStore.getState().showToast({ message: "從桌面長按加入" });
     }
   };
-  if (status === null) return <Row title="加到主畫面" />;
+  if (status === null) return <Row title={ios ? "主畫面與鎖定畫面小工具" : "加到主畫面"} />;
+  if (ios) {
+    return (
+      <Row
+        title="主畫面與鎖定畫面小工具"
+        sub={
+          status.installed > 0
+            ? `已加入 ${status.installed} 個小工具；長按主畫面或鎖屏空白處可增減`
+            : "長按主畫面或鎖定畫面空白處 → 點左上角「＋」搜尋私鐵手帳加入"
+        }
+      />
+    );
+  }
   if (!status.supported) return <Row title="加到主畫面" sub="從桌面長按加入" />;
   return (
     <Row title="加到主畫面" sub={status.installed > 0 ? `已經加了 ${status.installed} 個` : "也可以從桌面長按加入"}>
@@ -321,6 +334,7 @@ function NfcWriteSheet({ cat, onClose }: { cat: TimeCategoryRow; onClose(): void
 }
 
 function PhoneBody() {
+  const ios = isIosUi();
   const { cats, cat, setId } = useCategoryPick();
   const nfc: NfcStatus | null = useForegroundValue(nfcStatus);
   const [writing, setWriting] = useState(false);
@@ -328,11 +342,13 @@ function PhoneBody() {
 
   return (
     <>
-      <Group name="主畫面小工具">
+      <Group name={ios ? "主畫面與鎖定畫面小工具" : "主畫面小工具"}>
         <WidgetRow />
       </Group>
       <Group name="NFC 貼紙">
-        {nfc === null ? (
+        {ios ? (
+          <Row title="搭配 Apple「捷徑」NFC 自動化" sub="在 iOS「捷徑」App 新增 NFC 感應自動化，動作選「打開 URL」並貼上下方発車／到着連結" />
+        ) : nfc === null ? (
           <Row title="NFC 貼紙" />
         ) : !nfc.hardware ? (
           <Row title="這支手機沒有 NFC" sub="可以用連結" />
@@ -358,7 +374,7 @@ function PhoneBody() {
 }
 
 export function ShortcutsBody() {
-  const phone = onAndroid() || (MOCK_MODE && isMobileShell());
+  const phone = onMobileOS() || (MOCK_MODE && isMobileShell());
   // 分類表在時刻表 store：代理一開 App 就 init，這裡只是保險（直接開設定、代理還沒跑完）
   useEffect(() => {
     void useTimetableStore

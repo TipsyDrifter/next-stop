@@ -6,7 +6,7 @@
  * 存檔與 Rust 全域鍵在 `hotkeyOverrides.ts`，畫面在 `settings/HotkeysTab.tsx`。
  */
 import type { Chord, Hotkey, HotkeyScope, KeyLike } from "./hotkeys.ts";
-import { HOTKEYS, formatChord, hotkeyById, isSymbolKey } from "./hotkeys.ts";
+import { HOTKEYS, IS_MAC, formatChord, hotkeyById, isSymbolKey, joinChordCaps } from "./hotkeys.ts";
 
 /** 設定表的 key；裝置本地（不進 SYNC_SETTINGS_KEYS），照 D-1.1-3「螢幕偏好不同步」 */
 export const OVERRIDES_KEY = "hotkey_overrides";
@@ -84,8 +84,8 @@ export function sameChord(a: Chord, b: Chord): boolean {
   );
 }
 
-export function chordText(chord: Chord, isMac?: boolean): string {
-  return formatChord(chord, isMac).join("+");
+export function chordText(chord: Chord, isMac: boolean = IS_MAC): string {
+  return joinChordCaps(formatChord(chord, isMac), isMac);
 }
 
 /* ───────── 這組鍵能不能用 ───────── */
@@ -95,25 +95,34 @@ const FUNCTION_KEY = /^F([1-9]|1[0-9]|2[0-4])$/;
 const OS_MAIN_KEY = /^[a-z0-9 ]$/;
 /** 打字時要用的系統鍵：全域鍵連輸入框裡都吃，綁上去等於不能複製貼上 */
 const TEXT_EDIT_KEYS = new Set(["a", "c", "v", "x", "y", "z"]);
+/** macOS 系統級保留單修飾組合鍵：⌘Q 結束程式、⌘H 隱藏視窗 */
+const MAC_SYSTEM_KEYS = new Set(["q", "h"]);
 
 /** 回一句給人看的理由；可以用就回 null */
-export function chordProblem(hk: Hotkey, index: number, chord: Chord): string | null {
+export function chordProblem(hk: Hotkey, index: number, chord: Chord, isMac: boolean = IS_MAC): string | null {
   const hasMod = !!chord.ctrl || !!chord.alt;
   if (chord.key === "F4" && chord.alt) return "Alt+F4 是關閉視窗，換一組吧。";
+  if (isMac && chord.ctrl && !chord.alt && !chord.shift && MAC_SYSTEM_KEYS.has(chord.key.toLowerCase())) {
+    return `${chordText(chord, true)} 是 macOS 系統快捷鍵，換一組吧。`;
+  }
   if (hk.id === OS_HOTKEY_ID) {
     if (!OS_MAIN_KEY.test(chord.key) && !FUNCTION_KEY.test(chord.key)) return "這組鍵要用字母、數字或 F 鍵。";
     const mods = Number(!!chord.ctrl) + Number(!!chord.alt) + Number(!!chord.shift);
-    if (!hasMod || mods < 2) return "這組鍵在任何軟體裡都會作用，要同時按兩個修飾鍵（例如 Ctrl+Alt）。";
+    if (!hasMod || mods < 2) {
+      return isMac
+        ? "這組鍵在任何軟體裡都會作用，要同時按兩個修飾鍵（例如 ⌘⌥）。"
+        : "這組鍵在任何軟體裡都會作用，要同時按兩個修飾鍵（例如 Ctrl+Alt）。";
+    }
     return null;
   }
   if (hk.scope === "global") {
     // `?` 那一條只在沒打字時作用（useGlobalHotkeys 擋掉輸入框），可以是單鍵
     const navOnly = hk.id === "global.guide" && index === 0;
     if (!navOnly && !hasMod && !FUNCTION_KEY.test(chord.key)) {
-      return "全域鍵打字時也會作用，要帶 Ctrl 或 Alt。";
+      return isMac ? "全域鍵打字時也會作用，要帶 ⌘ 或 ⌥。" : "全域鍵打字時也會作用，要帶 Ctrl 或 Alt。";
     }
     if (chord.ctrl && !chord.alt && !chord.shift && TEXT_EDIT_KEYS.has(chord.key)) {
-      return `${chordText(chord)} 打字時要用，換一組吧。`;
+      return `${chordText(chord, isMac)} 打字時要用，換一組吧。`;
     }
   }
   return null;
@@ -206,10 +215,10 @@ export function withChord(
   return next;
 }
 
-/** Rust `capture_set_hotkey` 吃的字串（global-hotkey 的 `Ctrl+Alt+N` 格式）；空白鍵要寫 Space */
-export function chordToAccel(chord: Chord): string {
+/** Rust `capture_set_hotkey` 吃的字串（global-hotkey 格式：Windows `Ctrl+Alt+N`、macOS `Cmd+Alt+N`）；空白鍵寫 Space */
+export function chordToAccel(chord: Chord, isMac: boolean = IS_MAC): string {
   const parts: string[] = [];
-  if (chord.ctrl) parts.push("Ctrl");
+  if (chord.ctrl) parts.push(isMac ? "Cmd" : "Ctrl");
   if (chord.alt) parts.push("Alt");
   if (chord.shift) parts.push("Shift");
   const k = chord.key;

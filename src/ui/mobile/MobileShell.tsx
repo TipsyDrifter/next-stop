@@ -37,6 +37,7 @@ import { useUiStore } from "../../store/uiStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { DEV_FLAGS, MOCK_MODE } from "../../data";
 import { useAndroidBack } from "./backStack";
+import { IosEdgeSwipeBack } from "./useEdgeSwipeBack";
 import { mobileTabByKey, type MobileTabKey } from "./tabs";
 import { MobileTopBand } from "./MobileTopBand";
 import { MobileTabBar } from "./MobileTabBar";
@@ -156,6 +157,7 @@ export default function MobileShell() {
       {/* 手機殼班：完成卡浮在 tab bar 上方（D-主-73）；詳情全螢幕子頁蓋在整個殼上（D-主-75） */}
       <MobileCompleteCard />
       <MobileDetailHost />
+      <IosEdgeSwipeBack />
       {lineOverlays("mobile").map(({ id, Overlay }) => (
         <Overlay key={id} />
       ))}

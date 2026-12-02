@@ -18,7 +18,7 @@
 
 /* 圖層：fixed 全螢幕、高度吃視覺視窗（軟鍵盤彈出時 sheet 底緣停在鍵盤上方；--m-vvh 由 useViewportHeight 寫，沒有就 100dvh） */
 .ns-msheet-layer {
-  position: fixed; left: 0; right: 0; top: 0; z-index: 45;
+  position: fixed; left: 0; right: 0; top: var(--m-vv-top, 0px); z-index: 45;
   height: 100vh; height: 100dvh; height: var(--m-vvh, 100dvh);
 }
 .ns-msheet-layer.is-over { z-index: 47; }
@@ -127,7 +127,7 @@
 
 /* 整頁：fixed、高度吃視覺視窗（主鈕在頂列，軟鍵盤彈出也不被遮）；紙材質不透明 */
 .ns-mfull {
-  position: fixed; left: 0; right: 0; top: 0; z-index: 46;
+  position: fixed; left: 0; right: 0; top: var(--m-vv-top, 0px); z-index: 46;
   height: 100vh; height: 100dvh; height: var(--m-vvh, 100dvh);
   display: flex; flex-direction: column; box-sizing: border-box;
   background: linear-gradient(var(--color-paper-high), var(--color-paper-high)), var(--color-paper);
@@ -142,7 +142,7 @@
   flex: none; box-sizing: border-box;
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--sp-2);
   min-height: calc(var(--m-band-h) + var(--m-safe-top));
-  padding: var(--m-safe-top) var(--sp-2) 0;
+  padding: var(--m-safe-top) max(var(--sp-2), var(--m-safe-right, 0px)) 0 max(var(--sp-2), var(--m-safe-left, 0px));
   background: var(--color-book); color: var(--color-book-ink); /* 殼：全螢幕頁頂列（深面不消失，同頂帶 .m-band） */
   border-bottom: 1px solid color-mix(in srgb, var(--color-gold) 26%, transparent);   /* 書封燙金線（同頂帶） */
 }
@@ -165,10 +165,10 @@
 }
 .ns-mfull-right { justify-self: end; }
 
-/* 內容：可捲；底部留手勢列 */
+/* 內容：可捲；底部留手勢列，橫屏兼顧左右非對稱安全區 */
 .ns-mfull-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain;
-  padding: 18px var(--m-gutter) calc(var(--m-safe-bottom, 0px) + 18px);
+  padding: 18px max(var(--m-gutter), var(--m-safe-right, 0px)) calc(var(--m-safe-bottom, 0px) + 18px) max(var(--m-gutter), var(--m-safe-left, 0px));
   display: flex; flex-direction: column; gap: 14px;
 }
 .ns-mfull.is-inline .ns-mfull-body { padding-bottom: 18px; }

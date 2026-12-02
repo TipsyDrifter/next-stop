@@ -166,6 +166,11 @@ export class BackBridge {
     return this.stack.size > 0 || (this.tabRule?.() ?? null) !== null;
   }
 
+  /** iOS 左緣右滑返回手勢判準：目前是否真的有上一層或上一頁可退 */
+  get canGoBack(): boolean {
+    return this.wanted();
+  }
+
   /** 堆疊或 tab 變了就叫：要監聽就掛、不要就等寬限過了拆 */
   reconcile = () => {
     if (this.wanted()) {

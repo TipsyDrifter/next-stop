@@ -216,13 +216,19 @@
    不畫新形狀；顏色走 ink，暗色自然跟 token 走。單顆鍵帽給個最小寬，讓「T」「U」這種單字鍵帽跟「Esc」一樣站得穩。 */
 .ns-kbd {
   display: inline-block; min-width: 20px; text-align: center; white-space: nowrap;
-  font-family: var(--font-latin); font-size: var(--fs-sm); line-height: 18px; letter-spacing: .04em;
+  font-family: var(--font-latin), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-size: var(--fs-sm); line-height: 18px; letter-spacing: .04em;
   padding: 0 4px; border: 1px solid var(--color-line); border-radius: var(--radius-ctl);
   color: var(--color-ink);
 }
-/* 一條路徑的多顆鍵帽橫排（Ctrl ＋ Enter）：鍵帽間 3px，中間的「+」是小字、ink-soft */
+/* 一條路徑的多顆鍵帽橫排（Ctrl ＋ Enter）：鍵帽間 3px，中間的「+」是小字、ink-soft；
+   macOS 原生習慣直接以 ⌘ ⇧ F 緊湊並排鍵帽，不插多餘「+」號。 */
 .ns-kbd-seq { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .ns-kbd-plus { font-size: var(--fs-xs); line-height: 18px; color: var(--color-ink-soft); }
+:root[data-platform="macos"] .ns-kbd-plus,
+:root[data-platform="ios"] .ns-kbd-plus { display: none; }
+:root[data-platform="macos"] .ns-kbd-seq,
+:root[data-platform="ios"] .ns-kbd-seq { gap: 4px; }
 
 /* 打字確認（v1.1.6 重新開始契約 §5；ConfirmDialog 的 `typeToConfirm`）：
    形狀零發明——一句 `.ns-note`＋一條 `.techo-input` 底線輸入，疊在確認窗的 body 與鈕列之間；

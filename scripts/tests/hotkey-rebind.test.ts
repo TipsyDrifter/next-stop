@@ -6,6 +6,7 @@ import {
   HOTKEYS,
   formatChord,
   hotkeyById,
+  joinChordCaps,
   matches,
   resolveHotkey,
   setHotkeyOverrides,
@@ -197,10 +198,28 @@ test("sameChord：字母不分大小寫、修飾鍵要一致", () => {
   assert.equal(sameChord({ key: "?" }, { key: "?", shift: true }), true);
 });
 
-test("全域鍵字串：Rust 那邊吃得下的格式", () => {
-  assert.equal(chordToAccel({ key: "n", ctrl: true, alt: true }), "Ctrl+Alt+N");
-  assert.equal(chordToAccel({ key: " ", ctrl: true, shift: true }), "Ctrl+Shift+Space");
-  assert.equal(chordToAccel({ key: "F9", alt: true, shift: true }), "Alt+Shift+F9");
+test("全域鍵字串：Rust 那邊吃得下的格式（Windows Ctrl／macOS Cmd）", () => {
+  assert.equal(chordToAccel({ key: "n", ctrl: true, alt: true }, false), "Ctrl+Alt+N");
+  assert.equal(chordToAccel({ key: " ", ctrl: true, shift: true }, false), "Ctrl+Shift+Space");
+  assert.equal(chordToAccel({ key: "F9", alt: true, shift: true }, false), "Alt+Shift+F9");
+  assert.equal(chordToAccel({ key: "n", ctrl: true, alt: true }, true), "Cmd+Alt+N");
+  assert.equal(chordToAccel({ key: " ", ctrl: true, shift: true }, true), "Cmd+Shift+Space");
+});
+
+test("macOS 鍵帽渲染與系統保留鍵保護（⌘／⌥／⇧）", () => {
+  assert.deepEqual(formatChord({ key: "p", ctrl: true }, true), ["⌘", "P"]);
+  assert.deepEqual(formatChord({ key: "f", ctrl: true, shift: true }, true), ["⌘", "⇧", "F"]);
+  assert.deepEqual(formatChord({ key: "n", ctrl: true, alt: true }, true), ["⌘", "⌥", "N"]);
+  assert.equal(joinChordCaps(formatChord({ key: "p", ctrl: true }, true), true), "⌘P");
+  assert.equal(joinChordCaps(formatChord({ key: "f", ctrl: true, shift: true }, true), true), "⌘⇧F");
+  assert.equal(joinChordCaps(formatChord({ key: "Enter", ctrl: true }, true), true), "⌘ Enter");
+  assert.equal(joinChordCaps(formatChord({ key: "p", ctrl: true }, false), false), "Ctrl+P");
+  // macOS 保護 ⌘Q 與 ⌘H，且提示使用 ⌘／⌥ 語彙
+  const quick = byId("global.quickjump");
+  assert.match(chordProblem(quick, 0, { key: "q", ctrl: true }, true)!, /macOS 系統快捷鍵/);
+  assert.match(chordProblem(quick, 0, { key: "h", ctrl: true }, true)!, /macOS 系統快捷鍵/);
+  assert.match(chordProblem(quick, 0, { key: "k" }, true)!, /⌘ 或 ⌥/);
+  assert.match(chordProblem(byId(OS_HOTKEY_ID), 0, { key: "n", ctrl: true }, true)!, /⌘⌥/);
 });
 
 test("覆寫不同步：設定鍵不在兩端的同步白名單（D-1.1-3 螢幕偏好不同步）", async () => {

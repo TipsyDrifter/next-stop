@@ -11,11 +11,13 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { MOCK_MODE } from "../../data";
+import { onMobileOS } from "../../lib/platform";
 import { linkLabelOf } from "../../domain/timetableLink";
 import { noticeDepartCategoryOk, noticeTiles } from "../../domain/timetableNotice";
 import {
   TRAY_MENU_OFF,
   buildTrayMenu,
+  trayBarTitleOf,
   trayTooltipOf,
   type TrayAction,
   type TrayMenuSpec,
@@ -52,6 +54,7 @@ export async function syncTray(enabled: boolean, text: RunningNoticeText | null,
   const running = r !== null;
   const linkLabel = r ? linkLabelOf(r, s.linkInfo) : null;
   const tooltip = trayTooltipOf({ enabled, running: r, catById: s.catById, now, linkLabel });
+  const title = trayBarTitleOf({ enabled, running: r, catById: s.catById, now });
   const tiles = s.noticeTilesEnabled ? noticeTiles(s.categories, s.recentCategoryIds, s.noticePins, r ? r.category_id : null) : [];
   const menu =
     buildTrayMenu({
@@ -64,14 +67,14 @@ export async function syncTray(enabled: boolean, text: RunningNoticeText | null,
       now,
       linkLabel,
     }) ?? TRAY_MENU_OFF;
-  const sig = `${running ? 1 : 0}|${tooltip}|${JSON.stringify(menu)}`;
+  const sig = `${running ? 1 : 0}|${title}|${tooltip}|${JSON.stringify(menu)}`;
   if (!force && sig === lastTraySig) return;
   lastTraySig = sig;
   lastSent = { running, tooltip, menu };
   noticeLog(running ? "post" : "remove", `tray:${tooltip}（選單 ${menu.header === "" ? "開啟／結束" : `常用 ${menu.quick.length}・組 ${menu.groups.length}`}）`);
-  if (MOCK_MODE || typeof window === "undefined") return;
+  if (MOCK_MODE || typeof window === "undefined" || onMobileOS()) return;
   try {
-    await invoke("tray_set_status", { running, tooltip, menu });
+    await invoke("tray_set_status", { running, tooltip, menu, title });
   } catch (e) {
     lastTraySig = null; // 下一次變化再試
     console.warn("[tt:notice] 系統匣更新失敗：", errText(e));

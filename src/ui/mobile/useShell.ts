@@ -15,17 +15,9 @@
  *   SSR／非瀏覽器環境（測試）沒有 matchMedia → 一律 'desktop'。
  */
 import { useEffect, useLayoutEffect, useState } from "react";
+import { MOBILE_MEDIA_QUERY, type ShellKind } from "./shellClassifier";
 
-export type ShellKind = "desktop" | "mobile";
-
-/**
- * 與 src/styles/mobile.css 的斷點同值——改這裡也要改那裡（兩處字面值，刻意不抽共用：CSS 讀不到 TS 常數）。
- * 兩段式判準（2026-09-18 主人真機回報「橫向變回桌機版且破版」後修）：
- *   - `(max-width: 767px)`：直向手機、瀏覽器縮窗、模擬器。
- *   - `(pointer: coarse) and (max-height: 767px)`：觸控裝置橫向——小米 15T 橫向寬 853dp 早已超過 768，
- *     但短邊 394dp 仍是手機；用「粗指標＋短邊」而不是純寬度，桌機（pointer: fine）永遠不命中。
- */
-export const MOBILE_MEDIA_QUERY = "(max-width: 767px), ((pointer: coarse) and (max-height: 767px))";
+export { MOBILE_MEDIA_QUERY, type ShellKind };
 
 function currentShell(): ShellKind {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "desktop";

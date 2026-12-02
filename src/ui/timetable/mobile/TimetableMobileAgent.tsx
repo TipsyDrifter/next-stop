@@ -30,7 +30,8 @@ import { useBackLayer } from "../../mobile/backStack";
 import { OffPageSheetHost } from "../OffPageSheetHost";
 import { taskSig } from "../TimetableDesktopAgent";
 import { startTaskWatch } from "../taskWatch";
-import { onAndroid, syncLongRunReminder, syncRunningNotice } from "../notice";
+import { syncLongRunReminder, syncRunningNotice } from "../notice";
+import { onDesktopOS } from "../../../lib/platform";
 import { handleTrayAction } from "../noticeDesktop";
 import { drainPending } from "../noticePending";
 import { ttOnPending } from "../ttNoticeBridge";
@@ -83,7 +84,7 @@ export function TimetableMobileAgent() {
     // 經 notice.ts 導到 syncTray；選單點擊（tt-tray）與每分鐘的經過時間也要有人接，否則窄視窗下點系統匣沒反應
     let unlistenTray: (() => void) | null = null;
     let trayTick: ReturnType<typeof setInterval> | null = null;
-    if (!onAndroid()) {
+    if (onDesktopOS()) {
       trayTick = setInterval(() => void syncRunningNotice(), 60_000);
       if (!MOCK_MODE) {
         void listen<TrayAction>("tt-tray", (e) => handleTrayAction(e.payload))

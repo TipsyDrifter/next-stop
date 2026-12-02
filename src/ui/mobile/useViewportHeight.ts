@@ -24,6 +24,7 @@
  *   即使誤掛，`--m-vvh` 也只有 mobile.css 的 `@media (max-width:767px)` 區塊在消費。
  */
 import { useEffect } from "react";
+import { isIosUi } from "../../lib/platform";
 
 /** 視覺視窗要比版面視窗矮多少，才認定是軟鍵盤（px）。系統列零頭一律小於這個數 */
 const KEYBOARD_MIN_INSET = 80;
@@ -35,29 +36,57 @@ export function useVisualViewportHeight(active: boolean) {
     if (!vv) return;
 
     const root = document.documentElement;
+    const ios = isIosUi();
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
+
     const apply = () => {
       const covered = window.innerHeight - vv.height;
       if (vv.scale <= 1.01 && covered >= KEYBOARD_MIN_INSET) {
         root.style.setProperty("--m-vvh", `${Math.round(vv.height)}px`);
+        // iOS WKWebView 鍵盤彈出時可能連帶平移視覺視窗（offsetTop > 0），一併輸出供根容器與浮層貼齊
+        const vvTop = Math.max(0, Math.round(vv.offsetTop));
+        root.style.setProperty("--m-vv-top", `${vvTop}px`);
         // 磨光① A1（契約 §9.3 B-4）：鍵盤佔掉的高（扣掉視覺視窗的位移）——fixed 的 toast 量的是版面視窗，
         //   底部落點要加上它才浮在鍵盤之上。只在認定是鍵盤時寫；視窗會縮的機型走不到這裡，照舊。
         const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
         root.style.setProperty("--m-kb", `${kb}px`);
+        root.dataset.kbOpen = "1";
       } else {
         root.style.removeProperty("--m-vvh");
+        root.style.removeProperty("--m-vv-top");
         root.style.removeProperty("--m-kb");
+        delete root.dataset.kbOpen;
       }
+    };
+
+    // iOS 軟鍵盤展開動畫約 120–250ms；若焦點在輸入框或文字區，輕柔捲進可視區防遮擋
+    const onFocusIn = (e: FocusEvent) => {
+      if (!ios) return;
+      const el = e.target;
+      if (!(el instanceof HTMLElement)) return;
+      if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA" && !el.isContentEditable) return;
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => {
+        if (document.activeElement === el) {
+          el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      }, 160);
     };
 
     apply();
     vv.addEventListener("resize", apply);
     // 有些機型鍵盤彈出時走的是「視覺視窗位移」而不是 resize，scroll 一併聽，成本是兩個事件
     vv.addEventListener("scroll", apply);
+    if (ios) document.addEventListener("focusin", onFocusIn, true);
     return () => {
+      if (focusTimer) clearTimeout(focusTimer);
       vv.removeEventListener("resize", apply);
       vv.removeEventListener("scroll", apply);
+      if (ios) document.removeEventListener("focusin", onFocusIn, true);
       root.style.removeProperty("--m-vvh");
+      root.style.removeProperty("--m-vv-top");
       root.style.removeProperty("--m-kb");
+      delete root.dataset.kbOpen;
     };
   }, [active]);
 }

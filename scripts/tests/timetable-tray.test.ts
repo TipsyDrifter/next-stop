@@ -18,6 +18,7 @@ import {
   TRAY_MENU_OFF,
   TT_TRAY_TEXT,
   buildTrayMenu,
+  trayBarTitleOf,
   trayElapsedMs,
   trayRunName,
   trayTooltipOf,
@@ -256,5 +257,17 @@ describe("E 區・②（② 契約 §4.5）", () => {
       assert.equal(trayRunName("創作", l), runLabel("創作", l === null ? null : clipLabel(l)), `label=${String(l)}`);
     }
     assert.equal(trayRunName("創作", undefined), "創作");
+  });
+
+  test("E-α2 macOS Menu Bar 即時標題：未發車／關掉為空、運行中精簡「分類 時長」、長分類名 8 字截斷", () => {
+    const longCat = cat("c9", "一二三四五六七八九十", "g1", 9);
+    const map = byId([...CATS, longCat]);
+    assert.equal(trayBarTitleOf({ enabled: true, running: run, catById: map, now: T(15, 55, 10) }), "創作 1h20m");
+    assert.equal(trayBarTitleOf({ enabled: true, running: null, catById: map, now: T(15, 55) }), "");
+    assert.equal(trayBarTitleOf({ enabled: false, running: run, catById: map, now: T(15, 55) }), "");
+    assert.equal(
+      trayBarTitleOf({ enabled: true, running: block("b9", "c9", T(15, 0), null), catById: map, now: T(15, 25) }),
+      "一二三四五六七… 25m",
+    );
   });
 });

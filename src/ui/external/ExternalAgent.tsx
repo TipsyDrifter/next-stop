@@ -16,6 +16,7 @@ import { dayCount } from "../../domain/dayCount";
 import { buildPinSnapshot, buildWidgetState, type PinSnapshot } from "../../domain/pinSnapshot";
 import { linkLabelOf } from "../../domain/timetableLink";
 import { addDays, dayWindow } from "../../lib/date";
+import { onDesktopOS, onMobileOS } from "../../lib/platform";
 import { isMobileShell } from "../../lib/shell";
 import { lineReportJump } from "../../lines/runtime";
 import { useNodeStore } from "../../store/nodeStore";
@@ -25,7 +26,6 @@ import { useTodayCount } from "../common/NavCount";
 import { isTauri } from "../notes/capture-window/shell";
 import { openReminderTarget } from "../reminders/openReminderTarget";
 import { handleTrayAction } from "../timetable/noticeDesktop";
-import { onAndroid } from "../timetable/ttNoticeBridge";
 import { dayCountItem } from "../today/useTodayController";
 import {
   EV_PIN_ACTION,
@@ -189,5 +189,8 @@ function WidgetAgent() {
 
 export function ExternalAgent() {
   useExternalIntake();
-  return onAndroid() ? <WidgetAgent /> : <PinAgent />;
+  // Android 與 iOS 皆同步小工具快照（Android AppWidget / iOS WidgetKit）；Windows／macOS 走桌面置頂小窗
+  if (onMobileOS()) return <WidgetAgent />;
+  if (onDesktopOS()) return <PinAgent />;
+  return null;
 }

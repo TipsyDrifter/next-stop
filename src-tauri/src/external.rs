@@ -72,6 +72,7 @@ pub(crate) fn scheme_for(identifier: &str) -> String {
 
 /// 桌機提醒的連結：`<scheme>://reminder?target=<落點 JSON 的百分比編碼>`（`reminder_toast` 放進 toast 的 launch）。
 /// 只有英數與 `-_.~` 不編碼，同 JS 的 `encodeURIComponent` 解得回來。
+#[cfg(any(windows, test))]
 pub(crate) fn reminder_link(scheme: &str, target: &str) -> String {
     let mut out = format!("{scheme}://reminder?target=");
     for b in target.bytes() {
@@ -181,6 +182,7 @@ fn percent_decodes(s: &str) -> bool {
 }
 
 /// 登錄檔 `shell\open\command` 的預設值：`"<exe>" "%1"`
+#[cfg(any(windows, test))]
 pub(crate) fn open_command(exe: &str) -> String {
     format!("\"{exe}\" \"%1\"")
 }
@@ -254,16 +256,15 @@ impl ExternalState {
 
 // ───────────────────────── 收連結 ─────────────────────────
 
-/// argv（第 0 個是執行檔本身）裡有自己 scheme 的連結 ⇒ 排進佇列、發 `ns-external-open`；
-/// 有任何一條「要開 App」的 ⇒ 叫出主視窗，全是「不開 App」的就不叫。回 true＝這份 argv 是連結、已處理，
-/// 回 false＝沒連結，呼叫端照舊（single-instance 回呼就是叫出主視窗）。
-pub fn handle_argv<R: Runtime>(app: &AppHandle<R>, argv: &[String]) -> bool {
+/// 內部共用：逐條檢視候選連結，凡屬自己 scheme 的便排入佇列並發 `ns-external-open`；
+/// 有任何一條「要開 App」的就叫出主視窗。回 true＝至少處理一條屬於我們的連結。
+fn ingest_links<'a, R: Runtime, I: IntoIterator<Item = &'a str>>(app: &AppHandle<R>, candidates: I) -> bool {
     let Some(state) = app.try_state::<ExternalState>() else {
         return false;
     };
     let mut any = false;
     let mut needs_window = false;
-    for arg in argv.iter().skip(1) {
+    for arg in candidates {
         if !is_our_link(arg, &state.scheme) {
             continue;
         }
@@ -285,6 +286,19 @@ pub fn handle_argv<R: Runtime>(app: &AppHandle<R>, argv: &[String]) -> bool {
         }
     }
     any
+}
+
+/// argv（第 0 個是執行檔本身）裡有自己 scheme 的連結 ⇒ 排進佇列、發 `ns-external-open`；
+/// 有任何一條「要開 App」的 ⇒ 叫出主視窗，全是「不開 App」的就不叫。回 true＝這份 argv 是連結、已處理，
+/// 回 false＝沒連結，呼叫端照舊（single-instance 回呼就是叫出主視窗）。
+pub fn handle_argv<R: Runtime>(app: &AppHandle<R>, argv: &[String]) -> bool {
+    ingest_links(app, argv.iter().skip(1).map(String::as_str))
+}
+
+/// macOS `RunEvent::Opened { urls }` 傳入的 URL 清單（不像 Windows 夾在 argv 裡）。
+#[cfg(target_os = "macos")]
+pub fn handle_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) -> bool {
+    ingest_links(app, urls.iter().map(String::as_str))
 }
 
 /// `lib.rs` 的 `.setup` 開頭：只 manage 佇列。不會失敗、沒有副作用，所以能排在第一個可能的連結之前（理由見 `lib.rs`）。

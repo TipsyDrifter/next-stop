@@ -13,6 +13,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { MOCK_MODE } from "../data";
+import { onMobileOS } from "../lib/platform";
 import { MCP_MODULES, type McpAccess, type McpModule } from "./types";
 
 export interface McpStatus {
@@ -43,10 +44,6 @@ export interface McpRecent {
 
 /* ───────── 環境判斷 ───────── */
 
-function onAndroid(): boolean {
-  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-}
-
 function urlFlag(name: string): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -59,7 +56,7 @@ function urlFlag(name: string): string | null {
 const NOT_ON_MOBILE = "外部助理只能在桌機上連。";
 
 function guard(): void {
-  if (!MOCK_MODE && onAndroid()) throw new Error(NOT_ON_MOBILE);
+  if (!MOCK_MODE && onMobileOS()) throw new Error(NOT_ON_MOBILE);
 }
 
 /* ───────── mock ───────── */

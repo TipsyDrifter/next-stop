@@ -25,6 +25,7 @@ import { categoryColorCss, durOf, fmtHMS, leafCategories, toSpan } from "../../d
 import { chainTotalMin, formatChainDuration, resolveStepTitle } from "../../domain/timetableChain";
 import "../timetable/timetable-chains.css";
 import { darkThemeName, lightThemeName } from "../../lib/themeSystem";
+import { isIosUi, isMacUi, onMobileOS } from "../../lib/platform";
 import { linkLabelOf } from "../../domain/timetableLink";
 import { noticeTiles } from "../../domain/timetableNotice";
 import { useNow } from "../timetable/useNow";
@@ -40,18 +41,18 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest("button, a, input, select, textarea, [role='button'], [data-no-drag]"));
 }
 
-/** 拖曳空白區移動視窗（搭配 HTML data-tauri-drag-region 雙重保障） */
+/** 拖曳空白區移動視窗（搭配 HTML data-tauri-drag-region 雙重保障；iPadOS／行動端不拖視窗） */
 function handleDragMouseDown(e: MouseEvent<HTMLElement>) {
   if (e.button !== 0 || isInteractiveTarget(e.target)) return;
   if (e.detail >= 2) return; // 雙擊交給 onDoubleClick 處理最大化
-  if (!isTauri()) return;
+  if (!isTauri() || onMobileOS()) return;
   void getCurrentWindow().startDragging().catch(() => undefined);
 }
 
 /** 雙擊空白區切換最大化／還原 */
 function handleDragDoubleClick(e: MouseEvent<HTMLElement>) {
   if (isInteractiveTarget(e.target)) return;
-  if (!isTauri()) return;
+  if (!isTauri() || onMobileOS()) return;
   void getCurrentWindow().toggleMaximize().catch(() => undefined);
 }
 
@@ -397,6 +398,16 @@ export function TitleBar() {
   const [isDark, setIsDark] = useState<boolean>(readResolvedDark);
   const [pinVisible, setPinVisible] = useState<boolean>(false);
   const [maximized, setMaximized] = useState<boolean>(false);
+  const [fullscreen, setFullscreen] = useState<boolean>(false);
+  const macUi = isMacUi();
+
+  // macOS 全螢幕時系統會自動隱藏左上角紅黃綠燈號，同步 <html data-fullscreen="1"> 收回保留內距
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (fullscreen) document.documentElement.setAttribute("data-fullscreen", "1");
+    else document.documentElement.removeAttribute("data-fullscreen");
+    return () => document.documentElement.removeAttribute("data-fullscreen");
+  }, [fullscreen]);
 
   // 同步 <html data-theme> 實際亮暗狀態
   useEffect(() => {
@@ -427,23 +438,33 @@ export function TitleBar() {
     };
   }, []);
 
-  // 同步視窗最大化狀態
+  // 同步視窗最大化與 macOS 全螢幕狀態（iPadOS／行動端無桌機視窗管理 API，略過）
+  const iosUi = isIosUi();
+  const hidePin = iosUi || onMobileOS();
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || onMobileOS()) return;
     let alive = true;
     const win = getCurrentWindow();
-    const syncMax = () => {
+    const syncWinState = () => {
       void win
         .isMaximized()
         .then((m) => {
           if (alive) setMaximized(m);
         })
         .catch(() => undefined);
+      if (macUi) {
+        void win
+          .isFullscreen()
+          .then((fs) => {
+            if (alive) setFullscreen(fs);
+          })
+          .catch(() => undefined);
+      }
     };
-    syncMax();
+    syncWinState();
     let unlisten: (() => void) | undefined;
     void win
-      .onResized(() => syncMax())
+      .onResized(() => syncWinState())
       .then((fn) => {
         if (alive) unlisten = fn;
         else fn();
@@ -453,7 +474,7 @@ export function TitleBar() {
       alive = false;
       unlisten?.();
     };
-  }, []);
+  }, [macUi]);
 
   const sidebarCap = capsOfHotkey("global.sidebar.toggle");
   const prevCap = capsOfHotkey("global.history.prev");
@@ -496,7 +517,7 @@ export function TitleBar() {
 
   return (
     <header
-      className="ns-titlebar"
+      className={`ns-titlebar${sidebarCollapsed ? " is-cover-collapsed" : ""}`}
       aria-label="視窗工具列"
       data-tauri-drag-region
       onMouseDown={handleDragMouseDown}
@@ -567,16 +588,18 @@ export function TitleBar() {
           <IconQuickNote />
         </button>
 
-        <button
-          type="button"
-          className={`ns-tb-btn${pinVisible ? " is-active" : ""}`}
-          onClick={onTogglePin}
-          aria-pressed={pinVisible}
-          aria-label="桌面置頂小窗開關"
-          title={pinVisible ? "收起桌面置頂小窗" : "開啟桌面置頂小窗"}
-        >
-          <IconPinWindow />
-        </button>
+        {!hidePin && (
+          <button
+            type="button"
+            className={`ns-tb-btn${pinVisible ? " is-active" : ""}`}
+            onClick={onTogglePin}
+            aria-pressed={pinVisible}
+            aria-label="桌面置頂小窗開關"
+            title={pinVisible ? "收起桌面置頂小窗" : "開啟桌面置頂小窗"}
+          >
+            <IconPinWindow />
+          </button>
+        )}
 
         <button
           type="button"
@@ -588,48 +611,50 @@ export function TitleBar() {
           {isDark ? <IconThemeSun /> : <IconThemeMoon />}
         </button>
 
-        <div className="ns-win-controls" role="group" aria-label="視窗控制">
-          <button
-            type="button"
-            className="ns-win-btn"
-            onClick={onMinimize}
-            aria-label="最小化視窗"
-            title="最小化"
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-              <path d="M1.5 5h7" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="ns-win-btn"
-            onClick={onToggleMaximize}
-            aria-label={maximized ? "向下還原視窗" : "最大化視窗"}
-            title={maximized ? "向下還原" : "最大化"}
-          >
-            {maximized ? (
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
-                <rect x="1.8" y="3.2" width="5" height="5" rx="0.6" />
-                <path d="M3.2 3.2V2.2c0-.3.3-.6.6-.6h4c.3 0 .6.3.6.6v4c0 .3-.3.6-.6.6H6.8" />
-              </svg>
-            ) : (
+        {!macUi && !iosUi && (
+          <div className="ns-win-controls" role="group" aria-label="視窗控制">
+            <button
+              type="button"
+              className="ns-win-btn"
+              onClick={onMinimize}
+              aria-label="最小化視窗"
+              title="最小化"
+            >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-                <rect x="2" y="2" width="6" height="6" rx="0.6" />
+                <path d="M1.5 5h7" />
               </svg>
-            )}
-          </button>
-          <button
-            type="button"
-            className="ns-win-btn is-close"
-            onClick={onClose}
-            aria-label="關閉視窗（縮小至系統匣）"
-            title="關閉（縮小至系統匣）"
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true">
-              <path d="m2.2 2.2 5.6 5.6M7.8 2.2 2.2 7.8" />
-            </svg>
-          </button>
-        </div>
+            </button>
+            <button
+              type="button"
+              className="ns-win-btn"
+              onClick={onToggleMaximize}
+              aria-label={maximized ? "向下還原視窗" : "最大化視窗"}
+              title={maximized ? "向下還原" : "最大化"}
+            >
+              {maximized ? (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
+                  <rect x="1.8" y="3.2" width="5" height="5" rx="0.6" />
+                  <path d="M3.2 3.2V2.2c0-.3.3-.6.6-.6h4c.3 0 .6.3.6.6v4c0 .3-.3.6-.6.6H6.8" />
+                </svg>
+              ) : (
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+                  <rect x="2" y="2" width="6" height="6" rx="0.6" />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className="ns-win-btn is-close"
+              onClick={onClose}
+              aria-label="關閉視窗（縮小至系統匣）"
+              title="關閉（縮小至系統匣）"
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true">
+                <path d="m2.2 2.2 5.6 5.6M7.8 2.2 2.2 7.8" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

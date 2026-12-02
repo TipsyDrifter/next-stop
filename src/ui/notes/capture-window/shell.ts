@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { captureWindowFromSearch } from "../../../domain/notes";
+import { onDesktopOS } from "../../../lib/platform";
 
 export const CAPTURE_WINDOW = "capture";
 /** Rust → 小窗：小窗剛被叫出來（熱鍵或系統匣），該把焦點放回打字區 */
@@ -81,21 +82,26 @@ export function isCaptureWindow(): boolean {
   return captureWindowFromSearch(search) || currentLabelSafe() === CAPTURE_WINDOW;
 }
 
+/** 這個環境是桌機版 Tauri 嗎（Android／iOS 行動端沒有 capture／autostart Rust commands） */
+function isDesktopTauri(): boolean {
+  return isTauri() && onDesktopOS();
+}
+
 export async function hideCapture(mode?: CaptureHideMode): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopTauri()) return;
   await invoke<void>(CMD.hide, mode ? { mode } : {});
 }
 
 /** 小窗跟著內容長高：`height` 是票（或預覽框）的邏輯像素高度，Rust 端加紙邊並夾範圍 */
 export async function fitCapture(height: number): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopTauri()) return;
   await invoke<void>(CMD.fit, { height });
 }
 
 export async function captureStatus(): Promise<CaptureStatus> {
-  // 瀏覽器預覽：假裝註冊成功，免得每次開預覽都跳「全域鍵沒有啟用」
+  // 瀏覽器預覽與行動端：假裝註冊成功，免得跳「全域鍵沒有啟用」
   // `accel` 留空：鍵帽一律由 `capsOf(HOTKEY_ID)` 出，這裡不抄 Rust `HOTKEY_ACCEL` 的第二份
-  if (!isTauri()) return { hotkeyRegistered: true, hotkeyError: null, accel: "" };
+  if (!isDesktopTauri()) return { hotkeyRegistered: true, hotkeyError: null, accel: "" };
   return invoke<CaptureStatus>(CMD.status);
 }
 
@@ -103,17 +109,17 @@ const NO_AUTOSTART: AutostartInfo = { available: false, enabled: false, name: ""
 
 /** 換全域鍵（⑧ 自訂快捷鍵）：`accel`＝`chordToAccel` 排好的字串、null＝預設；回換完的狀態，別的程式佔著就是 `hotkeyRegistered:false` */
 export async function captureSetHotkey(accel: string | null): Promise<CaptureStatus> {
-  if (!isTauri()) return { hotkeyRegistered: true, hotkeyError: null, accel: accel ?? "" };
+  if (!isDesktopTauri()) return { hotkeyRegistered: true, hotkeyError: null, accel: accel ?? "" };
   return invoke<CaptureStatus>(CMD.setHotkey, { accel });
 }
 
 export async function autostartGet(): Promise<AutostartInfo> {
-  if (!isTauri()) return NO_AUTOSTART;
+  if (!isDesktopTauri()) return NO_AUTOSTART;
   return invoke<AutostartInfo>(CMD.autostartGet);
 }
 
 export async function autostartSet(enabled: boolean): Promise<AutostartInfo> {
-  if (!isTauri()) return NO_AUTOSTART;
+  if (!isDesktopTauri()) return NO_AUTOSTART;
   return invoke<AutostartInfo>(CMD.autostartSet, { enabled });
 }
 

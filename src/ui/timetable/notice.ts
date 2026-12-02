@@ -32,6 +32,7 @@ import { useTimetableStore } from "../../store/timetableStore";
 import { syncDesktopReminder } from "./desktopReminder";
 import { syncTray } from "./noticeDesktop";
 import { noticeLog, onAndroid, ttCancelReminder, ttPost, ttScheduleReminder } from "./ttNoticeBridge";
+import { onMobileOS } from "../../lib/platform";
 
 export { onAndroid, ttNoticeLog, type NoticeLogEntry } from "./ttNoticeBridge";
 
@@ -140,7 +141,7 @@ let lastRunningSig: string | null = null;
 export async function syncRunningNotice(opts: { force?: boolean } = {}): Promise<void> {
   const s = useTimetableStore.getState();
   if (!s.ready) return;
-  if (!onAndroid()) {
+  if (!onMobileOS()) {
     const r = s.noticeEnabled ? s.running : null;
     const label = r ? linkLabelOf(r, s.linkInfo) : null;
     const name = r ? runLabel(s.catById[r.category_id]?.name ?? "？", label === null ? null : clipLabel(label)) : "";
@@ -166,16 +167,16 @@ export async function syncRunningNotice(opts: { force?: boolean } = {}): Promise
   if (!opts.force && sig === lastRunningSig) return;
   lastRunningSig = sig;
 
-  await retireLegacyOnce();
+  if (onAndroid()) await retireLegacyOnce();
   try {
     await ttPost(state);
   } catch (e) {
     lastRunningSig = null; // 下一次變化再試
-    console.warn("[tt:notice] 常駐通知失敗：", errText(e));
+    console.warn("[tt:notice] 常駐通知／小工具狀態同步失敗：", errText(e));
   }
 }
 
-/* ───────── 跑太久提醒（Android：plugin 的 AlarmManager；桌機：desktopReminder） ───────── */
+/* ───────── 跑太久提醒（Android：AlarmManager；iOS：UNUserNotificationCenter；桌機：desktopReminder） ───────── */
 
 let lastReminderSig: string | null = null;
 
@@ -189,7 +190,7 @@ let lastReminderSig: string | null = null;
 export async function syncLongRunReminder(opts: { force?: boolean } = {}): Promise<void> {
   // 桌機不走 plugin-notification（①a 補充契約 §3-3）：桌機版通知外掛沒有 cancel／remove_active，排了就收不回。
   // ①c 的桌機提醒（只發不收、同一班只一次，D-時-30）由 desktopReminder 用 setTimeout＋notifyOnce 做。
-  if (!onAndroid()) {
+  if (!onMobileOS()) {
     syncDesktopReminder();
     return;
   }
@@ -198,7 +199,7 @@ export async function syncLongRunReminder(opts: { force?: boolean } = {}): Promi
   const r = s.running;
   const cat = r ? (s.catById[r.category_id] ?? null) : null;
   const label = r ? linkLabelOf(r, s.linkInfo) : null;
-  // 60 秒規則只擋新排：已經排好的同一個在提醒前 60 秒內照樣留著（重送也無妨，Kotlin 同一班同一時刻保留 fired），
+  // 60 秒規則只擋新排：已經排好的同一個在提醒前 60 秒內照樣留著（重送也無妨，原生端同一班同一時刻保留 fired），
   // 否則這 60 秒裡任何一次 refresh／回前景都會把快響的提醒取消、之後也不會再排（與 desktopReminder 一致）。
   const rem = r
     ? reminderToKeep(
@@ -214,7 +215,7 @@ export async function syncLongRunReminder(opts: { force?: boolean } = {}): Promi
   if (!opts.force && sig === lastReminderSig) return;
   lastReminderSig = sig;
 
-  await retireLegacyOnce();
+  if (onAndroid()) await retireLegacyOnce();
   try {
     if (rem) await ttScheduleReminder({ ...rem, body: TT_NOTICE_TEXT.reminderBody });
     else await ttCancelReminder();

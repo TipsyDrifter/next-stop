@@ -3806,10 +3806,13 @@ pub fn read_wizard_env(app: &AppHandle) -> Result<WizardEnv, String> {
         .join("NextStop")
         .join("r2.env");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return Err(
-            "找不到設定精靈建立的檔案（%LOCALAPPDATA%\\NextStop\\r2.env）——請先執行精靈（bash scripts/setup-r2.sh）再匯入。"
-                .into(),
-        );
+        #[cfg(target_os = "macos")]
+        let hint = "~/Library/Application Support/NextStop/r2.env";
+        #[cfg(not(target_os = "macos"))]
+        let hint = "%LOCALAPPDATA%\\NextStop\\r2.env";
+        return Err(format!(
+            "找不到設定精靈建立的檔案（{hint}）——請先執行精靈（bash scripts/setup-r2.sh）再匯入。"
+        ));
     };
     let mut map: HashMap<String, String> = HashMap::new();
     for line in text.lines() {

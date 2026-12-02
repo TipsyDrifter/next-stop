@@ -1507,10 +1507,14 @@ mod tests {
         let again = mirror(&primary, &secondary.to_string_lossy(), 2);
         assert!(matches!(again, SecondaryReport::Ok(_)));
 
-        // 第二位置指到不存在的磁碟 ⇒ 回人話錯誤，不 panic
-        let bad = mirror(&primary, "Z:\\沒有這顆碟\\備份", 2);
+        // 第二位置指到無法建立的目標（父路徑是一般檔案）⇒ 跨平台皆回人話錯誤，不 panic
+        let blocker_dir = temp_dir("mirror-blocker");
+        let blocker = blocker_dir.join("not-a-dir");
+        fs::write(&blocker, b"x").unwrap();
+        let bad = mirror(&primary, &blocker.join("備份").to_string_lossy(), 2);
         assert!(matches!(bad, SecondaryReport::Err(_)));
 
+        let _ = fs::remove_dir_all(&blocker_dir);
         let _ = fs::remove_dir_all(&primary);
         let _ = fs::remove_dir_all(secondary.parent().unwrap());
     }

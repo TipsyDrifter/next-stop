@@ -11,8 +11,8 @@ import { listen } from "@tauri-apps/api/event";
 import { MOCK_MODE } from "../../data";
 import { parseTarget, type ReminderItem, type ReminderKind, type ReminderRecent, type ReminderTarget } from "../../domain/reminders";
 import { notifyOnce } from "../../lib/notify";
+import { onMobileOS } from "../../lib/platform";
 import { notifyReminderFactsChanged } from "../../store/reminderStore";
-import { onAndroid } from "../timetable/ttNoticeBridge";
 
 export { notifyReminderFactsChanged };
 
@@ -24,9 +24,9 @@ function live(): boolean {
   return !MOCK_MODE && typeof window !== "undefined";
 }
 
-/** 這個平台是原生層自己排（true）還是 JS tick（false） */
+/** 這個平台是原生層自己排（true：Android AlarmManager / iOS UNUserNotificationCenter）還是 JS tick（false） */
 export function nativeSchedules(): boolean {
-  return live() && onAndroid();
+  return live() && onMobileOS();
 }
 
 /* ───────── mock ───────── */
@@ -147,8 +147,8 @@ export async function showToast(it: ReminderItem): Promise<void> {
 /* ───────── 點開 ───────── */
 
 /**
- * 監聽「點了通知」；回解除函式。Android 另外先查一次冷啟動（App 是被通知叫起來的）。
- * 事件只當訊號：Android 真正的目標在 `rem_take_launch`（讀完即刪，冷啟動與 `reminder-open` 同一條路，不會跳兩次）。
+ * 監聽「點了通知」；回解除函式。行動端（Android / iOS）另外先查一次冷啟動（App 是被通知叫起來的）。
+ * 事件只當訊號：真正的目標在 `rem_take_launch`（讀完即刪，冷啟動與 `reminder-open` 同一條路，不會跳兩次）。
  */
 export async function onReminderOpen(cb: (t: ReminderTarget) => void): Promise<() => void> {
   if (!live()) {
@@ -157,7 +157,7 @@ export async function onReminderOpen(cb: (t: ReminderTarget) => void): Promise<(
       openListeners.delete(cb);
     };
   }
-  if (onAndroid()) {
+  if (onMobileOS()) {
     const drain = () => {
       void remTakeLaunch().then((t) => {
         if (t) cb(t);

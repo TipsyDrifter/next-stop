@@ -97,10 +97,22 @@ export interface KeyLike {
   altKey: boolean;
 }
 
-/* ───────── 平台判定（原本是 Sidebar.tsx 的本地常數，⑦ 收成一份） ───────── */
+/* ───────── 平台判定（原本是 Sidebar.tsx 的本地常數，⑦ 收成一份；α-2/α-4 支援 macOS ＋ iPadOS 巧控鍵盤 ⌘） ───────── */
 
-export const IS_MAC =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+function detectMacHotkeys(): boolean {
+  if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+    try {
+      const q = new URLSearchParams(window.location.search).get("platform");
+      if (q === "macos" || q === "ios") return true;
+      if (q === "windows" || q === "android") return false;
+    } catch {
+      /* ignore */
+    }
+  }
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+}
+
+export const IS_MAC = detectMacHotkeys();
 /** 書封／指引頁上的快捷鍵註記（拉丁小字）：原型定稿寫「CTRL」，Mac 換 ⌘ */
 export const MOD_KBD = IS_MAC ? "⌘" : "CTRL";
 
@@ -996,10 +1008,23 @@ export function formatChord(chord: Chord, isMac: boolean = IS_MAC): string[] {
   return caps;
 }
 
-/** 某個 id 的第一組鍵位排成一句（`Ctrl+Enter`）；查不到回空字串。title、提示字一律用它，不手抄 */
-export function capsOfHotkey(id: string): string {
+/**
+ * 將鍵帽陣列拼為純文字提示：
+ * - Windows：`Ctrl+Shift+F`、`Ctrl+Enter`（以 `+` 連接）
+ * - macOS：`⌘⇧F`、`⌘P`（Apple 原生緊湊連排；尾鍵為長字詞如 `Enter`／`Space`／`Del` 時留一空白成 `⌘ Enter`）
+ */
+export function joinChordCaps(caps: readonly string[], isMac: boolean = IS_MAC): string {
+  if (!isMac) return caps.join("+");
+  if (caps.length <= 1) return caps[0] ?? "";
+  const last = caps[caps.length - 1];
+  const mods = caps.slice(0, -1).join("");
+  return last.length > 1 ? `${mods} ${last}` : `${mods}${last}`;
+}
+
+/** 某個 id 的第一組鍵位排成一句（Windows `Ctrl+Enter`／macOS `⌘ Enter`）；查不到回空字串。title、提示字一律用它，不手抄 */
+export function capsOfHotkey(id: string, isMac: boolean = IS_MAC): string {
   const hk = hotkeyById(id);
-  return hk ? formatChord(hk.chords[0]).join("+") : "";
+  return hk ? joinChordCaps(formatChord(hk.chords[0], isMac), isMac) : "";
 }
 
 /**

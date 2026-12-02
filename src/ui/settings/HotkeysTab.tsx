@@ -26,7 +26,7 @@
 import { Fragment, useRef, useState } from "react";
 import { useUiStore } from "../../store/uiStore";
 import { SCENES, dualModeNote, rowSlots, rowsFor, sceneNote, sceneOf, type HotkeyRow, type RowSlot } from "../shell/hotkeyRows";
-import { formatChord, hotkeyById, hotkeyOverrides, type Hotkey } from "../shell/hotkeys";
+import { IS_MAC, formatChord, hotkeyById, hotkeyOverrides, joinChordCaps, type Hotkey } from "../shell/hotkeys";
 import { OS_HOTKEY_ID, allConflictIds, chordProblem, conflictsOf, isRebindable } from "../shell/hotkeyRebind";
 import { rebindHotkey, resetAllHotkeys, resetHotkeys, restoreHotkeys } from "../shell/hotkeyOverrides";
 import { useHotkeyRevision } from "../shell/useHotkeyRevision";
@@ -105,7 +105,7 @@ function RecordingCap({
       role="status"
       aria-label={`正在換〈${row.label}〉的鍵，按下新的組合鍵，按 Esc 取消`}
     >
-      {held.length ? `${held.join("+")}+…` : problem ? "再按一組…" : "按下新的組合鍵…"}
+      {held.length ? (IS_MAC ? `${held.join("")}…` : `${held.join("+")}+…`) : problem ? "再按一組…" : "按下新的組合鍵…"}
     </span>
   );
 }
@@ -149,7 +149,7 @@ function Row({ row }: { row: HotkeyRow }) {
                   className={`ns-hk-cap${conflictsOf(slot.id, slot.index).length ? " is-conflict" : ""}`}
                   data-slot={`${slot.id}:${slot.index}`}
                   title="點一下換一組鍵"
-                  aria-label={`更換〈${row.label}〉的鍵，目前是 ${caps.join("+")}`}
+                  aria-label={`更換〈${row.label}〉的鍵，目前是 ${joinChordCaps(caps)}`}
                   onClick={() => {
                     setProblem(null);
                     setRecording(slot);

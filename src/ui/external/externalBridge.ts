@@ -11,9 +11,9 @@ import { listen } from "@tauri-apps/api/event";
 import { MOCK_MODE } from "../../data";
 import { ticketLink, type ExternalQueueItem } from "../../domain/externalLink";
 import type { PinSnapshot } from "../../domain/pinSnapshot";
+import { onAndroid, onMobileOS } from "../../lib/platform";
 import { useUiStore } from "../../store/uiStore";
 import { isTauri } from "../notes/capture-window/shell";
-import { onAndroid } from "../timetable/ttNoticeBridge";
 
 export const EV_PIN_VISIBILITY = "pin:visibility";
 export const EV_PIN_HELLO = "pin:hello";
@@ -133,7 +133,7 @@ export function externalBridgeUsable(): boolean {
 
 export async function externalTake(): Promise<ExternalQueueItem[]> {
   if (!live()) return mock.queue.slice();
-  return normItems(await invoke<unknown>(onAndroid() ? "plugin:tt-notice|ext_take" : "external_take"));
+  return normItems(await invoke<unknown>(onMobileOS() ? "plugin:tt-notice|ext_take" : "external_take"));
 }
 
 export async function externalAck(ids: string[]): Promise<void> {
@@ -141,7 +141,7 @@ export async function externalAck(ids: string[]): Promise<void> {
     mock.queue = mock.queue.filter((it) => !ids.includes(it.id));
     return;
   }
-  await invoke(onAndroid() ? "plugin:tt-notice|ext_ack" : "external_ack", { ids });
+  await invoke(onMobileOS() ? "plugin:tt-notice|ext_ack" : "external_ack", { ids });
 }
 
 /** 原生敲門：有新連結（事件只當訊號，真正的內容在 `externalTake`）。回解除函式 */
@@ -153,7 +153,7 @@ export async function onExternalOpen(cb: () => void): Promise<() => void> {
     };
   }
   try {
-    if (onAndroid()) {
+    if (onMobileOS()) {
       const l = await addPluginListener<unknown>("tt-notice", "external-open", () => cb());
       return () => {
         void l.unregister().catch((e: unknown) => console.warn("[external] 解除監聽失敗：", errText(e)));
@@ -168,9 +168,9 @@ export async function onExternalOpen(cb: () => void): Promise<() => void> {
 
 let schemeCache: string | null = null;
 
-/** 這個建置的連結開頭：Android 固定；桌機問 Rust（dev、沙盒各有各的，不搶正式版的連結） */
+/** 這個建置的連結開頭：行動端固定；桌機問 Rust（dev、沙盒各有各的，不搶正式版的連結） */
 export async function externalScheme(): Promise<string> {
-  if (!live() || onAndroid()) return ANDROID_SCHEME;
+  if (!live() || onMobileOS()) return ANDROID_SCHEME;
   if (schemeCache === null) schemeCache = await invoke<string>("external_scheme");
   return schemeCache;
 }
@@ -178,7 +178,7 @@ export async function externalScheme(): Promise<string> {
 /* ───────── 桌面小窗 ───────── */
 
 export async function pinStatus(): Promise<PinStatus> {
-  if (!live()) return { ...mock.pin };
+  if (!live() || onMobileOS()) return { ...mock.pin };
   return invoke<PinStatus>("pin_status");
 }
 
@@ -189,12 +189,12 @@ function notePin(next: PinStatus): PinStatus {
 }
 
 export async function pinSetVisible(visible: boolean): Promise<PinStatus> {
-  if (!live()) return notePin({ ...mock.pin, visible });
+  if (!live() || onMobileOS()) return notePin({ ...mock.pin, visible });
   return invoke<PinStatus>("pin_set_visible", { visible });
 }
 
 export async function pinSetOnTop(onTop: boolean): Promise<PinStatus> {
-  if (!live()) return notePin({ ...mock.pin, onTop });
+  if (!live() || onMobileOS()) return notePin({ ...mock.pin, onTop });
   return invoke<PinStatus>("pin_set_on_top", { onTop });
 }
 
@@ -216,7 +216,7 @@ export async function onPinVisibility(cb: (s: PinStatus) => void): Promise<() =>
 
 /** 叫出主視窗（小窗的「開今日」「開時刻表」） */
 export async function externalShowMain(): Promise<void> {
-  if (!live()) return;
+  if (!live() || onMobileOS()) return;
   try {
     await invoke("external_show_main");
   } catch (e) {
@@ -232,11 +232,13 @@ export async function widgetSync(state: string): Promise<void> {
     mock.widget.lastState = state;
     return;
   }
+  if (!onMobileOS()) return;
   await invoke("plugin:tt-notice|widget_sync", { state });
 }
 
 export async function widgetStatus(): Promise<WidgetStatus> {
   if (!live()) return { ...mock.widget.status };
+  if (!onMobileOS()) return { supported: false, installed: 0 };
   try {
     const r = await invoke<Partial<WidgetStatus>>("plugin:tt-notice|widget_status");
     return { supported: r?.supported === true, installed: typeof r?.installed === "number" ? r.installed : 0 };
@@ -249,6 +251,7 @@ export async function widgetStatus(): Promise<WidgetStatus> {
 /** 系統有跳出「加到主畫面」＝true */
 export async function widgetPin(): Promise<boolean> {
   if (!live()) return true;
+  if (!onAndroid()) return false;
   const r = await invoke<{ requested?: unknown }>("plugin:tt-notice|widget_pin");
   return r?.requested === true;
 }
@@ -257,6 +260,7 @@ export async function widgetPin(): Promise<boolean> {
 
 export async function nfcStatus(): Promise<NfcStatus> {
   if (!live()) return { ...mock.nfc };
+  if (!onAndroid()) return { hardware: false, enabled: false };
   try {
     const r = await invoke<Partial<NfcStatus>>("plugin:tt-notice|nfc_status");
     return { hardware: r?.hardware === true, enabled: r?.enabled === true };
@@ -279,6 +283,7 @@ export function nfcWrite(url: string): Promise<void> {
       mockNfc = { resolve, reject };
     });
   }
+  if (!onAndroid()) return Promise.reject("no_nfc" as NfcWriteError);
   return invoke("plugin:tt-notice|nfc_write", { url }).then(
     () => undefined,
     (e: unknown) => {
@@ -292,11 +297,12 @@ export async function nfcCancel(): Promise<void> {
     mock.finishNfc("cancelled");
     return;
   }
+  if (!onAndroid()) return;
   await invoke("plugin:tt-notice|nfc_cancel").catch((e: unknown) => console.warn("[external] 取消寫入失敗：", errText(e)));
 }
 
 export async function nfcOpenSettings(): Promise<void> {
-  if (!live()) return;
+  if (!live() || !onAndroid()) return;
   await invoke("plugin:tt-notice|nfc_open_settings").catch((e: unknown) => console.warn("[external] 開 NFC 設定失敗：", errText(e)));
 }
 

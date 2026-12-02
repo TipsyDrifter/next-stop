@@ -41,7 +41,8 @@ export function ensureStampDefs(): void {
   const host = document.createElement("div");
   host.id = DEFS_ID;
   host.setAttribute("aria-hidden", "true");
-  host.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+  // 避免使用 overflow:hidden，防止 Apple WKWebView／Safari 略過或裁切外部 HTML 參照之 SVG filter
+  host.style.cssText = "position:fixed;width:0;height:0;opacity:0;pointer-events:none";
   host.innerHTML = DEFS_MARKUP;
   (document.body ?? document.documentElement).appendChild(host);
 }

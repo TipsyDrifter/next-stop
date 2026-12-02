@@ -29,7 +29,9 @@
   transform: rotate(var(--ns-rot)) scale(var(--ns-zoom));
   opacity: var(--ns-imp-o);
   filter: url(#inkbleed);
-  pointer-events: none; user-select: none; white-space: nowrap;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  pointer-events: none; -webkit-user-select: none; user-select: none; white-space: nowrap;
 }
 /* 墨色＝性質（四色，不新增） */
 .ns-imp.ns-ink  { color: var(--stamp-ink, var(--color-ink-soft)); --ns-imp-o: .86; }

@@ -13,7 +13,7 @@ import { noteRepo } from "../../../data/noteRepo";
 import { createShareDrainer, shareToastText, type SharedItemLike } from "../../../domain/notes";
 import { useNotesStore } from "../../../store/notesStore";
 import { useUiStore } from "../../../store/uiStore";
-import { onAndroid } from "../../timetable/ttNoticeBridge";
+import { onMobileOS } from "../../../lib/platform";
 
 function normItems(raw: unknown): SharedItemLike[] {
   const items = (raw as { items?: unknown } | null)?.items;
@@ -41,7 +41,7 @@ const drainShared = createShareDrainer({
 
 export function useShareIntake(): void {
   useEffect(() => {
-    if (!onAndroid() || MOCK_MODE) return;
+    if (!onMobileOS() || MOCK_MODE) return;
     void drainShared();
     const onVisible = () => {
       if (document.visibilityState === "visible") void drainShared();

@@ -124,7 +124,7 @@
 .ns-qa-layer > .ns-notes-pop.float { position: relative; top: auto; left: auto; }
 .ns-datepick.anchored.ns-qa-pop { z-index: 61; }
 .ns-qa-card { width: 288px; box-sizing: border-box; padding: 12px 14px 10px; display: grid; gap: 8px; }
-.ns-qa-card.is-time { width: 320px; max-height: calc(100vh - 28px); overflow-y: auto; }
+.ns-qa-card.is-time { width: 320px; max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); overflow-y: auto; }
 .ns-qa-cardlabel { font-size: var(--fs-micro); letter-spacing: .28em; color: var(--color-ink-soft); }
 .ns-qa-cardfoot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 .ns-qa-timehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

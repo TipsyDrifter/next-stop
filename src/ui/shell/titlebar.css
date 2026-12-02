@@ -305,3 +305,62 @@
   background: var(--color-seal);
   color: var(--color-on-ink);
 }
+
+/* ═══ 六、macOS 原生紅黃綠燈號（Traffic Lights）無縫對齊（α-2） ═══
+ * tauri.macos.conf.json 設 titleBarStyle: Overlay ＋ hiddenTitle: true ＋ trafficLightPosition(14, 19)，
+ * 燈號中心精準落於 y=19px（38px 標題列垂直中線），佔據左側 x=14..66px：
+ * - 書封展開：.ns-cover-topbar 頂緣貼齊 y=0、左側預留 80px 內距接續 [收合][←][→]；
+ * - 書封收合或窄視窗覆蓋抽屜：.ns-titlebar 左側自動補齊 80px 內距接續 [展開][←][→]｜私鐵手帳；
+ * - 進入 macOS 原生全螢幕（data-fullscreen="1"）：系統自動收起燈號，左側內距平滑歸回 12px。 */
+:root[data-platform="macos"] .ns-cover-topbar {
+  height: 38px;
+  margin: 0 -22px 6px;
+  padding: 0 12px 0 80px;
+  transition: padding-left 0.2s var(--ease-soft);
+}
+
+:root[data-platform="macos"] .ns-titlebar {
+  height: 38px;
+  padding-right: 12px;
+  transition: padding-left 0.2s var(--ease-soft);
+}
+
+:root[data-platform="macos"] .ns-titlebar.is-cover-collapsed,
+:root[data-platform="macos"][data-narrow="1"] .ns-titlebar {
+  padding-left: 80px;
+}
+
+:root[data-platform="macos"][data-fullscreen="1"] .ns-cover-topbar {
+  padding-left: 12px;
+}
+
+:root[data-platform="macos"][data-fullscreen="1"] .ns-titlebar.is-cover-collapsed,
+:root[data-platform="macos"][data-fullscreen="1"][data-narrow="1"] .ns-titlebar {
+  padding-left: 12px;
+}
+
+/* ═══ 七、iPadOS ＆ iPhone Duo 展開跨頁頂列（α-4） ═══
+ * 平板與折疊機展開進入跨頁殼層時，無 Windows — □ ✕ 也無 macOS 紅黃綠燈號，
+ * 直接貼齊 iPadOS 狀態列／Stage Manager 安全區並放大觸控點擊熱區。 */
+:root[data-platform="ios"] .ns-cover-topbar {
+  height: 44px;
+  margin: 0 -10px 8px;
+  padding: 0 4px;
+  gap: 4px;
+}
+
+:root[data-platform="ios"] .ns-titlebar {
+  height: calc(44px + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+
+:root[data-platform="ios"] .ns-tb-btn {
+  width: 34px;
+  height: 34px;
+}
+
+:root[data-platform="ios"] .ns-tb-timer {
+  height: 28px;
+}

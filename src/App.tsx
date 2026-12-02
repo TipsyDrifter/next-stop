@@ -62,6 +62,10 @@ import { startStarterSeed } from "./store/starterSeed";
 import { StampNotifier } from "./ui/depot/StampNotifier";
 import { DEV_FLAGS, MOCK_MODE } from "./data";
 import { dbUsable } from "./lib/db";
+import { isIosUi, onDesktopOS, uiPlatform } from "./lib/platform";
+import type { PageId } from "./ui/shell/pages";
+import type { MobileTabKey } from "./ui/mobile/tabs";
+import { desktopPageFromMobileTab, mobileTabFromDesktopPage } from "./ui/mobile/shellClassifier";
 import { useGlobalHotkeys } from "./ui/shell/useGlobalHotkeys";
 import { SkyLayer, MoodStage } from "./ui/ambience";
 import { ensureStampDefs } from "./ui/stamps";
@@ -162,6 +166,28 @@ export default function App() {
   const mobile = shell === "mobile";
   // v1.37 2B：桌機窄視窗（768px–1180px）書封與右側詳情側板轉覆蓋式浮層抽屜
   const narrow = useNarrowDesktop(mobile);
+
+  // α-2/α-4：將目前作業系統平台掛上 <html data-platform>，供 macOS 紅黃綠燈號、iOS 安全區與 iPad 巧控鍵盤樣式統一讀取
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.setAttribute("data-platform", uiPlatform());
+  }, []);
+
+  // α-4（折疊機開闔與 iPad Split View 不斷線）：當視窗跨過 768px 切殼時，
+  // 自動把 mobileTab ↔ desktop page 同步到同一頁，不讓展開手帳時突然被甩回「今日」
+  const prevShellRef = useRef(shell);
+  useEffect(() => {
+    if (prevShellRef.current === shell) return;
+    prevShellRef.current = shell;
+    const st = useUiStore.getState();
+    if (shell === "desktop") {
+      const nextPage = desktopPageFromMobileTab(st.mobileTab);
+      if (nextPage && nextPage !== st.page) st.setPage(nextPage as PageId);
+    } else {
+      const nextTab = mobileTabFromDesktopPage(st.page);
+      if (nextTab && nextTab !== st.mobileTab) st.setMobileTab(nextTab as MobileTabKey);
+    }
+  }, [shell]);
 
   // 記住使用者在寬視窗（>1180px）的書封收合偏好；進出窄視窗自動收合／還原，且窄視窗抽屜開闔不覆蓋寬視窗持久化偏好
   const wideSidebarPrefRef = useRef<boolean>(useUiStore.getState().sidebarCollapsed);
@@ -265,22 +291,15 @@ export default function App() {
   // 傳 shell 判斷而不是在手機分支裡「補關」，是因為源頭不發生最乾淨。
   useGlobalHotkeys(!mobile);
 
-  // 軟鍵盤退路（評審 B2）：只在手機殼生效；WebView 不回報視覺視窗變化時等同沒掛。
-  useVisualViewportHeight(mobile);
+  // 軟鍵盤退路（評審 B2 ＋ α-4）：手機殼以及 iPadOS／折疊展開平板殼（未接外接鍵盤時仍會彈出螢幕鍵盤）皆啟用
+  useVisualViewportHeight(mobile || isIosUi());
+
+  // 記住初始殼層供一次性背景服務（同步、備份、提醒）啟動，避免折疊開闔或拖動 iPad Split View 跨過 768px 時整套重開
+  const bootShellRef = useRef(shell);
 
   useEffect(() => {
     ensureStampDefs();
-    // 備份 boot 要讀 settings 表，所以排在 loadSettings 之後（同一條 promise 鏈，不靠時序碰運氣）。
-    // 收官磨光 Q2-a 起兩殼都叫（手機也掛了 backup plugin：開機自動備份、清單、還原；使用者 10-28 雙端同等）。
-    //
-    // v1.1.1 同步接線（契約 §9.4）：`syncStore.boot(shell)` 也排在 loadSettings 之後——
-    // 兩殼都叫（桌機＝primary 推、手機＝replica 拉），沒啟用時 boot 只問一次狀態就停手
-    // （runCycle 自己擋，enabled=0 ⇒ 零背景動作、側欄不畫點）。boot 可重入、stop 只拆監聽，
-    // 所以 StrictMode 的 boot→stop→boot 不會掉排程。
-    //
-    // 主線④（反駁報告 Y1）：降版閘門拒開時兩個都不 boot——被擋的舊版照常 boot 的話，備份輪替讀不到設定、
-    // 拿預設份數把主人多留的備份刪掉（正是退版要用的那幾份），同步也只會冒「找不到已連線的資料庫」。
-    // 假資料模式不碰真庫（記憶體 repository），照常 boot。
+    const initialShell = bootShellRef.current;
     let stopSeed: (() => void) | undefined;
     void loadSettings()
       .then(() => (MOCK_MODE ? true : dbUsable()))
@@ -291,8 +310,8 @@ export default function App() {
         // 車庫與回顧 D-主-210：駅スタンプ偵測（兩殼；要讀日界線，排在 loadSettings 之後）
         useDepotStore.getState().boot();
         // ⑨ 提醒的排程（兩殼；要讀日界線，排在 loadSettings 之後）
-        startReminders(shell);
-        return useSyncStore.getState().boot(shell);
+        startReminders(initialShell);
+        return useSyncStore.getState().boot(initialShell);
       });
     void loadSidebar();
     return () => {
@@ -301,7 +320,7 @@ export default function App() {
       useDepotStore.getState().stop();
       stopReminders();
     };
-  }, [loadSettings, loadSidebar, mobile, shell]);
+  }, [loadSettings, loadSidebar]);
 
   // 啟動時自動開第一條路線（有路線但尚未選取）；不是使用者要看它，桌機路線一覽照舊（丁 D-主-239 keepView）
   useEffect(() => {
@@ -328,7 +347,7 @@ export default function App() {
             <div
               className="ns-narrow-backdrop is-sidebar"
               aria-hidden="true"
-              onMouseDown={closeSidebarDrawer}
+              onPointerDown={closeSidebarDrawer}
             />
           )}
           <Sidebar onNavigate={narrow ? closeSidebarDrawer : undefined} />
@@ -349,7 +368,7 @@ export default function App() {
                 <div
                   className="ns-narrow-backdrop is-panel"
                   aria-hidden="true"
-                  onMouseDown={closeInnerPanel}
+                  onPointerDown={closeInnerPanel}
                 />
               )}
               <DetailPanel narrow={narrow} />
@@ -360,7 +379,7 @@ export default function App() {
           <SettingsPanel />
           <HotkeyGuide />
           <RouteDialog />
-          <McpBridge />
+          {onDesktopOS() && <McpBridge />}
           {lineOverlays("desktop").map(({ id, Overlay }) => (
             <Overlay key={id} />
           ))}

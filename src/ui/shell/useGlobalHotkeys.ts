@@ -18,7 +18,7 @@
 import { useEffect } from "react";
 import { useUiStore } from "../../store/uiStore";
 import { useNavHistoryStore } from "../../store/navHistoryStore";
-import { isEditableTarget, matchChord, resolveHotkey } from "./hotkeys";
+import { IS_MAC, isEditableTarget, matchChord, resolveHotkey } from "./hotkeys";
 import { loadHotkeyOverrides } from "./hotkeyOverrides";
 import { pageOfNavHotkey } from "./pages";
 // 查 `lines/runtime`、不 import `lines/mounts`：本 hook 在 App 的 import 清單裡排在核心元件之前，
@@ -55,8 +55,11 @@ export function useGlobalHotkeys(enabled = true) {
         return;
       }
       if (!hit) {
+        const macHistBack = IS_MAC && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "[" && !isEditableTarget(e.target);
+        const macHistFwd = IS_MAC && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "]" && !isEditableTarget(e.target);
         if (
           e.key === "BrowserBack" ||
+          macHistBack ||
           (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowLeft" && !isEditableTarget(e.target))
         ) {
           if (useNavHistoryStore.getState().goBack()) {
@@ -65,6 +68,7 @@ export function useGlobalHotkeys(enabled = true) {
           }
         } else if (
           e.key === "BrowserForward" ||
+          macHistFwd ||
           (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowRight" && !isEditableTarget(e.target))
         ) {
           if (useNavHistoryStore.getState().goForward()) {

@@ -22,6 +22,7 @@ import { Toggle } from "../../common/Toggle";
 import { useShell } from "../../mobile/useShell";
 import { CategoryBadge } from "../CategoryBadge";
 import { noticePermission, onAndroid, type NoticePermission } from "../notice";
+import { isIosUi, isMacUi } from "../../../lib/platform";
 import { Sub } from "./controls";
 
 function Setting({ title, note, dim = false, children }: { title: string; note: string; dim?: boolean; children: ReactNode }) {
@@ -51,11 +52,14 @@ export function NoticeSettings() {
   const setTiles = useTimetableStore((s) => s.setNoticeTilesEnabled);
   const setPins = useTimetableStore((s) => s.setNoticePins);
 
-  // 真實平台：Android＝OS 常駐通知（要權限、有精準鬧鐘問題）；桌機＝系統匣（不需要通知權限）
+  // 真實平台：Android＝OS 常駐通知；iOS＝主畫面／鎖屏小工具（WidgetKit）；macOS＝頂部選單列；Windows＝系統匣
   const android = onAndroid();
+  const ios = !android && isIosUi();
+  const mobile = android || ios;
+  const mac = !mobile && isMacUi();
   const [perm, setPerm] = useState<NoticePermission>("granted");
   useEffect(() => {
-    if (!android) return;
+    if (!mobile) return;
     let alive = true;
     void noticePermission().then((p) => {
       if (alive) setPerm(p);
@@ -63,7 +67,7 @@ export function NoticeSettings() {
     return () => {
       alive = false;
     };
-  }, [android]);
+  }, [mobile]);
 
   const tiles = useMemo(() => noticeTiles(categories, recentIds, pins, runningCatId), [categories, recentIds, pins, runningCatId]);
   const pool = useMemo(() => leafCategories(categories), [categories]);
@@ -117,15 +121,31 @@ export function NoticeSettings() {
   return (
     <section className="ns-tt-mgr-settings ns-tt-notice-sec">
       {/* UI 丙-4 B1：〈通知〉自己是一個籤了，節標「通知」跟籤名重複、拿掉；說明照留 */}
-      <Sub>開關只記在這台{android ? "手機" : "電腦"}；釘選分類兩台一起。</Sub>
+      <Sub>開關只記在這台{mobile ? "手機" : "電腦"}；釘選分類各裝置一起同步。</Sub>
 
       <Setting
-        title={android ? "運行中顯示在通知欄" : "運行中顯示在系統匣"}
-        note={android ? "常駐通知：顯示計時、到着、換車；停車中也留著" : "圖示紅點、滑鼠移過看時間、右鍵到着／換車"}
+        title={
+          android
+            ? "運行中顯示在通知欄"
+            : ios
+              ? "運行中同步至主畫面／鎖屏小工具"
+              : mac
+                ? "運行中顯示在頂部選單列"
+                : "運行中顯示在系統匣"
+        }
+        note={
+          android
+            ? "常駐通知：顯示計時、到着、換車；停車中也留著"
+            : ios
+              ? "iOS 改以原生小工具顯示即時班次與待辦，點一下直跳到着或換車"
+              : mac
+                ? "單色車票圖示與即時班次時間，點一下到着／換車"
+                : "圖示紅點、滑鼠移過看時間、右鍵到着／換車"
+        }
       >
         <Toggle on={noticeEnabled} onFlip={() => void setNoticeEnabled(!noticeEnabled)} label="運行中顯示" />
       </Setting>
-      {android && noticeEnabled && perm !== "granted" && (
+      {mobile && noticeEnabled && perm !== "granted" && (
         <div className="ns-tt-setting is-hint">
           <span className="ns-tt-setting-k is-warn">需要允許通知</span>
           <button
@@ -158,7 +178,15 @@ export function NoticeSettings() {
 
       <Setting
         title="常用分類"
-        note={android ? "通知下方顯示 5 個分類，點一下就換車" : "系統匣「換車 ▸」最上面的 5 個分類"}
+        note={
+          android
+            ? "通知下方顯示 5 個分類，點一下就換車"
+            : ios
+              ? "主畫面中尺寸小工具顯示常用分類，點一下直跳発車"
+              : mac
+                ? "選單列「換車 ▸」最上面的 5 個分類"
+                : "系統匣「換車 ▸」最上面的 5 個分類"
+        }
         dim={!noticeEnabled}
       >
         <Toggle on={tilesEnabled} onFlip={() => void setTiles(!tilesEnabled)} label="常用分類" disabled={!noticeEnabled} />
@@ -191,8 +219,10 @@ export function NoticeSettings() {
           })}
         </div>
         <div className="ns-tt-pin-prev">
-          <span className="ns-tt-pin-prev-k">{android ? "通知預覽" : "系統匣「換車 ▸」預覽"}</span>
-          {android ? (
+          <span className="ns-tt-pin-prev-k">
+            {android ? "通知預覽" : ios ? "小工具常用分類預覽" : mac ? "選單列「換車 ▸」預覽" : "系統匣「換車 ▸」預覽"}
+          </span>
+          {mobile ? (
             <div className="ns-tt-pin-prev-nt">
               {tiles.map((c) => (
                 <span
@@ -224,6 +254,7 @@ export function NoticeSettings() {
       </div>
 
       {android && <Sub>鎖定畫面的顯示內容，依手機通知設定而定</Sub>}
+      {ios && <Sub>長按主畫面或鎖定畫面空白處 → 點「＋」搜尋私鐵手帳即可加入小工具</Sub>}
     </section>
   );
 }

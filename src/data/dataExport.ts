@@ -11,6 +11,7 @@
  */
 import { getDb, nowUtcIso } from "../lib/db";
 import { DEFAULT_DAY_START_HOUR, parseDayStartHour } from "../lib/date";
+import { onAndroid } from "../lib/platform";
 import { MOCK_MODE } from "./index";
 import {
   buildExportPayload,
@@ -82,11 +83,6 @@ export async function readExportRows(scope: ExportScope): Promise<ExportRows> {
   }
 
   return { tables, nodes, dayStartHour, schema };
-}
-
-/** Android（真平台，不看殼寬）：存檔走 SAF，filter 收 MIME（同 backupRepository／mcp/client） */
-function onAndroid(): boolean {
-  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 }
 
 /**

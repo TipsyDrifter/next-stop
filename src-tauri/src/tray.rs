@@ -17,7 +17,9 @@ use std::sync::OnceLock;
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 // 旅客筆記⑤（契約 §3.6／§0-17）：選單「記一句」的 id 與點擊後的動作都在 capture.rs，tray 只負責把它畫進選單
@@ -36,6 +38,7 @@ const TOOLTIP_IDLE: &str = "Next Stop";
 
 /// 運行中圓點的顏色＝印章紅 `--color-seal` 的亮色主題值 `#AD3D2B`（`src/styles/theme.css:66`）。
 /// 系統匣不跟 App 主題換色：工作列的深淺是 Windows 的設定，不是我們的；靠外圈白邊在深色工作列上辨識。
+#[cfg(any(not(target_os = "macos"), test))]
 const SEAL_RGB: [u8; 3] = [0xAD, 0x3D, 0x2B];
 
 /// 開機算一次的兩張圖（預設＋運行中）。`tray_set_status` 每次換圖都從這裡拿，不重算。
@@ -117,9 +120,17 @@ pub(crate) fn parse_tt_menu_id(id: &str) -> Option<TrayAction> {
     }
 }
 
-/// Windows 選單把 `&` 當成快速鍵記號（tauri menu 文件：要顯示 `&` 得寫 `&&`）；分類名可能含 `&`
+/// Windows 選單把 `&` 當成快速鍵記號（tauri menu 文件：要顯示 `&` 得寫 `&&`）；
+/// macOS 的 NSMenuItem 不解析 `&`，照搬雙寫會真的印出 `&&`，故僅於 Windows 跳脫。
 fn menu_text(s: &str) -> String {
-    s.replace('&', "&&")
+    #[cfg(windows)]
+    {
+        s.replace('&', "&&")
+    }
+    #[cfg(not(windows))]
+    {
+        s.to_string()
+    }
 }
 
 /// 一個分類列：正在跑的那個＝打勾、不能點（原型「✓ 創作」灰字）；其餘＝可點的一般列
@@ -231,6 +242,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, spec: Option<&TrayMenuSpec>) -> ta
 /// - 圓點貼著右下角（留出白邊的寬度）；邊緣做 1px 的覆蓋率反鋸齒，縮圖後不毛邊。
 /// - 合成用 straight alpha 的 "over"：原圖右下角若是透明，圓點照樣是實心不透明。
 /// - 輸入長度與寬高對不上（壞圖）⇒ 原樣複製回去，不 panic（寧可沒有紅點，也不要殼層崩）。
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn compose_running_badge(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut out = rgba.to_vec();
     let (w, h) = (width as usize, height as usize);
@@ -268,6 +280,7 @@ pub(crate) fn compose_running_badge(rgba: &[u8], width: u32, height: u32) -> Vec
 }
 
 /// straight alpha 的 "over"：把不透明度 `a` 的 `src` 色疊到 `dst`（RGBA）上
+#[cfg(any(not(target_os = "macos"), test))]
 fn over(src: [u8; 3], a: f32, dst: [u8; 4]) -> [u8; 4] {
     if a <= 0.0 {
         return dst;
@@ -307,19 +320,89 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 建系統匣圖示（`lib.rs` 的 `setup` 叫）。失敗只回錯、由呼叫端寫 log——系統匣建不起來不該讓 App 開不了。
+/// 繪製 macOS 頂部選單列（Menu Bar）專用的 44×44 @2x 單色模版車票圖示（RGBA：純黑＋Alpha）。
+/// 搭配 `icon_as_template(true)` 後，macOS 會依選單列深淺背景自動反白著色：
+/// - `running = false`（停車中）：極簡鏤空硬券車票（左右半圓剪票口＋左側虛線票根撕線）；
+/// - `running = true`（運行中）：左側票根實心填滿＋右票面中央實心運行指示點。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn render_macos_template_icon(running: bool) -> Vec<u8> {
+    const SIZE: usize = 44;
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+    // 票面邊界：x ∈ [4, 40]（寬 36）、y ∈ [11, 33]（高 22）、圓角半徑 4.0
+    let (cx, cy) = (22.0f32, 22.0f32);
+    let (hx, hy, rad) = (18.0f32, 11.0f32, 4.0f32);
+    let notch_r = 4.2f32;
+    let stroke = 2.8f32;
+    let stub_x = 14.5f32;
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            // 圓角矩形 SDF（負＝內部、正＝外部）
+            let qx = (px - cx).abs() - (hx - rad);
+            let qy = (py - cy).abs() - (hy - rad);
+            let rect_sdf = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad;
+            // 左右兩側半圓剪票缺口（從票面挖除）
+            let left_notch = (px - 4.0).hypot(py - cy) - notch_r;
+            let right_notch = (px - 40.0).hypot(py - cy) - notch_r;
+            let ticket_sdf = rect_sdf.max(-left_notch).max(-right_notch);
+
+            // 票面外框（內縮 stroke 寬度）
+            let inside = (0.5 - ticket_sdf).clamp(0.0, 1.0);
+            let inner_hole = (0.5 - (ticket_sdf + stroke)).clamp(0.0, 1.0);
+            let mut alpha = (inside - inner_hole).clamp(0.0, 1.0);
+
+            if running {
+                // 運行中：左側票根（x <= stub_x）實心填滿
+                let stub_fill = (stub_x + 0.5 - px).clamp(0.0, 1.0) * inside;
+                // 右側票面中央實心運行指示圓點
+                let dot_d = (px - 27.0).hypot(py - cy);
+                let dot_cov = (3.6 + 0.5 - dot_d).clamp(0.0, 1.0) * inside;
+                alpha = alpha.max(stub_fill).max(dot_cov);
+            } else {
+                // 停車中：票根虛線撕線（y ∈ [14, 30] 間斷 3 段）
+                let line_x = (1.1 - (px - stub_x).abs()).clamp(0.0, 1.0);
+                let in_dash = (14.5..=17.5).contains(&py)
+                    || (20.5..=23.5).contains(&py)
+                    || (26.5..=29.5).contains(&py);
+                if in_dash {
+                    alpha = alpha.max(line_x * inside * 0.85);
+                }
+            }
+
+            let i = (y * SIZE + x) * 4;
+            rgba[i] = 0;
+            rgba[i + 1] = 0;
+            rgba[i + 2] = 0;
+            rgba[i + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    rgba
+}
+
+/// 建系統匣／macOS 頂部選單列圖示（`lib.rs` 的 `setup` 叫）。失敗只回錯、由呼叫端寫 log——系統匣建不起來不該讓 App 開不了。
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    // 圖案＝App 的預設視窗圖示（generate_context! 從 bundle 圖示嵌進來）；沒有就不換圖，只換 tooltip
-    if let Some(icon) = app.default_window_icon() {
-        let idle = icon.clone().to_owned();
-        let running = Image::new_owned(
-            compose_running_badge(idle.rgba(), idle.width(), idle.height()),
-            idle.width(),
-            idle.height(),
-        );
+    #[cfg(target_os = "macos")]
+    {
+        let idle = Image::new_owned(render_macos_template_icon(false), 44, 44);
+        let running = Image::new_owned(render_macos_template_icon(true), 44, 44);
         let _ = IMAGES.set(TrayImages { idle, running });
-    } else {
-        eprintln!("[tray] 沒有 default_window_icon，系統匣不換運行中圖示");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // 圖案＝App 的預設視窗圖示（generate_context! 從 bundle 圖示嵌進來）；沒有就不換圖，只換 tooltip
+        if let Some(icon) = app.default_window_icon() {
+            let idle = icon.clone().to_owned();
+            let running = Image::new_owned(
+                compose_running_badge(idle.rgba(), idle.width(), idle.height()),
+                idle.width(),
+                idle.height(),
+            );
+            let _ = IMAGES.set(TrayImages { idle, running });
+        } else {
+            eprintln!("[tray] 沒有 default_window_icon，系統匣不換運行中圖示");
+        }
     }
 
     // 一開機＝①a 的「開啟／分隔線／結束」；時刻表 init 完第一次 `tray_set_status` 帶 menu 才換成時刻表的選單
@@ -328,8 +411,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(TOOLTIP_IDLE)
         .menu(&menu)
-        // 左鍵＝叫出視窗；選單只給右鍵（D-時-25 (2)）
-        .show_menu_on_left_click(false)
+        // Windows：左鍵叫出視窗、右鍵開選單（D-時-25）；macOS Menu Bar：原生慣例為左鍵即拉開選單
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             // 旅客筆記⑤：「記一句」＝叫出捕捉小窗（與全域鍵 Ctrl+Alt+N 同一支 `capture::show`）。
             // 不經 `parse_tt_menu_id`（它對 "notes:capture" 照舊回 None），所以不會誤送 "tt-tray" 事件
@@ -349,8 +432,14 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                     }
                 }
             }
-        })
-        .on_tray_icon_event(|tray, event| {
+        });
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.on_tray_icon_event(|tray, event| {
             // 只認「左鍵放開」：按下就叫的話，放開那一下又會被 Windows 當成點在剛跳出來的視窗外
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -361,6 +450,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 show_main_window(tray.app_handle());
             }
         });
+    }
     if let Some(imgs) = IMAGES.get() {
         builder = builder.icon(imgs.idle.clone());
     }
@@ -368,20 +458,15 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 時刻表告訴殼層「現在要顯示什麼」（補充契約 §2-8；①b①c 契約 §5.11）：設 tooltip、換成運行中或預設圖示，
-/// 有給 `menu` 就整份重建右鍵選單。
-/// - `menu` 缺省（JS 不帶這個參數）⇒ **不動**選單（①a 的呼叫照舊成立）；
-/// - `menu` 的 header 是空字串 ⇒ 建回 ①a 的「開啟 Next Stop／分隔線／結束」（運行中顯示關掉，0-16）；
-/// - 其餘 ⇒ `build_menu(spec)` → `tray.set_menu(Some(menu))`。
-///
-/// async：tray 的 setter 會派到主執行緒等回覆，不在 IPC 的主執行緒路徑上同步等。
-/// 找不到 tray（例如建立失敗）回 `Ok(())`＋寫一行 log——前端不必為了殼層沒圖示丟錯。
+/// 時刻表告訴殼層「現在要顯示什麼」（補充契約 §2-8；①b①c 契約 §5.11；α-2 macOS Menu Bar 即時標題）：
+/// 設 tooltip、換成運行中或預設圖示，有給 `menu` 就整份重建選單；macOS 同步更新頂部選單列 `title`。
 #[tauri::command]
 pub async fn tray_set_status(
     app: AppHandle,
     running: bool,
     tooltip: String,
     menu: Option<TrayMenuSpec>,
+    title: Option<String>,
 ) -> Result<(), String> {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         eprintln!("[tray] tray_set_status：找不到系統匣圖示（建立失敗？），略過");
@@ -389,10 +474,20 @@ pub async fn tray_set_status(
     };
     tray.set_tooltip(Some(tooltip.as_str()))
         .map_err(|e| format!("更新系統匣提示文字失敗（{e}）"))?;
+    #[cfg(target_os = "macos")]
+    {
+        let bar_text = title.as_deref().unwrap_or("");
+        tray.set_title(Some(bar_text))
+            .map_err(|e| format!("更新選單列狀態文字失敗（{e}）"))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
     if let Some(imgs) = IMAGES.get() {
         let img = if running { &imgs.running } else { &imgs.idle };
         tray.set_icon(Some(img.clone()))
             .map_err(|e| format!("更新系統匣圖示失敗（{e}）"))?;
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_icon_as_template(true);
     }
     if let Some(spec) = menu {
         let m = build_menu(&app, Some(&spec))
@@ -534,7 +629,28 @@ mod tests {
 
     #[test]
     fn 選單文字的and要跳脫() {
+        #[cfg(windows)]
         assert_eq!(menu_text("讀書&筆記"), "讀書&&筆記");
+        #[cfg(not(windows))]
+        assert_eq!(menu_text("讀書&筆記"), "讀書&筆記");
         assert_eq!(menu_text("創作"), "創作");
+    }
+
+    #[test]
+    fn macos單色模版圖示_尺寸與純黑通道與運行中辨識() {
+        let idle = render_macos_template_icon(false);
+        let run = render_macos_template_icon(true);
+        assert_eq!(idle.len(), 44 * 44 * 4);
+        assert_eq!(run.len(), 44 * 44 * 4);
+        // 模版圖示所有像素 RGB 皆為 0（僅靠 Alpha 讓 macOS 自動著色）
+        for chunk in idle.chunks_exact(4).chain(run.chunks_exact(4)) {
+            assert_eq!(&chunk[0..3], &[0, 0, 0]);
+        }
+        // 外緣透明、票面框有不透明像素
+        assert_eq!(px(&idle, 44, 0, 0)[3], 0);
+        assert!(px(&idle, 44, 22, 12)[3] > 200);
+        // 運行中右票面中央指示點亮起、停車中該點透明
+        assert_eq!(px(&idle, 44, 27, 22)[3], 0);
+        assert!(px(&run, 44, 27, 22)[3] > 200);
     }
 }

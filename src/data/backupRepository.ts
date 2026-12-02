@@ -17,6 +17,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { onAndroid, onIOS, onMobileOS } from "../lib/platform";
 
 /* ═══════════════════════════════════════════════════════════════════════
    型別（與 Rust `src-tauri/src/backup.rs` 的 serde 型別同名同形）
@@ -238,11 +239,6 @@ export const BACKUP_COMMANDS = {
   exportPicked: "backup_export_picked",
 } as const;
 
-/** Android（真平台，不看殼寬）：檔案選擇器回 content:// URI、存檔走 SAF（同 mcp/client.ts 的判斷） */
-function onAndroid(): boolean {
-  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-}
-
 /**
  * 真機實作（WP1 填）。每支對應一次 `invoke`，參數名即 args 物件的鍵（Rust 端同名參數）。
  * `pickDirectory`／`pickDbFile` 走 `@tauri-apps/plugin-dialog`（capability `dialog:allow-open`）；
@@ -276,10 +272,16 @@ export class TauriBackupRepository implements BackupRepository {
     return invoke<FileInfo>(BACKUP_COMMANDS.validateFile, { path });
   }
 
-  /** 成功不會回來（Rust 端 `app.restart()`）；這個 Promise 只會 reject 或永遠 pending。 */
+  /**
+   * 桌機／Android：Rust 端觸發進程重啟，成功不會回來；
+   * iOS：Apple 規範禁止 App 自我結束進程，Rust 觸發主 WebView 軟重載後回 Ok，這裡保持 pending 等待頁面重整。
+   */
   async restore(path: string): Promise<never> {
     await invoke<void>(BACKUP_COMMANDS.restore, { path });
-    // 走到這裡代表 Rust 回來了卻沒重啟——當成失敗處理，別讓 UI 以為還原完成了
+    if (onIOS()) {
+      return new Promise<never>(() => undefined);
+    }
+    // 走到這裡代表桌機／Android 的 Rust 回來了卻沒重啟——當成失敗處理，別讓 UI 以為還原完成了
     throw new Error("還原指令回來了但 App 沒有重新啟動，請手動重開私鐵手帳確認資料。");
   }
 
@@ -291,10 +293,10 @@ export class TauriBackupRepository implements BackupRepository {
 
   async pickDbFile(): Promise<string | null> {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    if (onAndroid()) {
-      // Android：副檔名 filter 會被換成 MIME（`db` 對不到任何 MIME，選擇器就什麼都不給選）——不設 filter，選了再驗
+    if (onMobileOS()) {
+      // Android（SAF）與 iOS（Files App）都不設嚴格 `.db` filter（避免系統選檔器灰掉無法挑選），選完後統一進暫存由 Rust 驗檔
       const uri = await open({ multiple: false, directory: false, title: "選一個備份檔還原" }).catch((e: unknown) => {
-        // 主人按返回＝plugin reject「cancelled」，當成取消
+        // 主人按返回或取消＝plugin reject「cancelled」，當成取消
         if (String(e).toLowerCase().includes("cancel")) return null;
         throw e;
       });

@@ -132,3 +132,23 @@ export function trayTooltipOf(input: {
   const start = msOf(r.started_at);
   return TT_TRAY_TEXT.tooltip(trayRunName(catName(input.catById, r.category_id), input.linkLabel), start, trayElapsedMs(start, input.now));
 }
+
+/**
+ * macOS 頂部選單列（Menu Bar）即時標題：
+ * - 未開啟「運行中顯示」或未發車 ⇒ 空字串（僅顯示單色模版車票圖示，不佔選單列空間）；
+ * - 運行中 ⇒ 精簡格式「分類 1h20m」（分類名逾 8 字截斷加「…」，避免撐爆 MacBook 瀏海選單列）。
+ */
+export function trayBarTitleOf(input: {
+  enabled: boolean;
+  running: TimeBlockRow | null;
+  catById: Record<string, TimeCategoryRow>;
+  now: number;
+}): string {
+  if (!input.enabled || !input.running) return "";
+  const raw = catName(input.catById, input.running.category_id);
+  const chars = Array.from(raw);
+  const name = chars.length <= 8 ? raw : chars.slice(0, 7).join("") + "…";
+  const start = msOf(input.running.started_at);
+  const dur = fmtDur(trayElapsedMs(start, input.now));
+  return `${name} ${dur}`;
+}

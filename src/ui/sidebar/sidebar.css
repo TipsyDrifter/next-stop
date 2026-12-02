@@ -34,6 +34,10 @@
   pointer-events: none;
   overflow: hidden;
 }
+/* macOS：書封頂緣貼齊 y=0，讓 38px 書封頂列與右側天空標題列共享同一條 y=19px 紅黃綠燈號基準線 */
+:root[data-platform="macos"] .cover {
+  padding-top: 0;
+}
 .cover .brand h1 {
   font-family: var(--font-display); font-weight: 700;
   font-size: 21px; letter-spacing: .34em; text-indent: .34em; /* 字面值：書封刊名 21px（原型）；桌機字階沒有這一階（原型逐字） */

@@ -20,6 +20,9 @@ import { invoke, addPluginListener } from "@tauri-apps/api/core";
 import { MOCK_MODE } from "../../data";
 import { TIMETABLE_ID_NAMESPACE, fmtClock, isoOf } from "../../domain/timetable";
 import type { NoticeState, PendingAction } from "../../domain/timetableNotice";
+import { onAndroid, onMobileOS } from "../../lib/platform";
+
+export { onAndroid };
 
 /* ───────── 對帳 log（原 notice.ts:37-54） ───────── */
 
@@ -41,19 +44,9 @@ export function noticeLog(kind: NoticeLogEntry["kind"], detail: string): void {
   console.info(`[tt:notice] ${kind} ${detail}${MOCK_MODE ? "（mock，不呼叫外掛）" : ""}`);
 }
 
-/**
- * 真實平台是不是 Android（①a 補充契約 §3-1）。以前看 `timetableShell() === "mobile"`＝排版，
- * 桌機視窗拉窄到 ≤767px 就誤走 Android 通知路徑、跳出收不回的 Windows 系統通知。
- * 用 userAgent 而不是 `@tauri-apps/plugin-os`：專案沒有這個依賴（加它＝npm＋crate＋capability 三處），
- * 而 Android System WebView 的 UA 一定帶 "Android"、Windows 的 WebView2 一定不帶——拉窄視窗不會改 UA。
- */
-export function onAndroid(): boolean {
-  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-}
-
-/** 真的叫 Kotlin？（Android 且不是 mock） */
+/** 真的叫行動端原生 plugin？（Android Kotlin 或 iOS Swift，且不是 mock） */
 function live(): boolean {
-  return onAndroid() && !MOCK_MODE && typeof window !== "undefined";
+  return onMobileOS() && !MOCK_MODE && typeof window !== "undefined";
 }
 
 /* ───────── 型別 ───────── */

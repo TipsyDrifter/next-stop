@@ -26,6 +26,7 @@ import { BACKUP_KEEP_OPTIONS, BACKUP_SAFETY_KEEP, type BackupKind, type RestoreC
 import { SealReceipt } from "../stamps/Stamps";
 import { CloudSnapshots, CLOUD_TEXT, RESTORE_CHOICES, RESTORE_CONSEQUENCE, fmtBytes } from "../common/CloudSnapshots";
 import { DataExportBlock } from "../settings/DataExportBlock";
+import { isIosUi } from "../../lib/platform";
 import "./mobileBackup.css";
 
 const KIND_LABEL: Record<BackupKind, string> = { auto: "自動", manual: "手動", safety: "保險" };
@@ -46,6 +47,7 @@ export const MOBILE_BACKUP_TEXT = {
   saveCopy: "另存一份…",
   /** ③ 的替代做法要寫在畫面上（雙端同等：平台做不到的要寫明替代） */
   saveCopyNote: "手機不能指定第二備份位置：要把備份帶離這支手機，按「另存一份…」存到下載或雲端硬碟；換手機時，在新手機按「從檔案還原…」選那份檔。",
+  saveCopyNoteIos: "iPhone 不能指定第二備份資料夾：要把備份帶離這支手機，按「另存一份…」存進系統「檔案（Files）／iCloud 雲碟」；換手機時，在新手機按「從檔案還原…」挑回那份檔即可。",
 } as const;
 
 export default function MobileBackup({ onBack }: { onBack: () => void }) {
@@ -242,7 +244,9 @@ export default function MobileBackup({ onBack }: { onBack: () => void }) {
               從檔案還原…
             </button>
           </div>
-          <p className="m2-note m2-bk-save-note">{MOBILE_BACKUP_TEXT.saveCopyNote}</p>
+          <p className="m2-note m2-bk-save-note">
+            {isIosUi() ? MOBILE_BACKUP_TEXT.saveCopyNoteIos : MOBILE_BACKUP_TEXT.saveCopyNote}
+          </p>
         </div>
 
         {/* ④ʹ 雲端（加入同步才有；還原方式與上面共用一顆，同桌機籤）——沒加入留一句，免得以為雲端快照沒了 */}

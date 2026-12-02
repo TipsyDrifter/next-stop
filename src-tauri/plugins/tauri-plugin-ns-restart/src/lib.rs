@@ -31,12 +31,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// 真重啟。呼叫端先做完 DB 收尾（關 pool、WAL checkpoint）再叫——順序與現有三個 `app.restart()` 呼叫點相同。
-/// Android：叫 Kotlin 在前景重啟任務。成功時 Kotlin **不回應**、親手 `exitProcess` 結束整個行程，所以
-/// `run_mobile_plugin` 會一直擋在這裡直到行程死掉——不能先回應再各自退出，否則 Rust 的 exit 可能搶在
-/// startActivity 之前、新任務沒交出去就死了。走到下一行的 `exit(0)` 只有兩種：plugin 沒掛上、或 Kotlin reject
-/// （行為退回原狀＝只退出，資料的收尾標記都已落地）。其餘平台：照舊 `app.restart()`。
-pub fn restart_app<R: Runtime>(app: &AppHandle<R>) -> ! {
+/// 真重啟／iOS 軟重載。呼叫端先做完 DB 收尾（關 pool、WAL checkpoint）再叫。
+/// - Android：叫 Kotlin 在前景重啟任務並結束行程。
+/// - iOS：Apple 規範禁止 App 自我結束或重啟行程（`app.restart()` 會退化成閃退），改為重載主 WebView
+///   回到首頁重新走完整冷啟動流程（重驗 db_gate、重開 SQLite pool、執行 `sync_finish_restore`）。
+/// - 桌機（Windows／macOS／Linux）：照舊 `app.restart()`。
+pub fn restart_app<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         use tauri::Manager;
@@ -45,7 +45,17 @@ pub fn restart_app<R: Runtime>(app: &AppHandle<R>) -> ! {
         }
         std::process::exit(0);
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        use tauri::Manager;
+        let w = app
+            .get_webview_window("main")
+            .ok_or_else(|| "找不到主畫面，請手動關閉再重新開啟私鐵手帳。".to_string())?;
+        w.eval("window.location.replace(window.location.origin + '/')")
+            .map_err(|e| format!("無法重新載入私鐵手帳畫面，請手動重開（{e}）。"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         app.restart()
     }

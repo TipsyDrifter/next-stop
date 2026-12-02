@@ -53,6 +53,12 @@ desktop.ini
 keystore.properties
 key.properties
 
+# ─── Apple 簽章憑證與雲端自動產生的 iOS Xcode 專案（由 scripts/apple/patch-ios-project.mjs 冪等重現） ───
+*.p12
+*.mobileprovision
+*.p8
+src-tauri/gen/apple/
+
 # 簽章私鑰與密碼備份（主人本機保管；私鑰進 repo＝任何拿到 repo 的人都能簽假更新）
 files/secrets/
 

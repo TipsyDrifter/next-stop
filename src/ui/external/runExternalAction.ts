@@ -14,11 +14,11 @@ import { msOf } from "../../domain/timetable";
 import { externalLinkExpired, parseExternalLink, type ExternalAction } from "../../domain/externalLink";
 import { parseTarget } from "../../domain/reminders";
 import { notifyOnce } from "../../lib/notify";
+import { onMobileOS } from "../../lib/platform";
 import { isMobileShell } from "../../lib/shell";
 import { TT_TEXT, useTimetableStore, waitForTimetableSyncSettle } from "../../store/timetableStore";
 import { useUiStore } from "../../store/uiStore";
 import { openReminderTarget } from "../reminders/openReminderTarget";
-import { onAndroid } from "../timetable/ttNoticeBridge";
 
 /** 動作前等同步的上限（同 noticePending 的 SETTLE_MS） */
 const SYNC_SETTLE_MS = 5_000;
@@ -32,7 +32,7 @@ async function mainHidden(): Promise<boolean> {
   if (typeof document === "undefined") return false;
   if (document.visibilityState === "hidden") return true;
   // WebView2 被縮小或藏到系統匣時 visibilityState 都還是 visible（沙盒實測），桌機要另外問視窗
-  if (onAndroid()) return false;
+  if (onMobileOS()) return false;
   try {
     const w = getCurrentWindow();
     return !(await w.isVisible()) || (await w.isMinimized());
@@ -42,7 +42,7 @@ async function mainHidden(): Promise<boolean> {
 }
 
 function notifyNow(message: string): void {
-  void notifyOnce(`external:${++notifySeq}`, { title: "私鐵手帳", body: message }, true, onAndroid() ? "mobile" : "desktop");
+  void notifyOnce(`external:${++notifySeq}`, { title: "私鐵手帳", body: message }, true, onMobileOS() ? "mobile" : "desktop");
 }
 
 /** 講一句：看得到主視窗＝toast；藏著＝系統通知 */

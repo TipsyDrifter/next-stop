@@ -32,6 +32,7 @@ import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { noticePermission, type NoticePermission } from "../timetable/notice";
 import { onAndroid } from "../timetable/ttNoticeBridge";
+import { isMacUi, onMobileOS } from "../../lib/platform";
 import { openReminderTarget } from "./openReminderTarget";
 import { refreshReminders } from "./reminderRuntime";
 import "./reminders.css";
@@ -325,6 +326,8 @@ function PermissionRow() {
 
 export function ReminderSettingsBody({ shell }: { shell: Shell }) {
   const android = onAndroid();
+  const mobile = onMobileOS();
+  const mac = !mobile && isMacUi();
   const load = useReminderStore((s) => s.load);
   const settings = useReminderStore((s) => s.settings);
   const update = useReminderStore((s) => s.update);
@@ -343,15 +346,15 @@ export function ReminderSettingsBody({ shell }: { shell: Shell }) {
   return (
     <div className="ns-rm">
       <p className="ns-note ns-rm-head">
-        開關只記在這台{android ? "手機" : "電腦"}。
-        {!android && (
+        開關只記在這台{mobile ? "手機" : "電腦"}。
+        {!mobile && (
           <>
             <br />
-            App 要開著才收得到，縮到系統匣也算；開 App 時補當天漏掉的。
+            App 要開著才收得到，縮到{mac ? "頂部選單列" : "系統匣"}也算；開 App 時補當天漏掉的。
           </>
         )}
       </p>
-      {android && <PermissionRow />}
+      {mobile && <PermissionRow />}
 
       {gentlePrompts.length > 0 && (
         <section className="ns-rm-gentle" aria-label="當期回顧提醒">

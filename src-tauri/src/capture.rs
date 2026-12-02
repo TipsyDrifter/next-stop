@@ -35,7 +35,10 @@ pub const EV_CAPTURE_SHOW: &str = "notes:capture-show"; // Rust → 小窗（emi
 pub const MINIMIZED_ARG: &str = "--minimized";
 /// 系統匣「記一句」的選單 id（`tray.rs` 的 `build_menu`／`on_menu_event` 用）
 pub const TRAY_MENU_ID: &str = "notes:capture";
-pub const HOTKEY_ACCEL: &str = "Ctrl+Alt+N"; // 預設鍵；使用者改過的鍵在 `CaptureShell.accel`
+#[cfg(target_os = "macos")]
+pub const HOTKEY_ACCEL: &str = "Cmd+Alt+N"; // macOS 預設 ⌘⌥N；使用者改過的鍵在 `CaptureShell.accel`
+#[cfg(not(target_os = "macos"))]
+pub const HOTKEY_ACCEL: &str = "Ctrl+Alt+N"; // Windows 預設 Ctrl+Alt+N；使用者改過的鍵在 `CaptureShell.accel`
 
 /// 正式版的 identifier；`run_value_name` 收到空字串時的退路
 const DEFAULT_IDENTIFIER: &str = "app.shitetsu.nextstop";
@@ -304,9 +307,15 @@ fn restore_previous_foreground<R: Runtime>(app: &AppHandle<R>) -> bool {
 // ───────────────────────── 熱鍵 ─────────────────────────
 
 fn default_hotkey() -> Shortcut {
-    // global-hotkey 0.8.0 `HotKey::new(mods: Option<Modifiers>, key: Code)`（`Shortcut` 是它的 re-export 別名），
-    // `HotKey: Copy + PartialEq`；已對照原始碼，未編譯
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN)
+    // macOS 使用 ⌘⌥N（Modifiers::SUPER | Modifiers::ALT），Windows 使用 Ctrl+Alt+N
+    #[cfg(target_os = "macos")]
+    {
+        Shortcut::new(Some(Modifiers::SUPER | Modifiers::ALT), Code::KeyN)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN)
+    }
 }
 
 /// 前端送來的 `Ctrl+Alt+N` 格式（global-hotkey 的 `FromStr`）；格式不對回 Err，鍵維持原樣。
@@ -413,10 +422,15 @@ fn build_capture_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .find(|c| c.label == CAPTURE_WINDOW)
         .cloned()
         .ok_or_else(|| format!("找不到快捷小窗設定（`{CAPTURE_WINDOW}`），無法開啟"))?;
-    tauri::WebviewWindowBuilder::from_config(app, &cfg)
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    let w = tauri::WebviewWindowBuilder::from_config(app, &cfg)
         .and_then(|b| b.build())
-        .map(|_| ())
-        .map_err(|e| format!("建立快捷小窗失敗（{e}）"))
+        .map_err(|e| format!("建立快捷小窗失敗（{e}）"))?;
+    #[cfg(target_os = "macos")]
+    if let Err(e) = w.set_visible_on_all_workspaces(true) {
+        eprintln!("[capture] set_visible_on_all_workspaces 失敗：{e}");
+    }
+    Ok(())
 }
 
 /// 帶 `--minimized` 啟動時，主視窗一直藏著；萬一系統匣沒建起來（tray::init 失敗）就沒有任何入口了。
@@ -542,6 +556,10 @@ fn show_inner<R: Runtime>(app: &AppHandle<R>, allow_rebuild: bool) {
 /// 把小窗叫到前景可打字的狀態：還原「章播放中」的不可聚焦＋點擊穿透 → （有座標就）定位 → unminimize → show → set_focus。
 /// `show_inner` 與 `capture_hide(revive)` 共用——上一輪存檔後的旗標若沒被清掉，這裡一定要還原，不然小窗叫出來打不了字。
 fn focus_capture_window<R: Runtime>(w: &tauri::WebviewWindow<R>, pos: Option<(i32, i32)>) {
+    #[cfg(target_os = "macos")]
+    if let Err(e) = w.set_visible_on_all_workspaces(true) {
+        eprintln!("[capture] set_visible_on_all_workspaces 失敗：{e}");
+    }
     if let Err(e) = w.set_ignore_cursor_events(false) {
         eprintln!("[capture] set_ignore_cursor_events(false) 失敗：{e}");
     }
@@ -893,6 +911,10 @@ mod tests {
             parse_accel("Ctrl+Alt+Space").unwrap(),
             Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space)
         );
+        assert_eq!(
+            parse_accel("Cmd+Alt+N").unwrap(),
+            Shortcut::new(Some(Modifiers::SUPER | Modifiers::ALT), Code::KeyN)
+        );
         assert!(parse_accel("Ctrl+Alt+").is_err());
         assert!(parse_accel("Ctrl+不是鍵").is_err());
     }
@@ -907,7 +929,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             v,
-            serde_json::json!({ "hotkeyRegistered": false, "hotkeyError": "not wired", "accel": "Ctrl+Alt+N" })
+            serde_json::json!({ "hotkeyRegistered": false, "hotkeyError": "not wired", "accel": HOTKEY_ACCEL })
         );
     }
 

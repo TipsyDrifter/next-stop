@@ -52,6 +52,7 @@
   bottom: 0;
   width: var(--cover-w, 236px);
   height: 100vh;
+  height: 100dvh;
   padding: 8px 22px 24px;
   z-index: 36;
   opacity: 1;
@@ -156,6 +157,9 @@
   /* ── 3.2 TitleBar 緊湊保護 ── */
   .ns-titlebar {
     padding-left: 8px;
+  }
+  :root[data-platform="macos"]:not([data-fullscreen="1"]) .ns-titlebar {
+    padding-left: 80px;
   }
   .ns-titlebar-spacer {
     min-width: 8px;
@@ -666,5 +670,68 @@
   .ns-narrow-backdrop,
   .ns-app[data-narrow="1"] .cover {
     transition: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+ * 七、iPadOS ＆ 折疊機展開大螢幕跨頁（專卷 α 第四梯）
+ *   - iPadOS / iPhone Duo 展開進入桌機跨頁殼（data-shell="desktop"）時：
+ *     1. 根高度改吃 100dvh / --m-vvh（防 iPadOS 螢幕軟鍵盤與頂底條裁切）並保留安全區內距；
+ *     2. 觸控友善熱區（≥ 40–44px）：書封導航、路線列、頂列工具與關閉鈕不縮成滑鼠細顆粒；
+ *     3. 雙欄跨頁與折疊中縫（horizontal-viewport-segments: 2 / narrow 雙欄）留出中央裝訂脊留白，
+ *        確保 2×4 週間見開き、運行報告跨頁與彈窗不被實體摺痕裁切。
+ * ═══════════════════════════════════════════════════════ */
+
+:root[data-platform="ios"] .ns-app[data-shell="desktop"] {
+  height: 100vh;
+  height: 100dvh;
+  height: var(--m-vvh, 100dvh);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-platform="ios"] .ns-app[data-shell="desktop"] .cover {
+  height: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(22px, env(safe-area-inset-left, 0px));
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .ns-app[data-shell="desktop"] .page {
+  padding-right: max(var(--sheet-x, 28px), env(safe-area-inset-right, 0px));
+}
+
+/* iPadOS / 粗指標觸控平板在跨頁模式下的觸控熱區護欄（維持 40–44px 好點手感，不影響滑鼠桌機） */
+@media (pointer: coarse) {
+  .ns-app[data-shell="desktop"] .ns-tb-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .ns-app[data-shell="desktop"] .gnav-item,
+  .ns-app[data-shell="desktop"] .cover .route-item {
+    min-height: 42px;
+  }
+  .ns-app[data-shell="desktop"] .panel-close {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+/* 折疊機展開跨頁中線裝訂留白（適用 iPhone Duo 橫放 951pt 與支援 Viewport Segments 之雙屏裝置） */
+:root[data-platform="ios"] .ns-app[data-shell="desktop"][data-narrow="1"] .ns-rp-grid,
+:root[data-platform="ios"] .ns-app[data-shell="desktop"][data-narrow="1"] .ns-tt-stats-sum,
+:root[data-platform="ios"] .ns-app[data-shell="desktop"][data-narrow="1"] .ns-depot-facts {
+  column-gap: clamp(20px, 3vw, 32px);
+}
+
+@media (horizontal-viewport-segments: 2) {
+  .ns-app[data-shell="desktop"] .ns-rp-grid,
+  .ns-app[data-shell="desktop"] .ns-tt-stats-sum,
+  .ns-app[data-shell="desktop"] .ns-depot-facts,
+  .ns-app[data-shell="desktop"] .ns-ideal-aims-grid {
+    column-gap: clamp(28px, 4vw, 44px);
+  }
+  /* 雙屏展開時置中對話框自動偏向左頁或維持不壓中線的安全寬度 */
+  .ns-dialog {
+    max-width: min(92vw, calc(env(viewport-segment-width 0 0, 560px) * 1.6));
   }
 }

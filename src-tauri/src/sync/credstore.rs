@@ -81,7 +81,7 @@ pub struct SyncCredentials {
 }
 
 /// 這台實際使用的 keyring service 名＝app identifier（沙盒 exe 天然隔離）
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 fn service_of(app: &AppHandle) -> String {
     let id = app.config().identifier.trim().to_string();
     if id.is_empty() {
@@ -92,15 +92,38 @@ fn service_of(app: &AppHandle) -> String {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 桌機：OS 憑證庫（Windows Credential Manager／macOS Keychain）
+// Windows / macOS / iOS：OS 憑證庫（Windows 認證管理員／Apple Keychain）
 // ─────────────────────────────────────────────────────────────
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 mod backend {
     use super::*;
 
+    fn keychain_label() -> &'static str {
+        #[cfg(target_os = "windows")]
+        {
+            "Windows 認證管理員"
+        }
+        #[cfg(target_os = "macos")]
+        {
+            "macOS 鑰匙圈"
+        }
+        #[cfg(target_os = "ios")]
+        {
+            "iOS 鑰匙圈"
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
+        {
+            "系統憑證庫"
+        }
+    }
+
     fn entry(app: &AppHandle) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(&service_of(app), ENTRY)
-            .map_err(|_| "打不開系統保存密碼的地方（Windows 認證管理員），暫時讀不到同步憑證。".to_string())
+        keyring::Entry::new(&service_of(app), ENTRY).map_err(|_| {
+            format!(
+                "打不開系統保存密碼的地方（{}），暫時讀不到同步憑證。",
+                keychain_label()
+            )
+        })
     }
 
     pub fn load(app: &AppHandle) -> Result<Option<SyncCredentials>, String> {
@@ -133,7 +156,7 @@ mod backend {
 // ─────────────────────────────────────────────────────────────
 // Android：app 私有目錄的一個 0o600 檔（沒有 keyring 後端）
 // ─────────────────────────────────────────────────────────────
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 mod backend {
     use super::*;
     use std::fs;

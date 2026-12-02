@@ -32,6 +32,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { DEV_FLAGS, MOCK_MODE } from "../data";
+import { onAndroid } from "./platform";
 
 export interface NotifyPayload {
   title: string;
@@ -125,7 +126,8 @@ export async function notifyOnce(
       console.info(`[sync:notify] ${key} 沒有通知權限，只出橫幅`);
       return false;
     }
-    const withChannel = shell === "mobile" && (await ensureChannel());
+    // 只有 Android 需要建立通知頻道；iOS 的 NotificationPlugin.createChannel 回 "not implemented"
+    const withChannel = shell === "mobile" && onAndroid() && (await ensureChannel());
     const options = withChannel
       ? { title: payload.title, body: payload.body, channelId: NOTIFY_CHANNEL.id }
       : { title: payload.title, body: payload.body };

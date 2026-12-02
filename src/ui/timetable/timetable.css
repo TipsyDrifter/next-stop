@@ -2300,7 +2300,7 @@ button.ns-tt-stats-rname:focus-visible { outline: var(--focus-ring); outline-off
 .ns-tt-sched-veil { position: fixed; inset: 0; z-index: 48; background: transparent; }
 /* UI 丙-4 D4：材質＝.techo-card（PlanPopover 掛上；霧面玻璃同 Ctrl+P），這裡只管定位、排版與進場 */
 .ns-tt-sched-pop {
-  position: fixed; z-index: 49; max-height: calc(100vh - 24px); display: flex; flex-direction: column; overflow: hidden;
+  position: fixed; z-index: 49; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; overflow: hidden;
   color: var(--color-ink);
   opacity: 0; transform: translateX(-8px) scale(.97); transform-origin: left top;
   transition: opacity .16s ease, transform .4s var(--ns-tt-spring);

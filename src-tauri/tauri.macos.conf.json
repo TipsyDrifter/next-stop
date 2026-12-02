@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "私鐵手帳 · Next Stop",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 768,
+        "minHeight": 640,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 19
+        },
+        "acceptFirstMouse": true,
+        "shadow": true,
+        "visible": false,
+        "focus": false
+      },
+      {
+        "label": "capture",
+        "create": false,
+        "url": "index.html?window=capture",
+        "title": "記一句 · Next Stop",
+        "width": 640,
+        "height": 240,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "acceptFirstMouse": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "center": false,
+        "shadow": true,
+        "minimizable": false,
+        "maximizable": false,
+        "closable": true
+      },
+      {
+        "label": "pin",
+        "create": false,
+        "url": "pin.html",
+        "title": "桌面小窗 · Next Stop",
+        "width": 272,
+        "height": 96,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "acceptFirstMouse": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "visible": false,
+        "center": false,
+        "shadow": true,
+        "minimizable": false,
+        "maximizable": false
+      }
+    ]
+  },
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "infoPlist": "Info.macos.plist"
+    }
+  }
+}
