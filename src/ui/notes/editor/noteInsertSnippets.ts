@@ -249,3 +249,34 @@ export function replaceSlashWithSnippet(
   const stripped = src.slice(0, a) + src.slice(b);
   return applyNoteSnippet(stripped, a, a, kind);
 }
+
+/**
+ * 供 `/` 斜線選單 `/date` 與 `/mention` 使用：將 `[slashFrom, slashTo]` 替換為行內標記（如 `@2026-12-17` 或單一 `@`）。
+ * 當 `appendSpace` 為 `true` 時尾隨一個半形空白（若後方已有空白則不重複補）。
+ */
+export function replaceSlashWithInlineToken(
+  value: string,
+  slashFrom: number,
+  slashTo: number,
+  token: string,
+  appendSpace = true,
+): SnippetEditResult {
+  const src = String(value ?? "");
+  const [a, b] = clampRange(src.length, slashFrom, slashTo);
+  const before = src.slice(0, a);
+  const after = src.slice(b);
+  if (!appendSpace) {
+    const text = before + token + after;
+    const caret = before.length + token.length;
+    return { text, selStart: caret, selEnd: caret };
+  }
+  if (/^[ \t\u3000]/.test(after)) {
+    const text = before + token + after;
+    const caret = before.length + token.length + 1;
+    return { text, selStart: caret, selEnd: caret };
+  }
+  const inserted = `${token} `;
+  const text = before + inserted + after;
+  const caret = before.length + inserted.length;
+  return { text, selStart: caret, selEnd: caret };
+}

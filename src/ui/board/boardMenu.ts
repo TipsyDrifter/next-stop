@@ -8,8 +8,6 @@
 import { KIND_LABEL, parseRule, type NodeRow } from "../../domain";
 import type { TaskRow } from "../../domain/taskFilter";
 import {
-  STATUS_COLUMNS,
-  STATUS_COLUMN_LABEL,
   cardStatus,
   inheritedStationOf,
   type StationParentNode,
@@ -17,12 +15,12 @@ import {
 import { moveTargetRule } from "../../domain/moveTo";
 import { PARKED_ADD_WHY } from "../../domain/depot";
 import { addDays } from "../../lib/date";
+import { lineTodayHotkey } from "../../lines/runtime";
 import { useNodeStore } from "../../store/nodeStore";
-import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
 import { requestMoveTo } from "../common/moveTo";
-import type { PopMenuItem } from "../common/PopMenu";
+import { rowsOf, type PopMenuItem } from "../common/PopMenu";
 import { makeScheduleActions } from "../schedule/scheduleActions";
 import { moveCardToStatus, setCardsStation } from "./boardActions";
 import { routeStations } from "./useRouteBoard";
@@ -94,94 +92,84 @@ export function boardCardMenu(node: TaskRow, opts: CardMenuOpts): PopMenuItem[] 
   const why = parked ? PARKED_ADD_WHY : undefined;
   const current = cardStatus(node, occ);
   const skipped = occ?.status === "skipped";
-  const settled = current === "done" || skipped;
+  const settled = current === "done" || skipped || current === "paused";
+  const depart = lineTodayHotkey("timetable.today.depart");
 
-  const status = isBranch
-    ? []
-    : STATUS_COLUMNS.map(
-        (s): PopMenuItem => ({
-          key: `status:${s}`,
-          label: STATUS_COLUMN_LABEL[s],
-          group: "現況",
-          caps: s === current ? CHECK : undefined,
-          disabled: parked,
-          why,
-          onSelect: () => void moveCardToStatus(node, s),
-        }),
-      );
+  const items: PopMenuItem[] = [];
+  if (depart && !isBranch && !parked && !settled) {
+    items.push({
+      key: "depart",
+      label: "発車",
+      onSelect: () => depart(node.id),
+    });
+  }
+
+  if (!isBranch && !parked && !settled) {
+    const dated = (key: string, label: string, day: string): PopMenuItem => ({
+      key,
+      label,
+      group: "改期",
+      onSelect: () => actions.defer({ kind: "due", node }, day),
+    });
+    items.push(
+      dated("today", teiki ? "這一班改到今天" : "今天", today),
+      dated("tomorrow", teiki ? "這一班改到明天" : "明天", addDays(today, 1)),
+      {
+        key: "pick",
+        label: teiki ? "這一班改到…" : "選日期…",
+        group: "改期",
+        onSelect: () => opts.openDefer(node),
+      },
+    );
+  }
 
   const stations = node.route_id && routeStations(ns.stations, node.route_id).length ? stationItems([node], node.route_id, "車站", ns.tree.byId) : [];
   const stationGroup = parked ? stations.map((s) => ({ ...s, disabled: true, why })) : stations;
 
-  const dated = (key: string, label: string, day: string): PopMenuItem => ({
-    key,
-    label,
-    group: "改期",
-    disabled: parked || settled,
-    why: why ?? "這張已經有結局了",
-    onSelect: () => actions.defer({ kind: "due", node }, day),
-  });
-  const reschedule: PopMenuItem[] = isBranch
-    ? []
-    : [
-    ...(teiki
-      ? [
-          {
-            key: "suspend",
-            label: skipped ? "取消運休" : "運休",
-            group: "改期",
-            disabled: parked,
-            why,
-            onSelect: () =>
-              void ns.skipOccurrence(node.id, !skipped).then((r) => {
-                if (!r.ok && r.reason) ui.showToast({ message: r.reason }, 3600);
-              }),
-          } satisfies PopMenuItem,
-        ]
-      : []),
-    dated("today", teiki ? "這一班改到今天" : "今天", today),
-    dated("tomorrow", teiki ? "這一班改到明天" : "明天", addDays(today, 1)),
-    {
-      key: "pick",
-      label: teiki ? "這一班改到…" : "選日期…",
-      group: "改期",
-      disabled: parked || settled,
-      why: why ?? "這張已經有結局了",
-      onSelect: () => opts.openDefer(node),
-    },
-  ];
+  if (!isBranch) {
+    if (teiki) {
+      items.push({
+        key: "suspend",
+        label: skipped ? "取消運休" : "本班運休",
+        disabled: parked,
+        why,
+        onSelect: () =>
+          void ns.skipOccurrence(node.id, !skipped).then((r) => {
+            if (!r.ok && r.reason) ui.showToast({ message: r.reason }, 3600);
+          }),
+      });
+      if (current === "paused") {
+        items.push({
+          key: "stopover",
+          label: "解除途中下車",
+          disabled: parked,
+          why,
+          onSelect: () => void moveCardToStatus(node, "todo"),
+        });
+      }
+    } else if (current !== "done") {
+      items.push({
+        key: "stopover",
+        label: current === "paused" ? "解除途中下車" : "途中下車",
+        disabled: parked,
+        why,
+        onSelect: () => void moveCardToStatus(node, current === "paused" ? "todo" : "paused"),
+      });
+    }
+  }
 
-  return [
-    ...status,
+  items.push(
     ...stationGroup,
-    ...reschedule,
     ...(moveTargetRule(node.kind) ? [{ key: "move", label: "移動到…", disabled: parked, why, onSelect: () => requestMoveTo(node.id) } satisfies PopMenuItem] : []),
-    {
-      key: "panel",
-      label: "詳情",
-      hotkeyId: "board.open",
-      cut: true,
-      onSelect: () => {
-        ui.select(node.id);
-        ui.setPanelOpen(true);
-      },
-    },
-    // 多選的可點入口（Ctrl／Shift＋點是加速）；已在多選中＝把這張加進去（同大綱）
-    {
-      key: "pick-card",
-      label: "選取",
-      disabled: parked,
-      why,
-      onSelect: () => {
-        const sel = useSelectionStore.getState();
-        if (sel.scope === "board" && sel.ids.length) {
-          if (!sel.ids.includes(node.id)) sel.toggle("board", node.id, opts.order);
-        } else sel.start("board", node.id);
-        ui.select(node.id);
-      },
-    },
     { key: "del", label: "刪除", cut: true, danger: true, onSelect: () => void confirmAndDeleteNode(node.id) },
-  ];
+  );
+
+  if (rowsOf(items).length > 6) {
+    for (const it of items) {
+      if (it.key === "stopover" && teiki) it.group = "改期";
+    }
+  }
+  return items;
 }
 
 export const cardOverline = (node: Pick<NodeRow, "kind">) => ({ zh: `這張${KIND_LABEL[node.kind]}`, latin: "Card" });

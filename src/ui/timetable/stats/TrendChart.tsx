@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { fmtDur } from "../../../domain/timetable";
-import { type StatsResult } from "../../../domain/timetableStats";
+import { UNTAGGED_TAG_KEY, type StatsResult } from "../../../domain/timetableStats";
 import { TT_TEXT } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
 import { catColor, trendLabel, trendNoteText, trendTick, useCatById, useTagNameOf } from "./format";
@@ -16,8 +16,8 @@ import { MiniBar } from "./parts";
 import { stackOf, stackOrder, type SegGroup } from "./stack";
 
 const HOUR = 3_600_000;
-/** ⑥ 過濾到荷札時的單色（墨；token 在 timetable.css §⑥ 統計節） */
-const TAG_INK = "var(--ns-tt-stats-tagink)";
+/** ⑥＋4B-2 過濾到荷札或「沒掛荷札」時的單色（墨；token 在 timetable.css 統計節） */
+const TAG_INK = "var(--ns-tt-stats-tagink, var(--stamp-ink))";
 
 function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -41,8 +41,9 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
   const tagNameOf = useTagNameOf();
   const filter = f && f.kind === "cat" ? f.id : null;
   const tagKey = f && f.kind === "tag" ? f.id : null;
-  const tagRow = tagKey === null ? undefined : r.tags.find((t) => t.key === tagKey);
-  const tagName = tagKey === null ? "" : (tagRow?.name ?? tagNameOf(tagKey));
+  const isUntagged = tagKey === UNTAGGED_TAG_KEY;
+  const tagRow = tagKey === null || isUntagged ? undefined : r.tags.find((t) => t.key === tagKey);
+  const tagName = tagKey === null ? "" : isUntagged ? TT_TEXT.tags.untagged : (tagRow?.name ?? tagNameOf(tagKey));
   const [boxRef, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -59,7 +60,7 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
   const stacks: SegGroup[][] =
     tagKey !== null
       ? r.trend.map((b) => {
-          const ms = b.byTag?.[tagKey] ?? 0;
+          const ms = isUntagged ? (b.untaggedMs ?? 0) : (b.byTag?.[tagKey] ?? 0);
           return ms > 0 ? [{ id: tagKey, ms, segs: [{ id: tagKey, ms, color: TAG_INK }] }] : [];
         })
       : r.trend.map((b) => stackOf(b.byCategory, order, catById, filter));
@@ -167,8 +168,11 @@ export function TrendChart({ r, desktop }: { r: StatsResult; desktop: boolean })
         <span className="ns-tt-stats-ch-note">{trendNoteText(r)}</span>
         {tagKey !== null && (
           <button type="button" className="ns-tt-stats-fchip is-tag" title={T.filterClear} onClick={() => setFilter(null)}>
-            <i className={"ns-tt-stats-tglyph" + (tagRow && !tagRow.real ? " is-hollow" : "")} aria-hidden="true" />
-            {T.filterChip(TT_TEXT.tags.chip(tagName))}
+            <i
+              className={"ns-tt-stats-tglyph" + (isUntagged || (tagRow && !tagRow.real) ? " is-hollow" : "")}
+              aria-hidden="true"
+            />
+            {T.filterChip(isUntagged ? tagName : TT_TEXT.tags.chip(tagName))}
             <span aria-hidden="true">✕</span>
           </button>
         )}

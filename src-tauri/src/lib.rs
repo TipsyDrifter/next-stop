@@ -123,6 +123,13 @@ pub fn run() {
             // 下面既有的 main CloseRequested 邏輯逐字不動。
             capture::on_window_event(window, event);
             pin::on_window_event(window, event); // ⑬ 只認 label pin（貼邊存位置、縮小停 webview、✕ 記成關）
+            // v1.47 D-1.47-2：主視窗從系統匣喚醒或重新取得焦點時通知前端巡檢當日自動熱備份
+            if window.label() == tray::MAIN_WINDOW {
+                if let tauri::WindowEvent::Focused(true) = event {
+                    use tauri::Emitter;
+                    let _ = window.emit("backup-window-wake", ());
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 use tauri::Manager;
                 if window.label() != tray::MAIN_WINDOW || window.app_handle().tray_by_id(tray::TRAY_ID).is_none() {
@@ -193,6 +200,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backup::backup_startup_report,
             backup::backup_now,
+            backup::backup_ensure_daily,
             backup::backup_apply_policy,
             backup::backup_list,
             backup::backup_validate_file,
@@ -289,6 +297,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         backup::backup_startup_report,
         backup::backup_now,
+        backup::backup_ensure_daily,
         backup::backup_apply_policy,
         backup::backup_list,
         backup::backup_validate_file,

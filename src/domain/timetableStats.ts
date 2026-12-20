@@ -152,6 +152,8 @@ export const ROUTE_NONE = "__none";
 export const ROUTE_GONE = "__gone";
 /** 任務還在、但任務和塊都沒路線（臨時車票；磨光③ 2-5，D-時-139）——跟「沒連任務」分開列 */
 export const ROUTE_NOROUTE = "__noroute";
+/** 4B-2（D-1.47-7）：荷札占比「沒掛荷札」列點擊過濾趨勢圖時的保留鍵 */
+export const UNTAGGED_TAG_KEY = "__untagged__";
 
 /** 一個節點解出來的路線（store 以 `nodeRepo.getNode` 解、快取）；gone＝節點找不到或已刪除，routeId＝它所屬路線（路線節點＝自己） */
 export interface NodeRoute {
@@ -1037,6 +1039,9 @@ export interface TrendBar {
   byGroup: Record<string, number>;
   /** ⑥：依荷札（同 `WindowTotals.byTag`；趨勢過濾到某個荷札時用它，單色墨） */
   byTag: Record<string, number>;
+  /** 4B-2：該時間桶內未掛任何荷札之已記錄時數與次數（過濾到 `UNTAGGED_TAG_KEY` 時單色墨描繪） */
+  untaggedMs: number;
+  untaggedCount: number;
   recordedMs: number;
   recordedCount: number;
   /** 最後一根（＝正在看的這一期） */
@@ -1054,8 +1059,8 @@ export interface RouteShare {
   prevCount: number;
 }
 
-/** v1.33 操作 2：依路線原地手風琴樹狀節點種類（路線 › 支線 › 列車 › 車廂 › 車票 ＋ 直屬與已刪歸戶） */
-export type RouteTreeNodeKind = "branch" | "train" | "car" | "ticket" | "direct" | "gone";
+/** v1.33 操作 2 ＋ 4B-2：依路線原地手風琴樹狀節點種類（路線 › 支線 › 列車 › 車廂 › 車票 ＋ 直屬／已刪／未連任務之分類彙總） */
+export type RouteTreeNodeKind = "branch" | "train" | "car" | "ticket" | "direct" | "gone" | "category";
 
 /** 傳入路線樹計算的節點最小結構（NodeRow 的子集；保持 timetableStats 零外部依賴） */
 export interface RouteTreeNodeInput {
@@ -1072,9 +1077,11 @@ export interface RouteTreeNodeInput {
 export interface RouteTreeNode {
   /** 唯一列 key（一般節點＝nodeId；直屬列＝`${ownerId}:__direct__`；已刪項目列＝`${routeId}:__gone__`） */
   id: string;
-  /** 對應的真實節點 ID（跳轉路線圖定位用；路線直屬列／已刪列為 null ⇒ 跳路線本身） */
+  /** 對應的真實節點 ID（跳轉路線圖／今日／收件匣定位用；路線直屬列／已刪列／純分類列為 null） */
   nodeId: string | null;
   routeId: string;
+  /** kind === "category" 時對應的時刻表分類 ID（供 `ROUTE_NONE`／`ROUTE_GONE` 原地展開顯示分類色點與名稱） */
+  categoryId?: string | null;
   kind: RouteTreeNodeKind;
   name: string;
   /** parent_id === null 的活車票＝掛在路線上的臨時車票 */
@@ -1421,8 +1428,8 @@ function buildRouteTreesFromTotals(
   routeOf: (s: StatsSpan) => string,
   nodesByRoute?: Readonly<Record<string, readonly RouteTreeNodeInput[]>>,
   sortBy: StatsSortBy = "ms",
+  cats: readonly TimeCategoryRow[] = [],
 ): Record<string, RouteTreeNode[]> {
-  if (!nodesByRoute) return {};
   const byRouteSpans = new Map<string, { s: StatsSpan; cMs: number; pMs: number }[]>();
   for (const s of spans) {
     if (cls.tiny.has(s.id) || cls.pending.has(s.id)) continue;
@@ -1430,35 +1437,110 @@ function buildRouteTreesFromTotals(
     const pMs = prev.msById[s.id] ?? 0;
     if (cMs <= 0 && pMs <= 0) continue;
     const rKey = routeOf(s);
-    if (rKey === ROUTE_NONE || rKey === ROUTE_GONE || rKey === ROUTE_NOROUTE) continue;
     const list = byRouteSpans.get(rKey);
     const item = { s, cMs, pMs };
     if (list) list.push(item);
     else byRouteSpans.set(rKey, [item]);
   }
+  const catById = new Map<string, TimeCategoryRow>();
+  const nameCounts = new Map<string, number>();
+  for (const c of cats) {
+    catById.set(c.id, c);
+    if (c.deleted_at === null) {
+      nameCounts.set(c.name, (nameCounts.get(c.name) ?? 0) + 1);
+    }
+  }
+  const catLabelOf = (c: TimeCategoryRow | undefined): string => {
+    if (!c) return "已刪除的分類";
+    if ((nameCounts.get(c.name) ?? 0) > 1 && c.parent_id !== null) {
+      const p = catById.get(c.parent_id);
+      if (p) return `${p.name}・${c.name}`;
+    }
+    return c.name;
+  };
+  const addTo = (acc: BucketAcc, cMs: number, pMs: number): void => {
+    if (cMs > 0) {
+      acc.ms += cMs;
+      acc.count += 1;
+    }
+    if (pMs > 0) {
+      acc.prevMs += pMs;
+      acc.prevCount += 1;
+    }
+  };
   const out: Record<string, RouteTreeNode[]> = {};
   const validKinds = new Set<string>(["branch", "train", "car", "ticket"]);
   for (const [routeId, items] of byRouteSpans) {
-    const rawNodes = nodesByRoute[routeId] ?? [];
+    // 4B-2：沒連任務（ROUTE_NONE）與已刪車票無路線桶（ROUTE_GONE）展開為按時刻表分類彙總的子列
+    if (routeId === ROUTE_NONE || routeId === ROUTE_GONE) {
+      const byCat = new Map<string, BucketAcc>();
+      for (const { s, cMs, pMs } of items) {
+        let acc = byCat.get(s.categoryId);
+        if (!acc) {
+          acc = emptyAcc();
+          byCat.set(s.categoryId, acc);
+        }
+        addTo(acc, cMs, pMs);
+      }
+      const catRows: RouteTreeNode[] = [];
+      for (const [catId, acc] of byCat) {
+        if (acc.ms <= 0 && acc.prevMs <= 0) continue;
+        const c = catById.get(catId);
+        catRows.push({
+          id: `${routeId}:cat:${catId}`,
+          nodeId: null,
+          routeId,
+          categoryId: catId,
+          kind: "category",
+          name: catLabelOf(c),
+          isTempTicket: false,
+          done: false,
+          position: c?.position ?? Number.MAX_SAFE_INTEGER,
+          ms: acc.ms,
+          prevMs: acc.prevMs,
+          count: acc.count,
+          prevCount: acc.prevCount,
+          children: [],
+        });
+      }
+      if (catRows.length > 0) {
+        out[routeId] = sortRouteTreeNodes(catRows, sortBy);
+      }
+      continue;
+    }
+
+    // 一般路線若呼叫端未提供 nodesByRoute 則維持不展開；ROUTE_NOROUTE 即使未傳 nodesByRoute 也能依 span.nodeId 展開無路線任務明細
+    const isNoRouteBucket = routeId === ROUTE_NOROUTE;
+    if (!isNoRouteBucket && !nodesByRoute) continue;
+
+    const rawNodes = nodesByRoute?.[routeId] ?? [];
+    const providedById = new Map<string, RouteTreeNodeInput>();
     const liveNodes = new Map<string, RouteTreeNodeInput>();
     for (const n of rawNodes) {
+      providedById.set(n.id, n);
       if (n.deleted_at === null && n.id !== routeId && validKinds.has(n.kind)) {
         liveNodes.set(n.id, n);
+      }
+    }
+    if (isNoRouteBucket) {
+      for (const { s } of items) {
+        if (s.nodeId !== null && !providedById.has(s.nodeId) && !liveNodes.has(s.nodeId)) {
+          liveNodes.set(s.nodeId, {
+            id: s.nodeId,
+            route_id: null,
+            parent_id: null,
+            kind: "ticket",
+            name: "",
+            position: 0,
+            status: "todo",
+            deleted_at: null,
+          });
+        }
       }
     }
     const selfAcc = new Map<string, BucketAcc>();
     const directAcc = emptyAcc();
     const goneAcc = emptyAcc();
-    const addTo = (acc: BucketAcc, cMs: number, pMs: number): void => {
-      if (cMs > 0) {
-        acc.ms += cMs;
-        acc.count += 1;
-      }
-      if (pMs > 0) {
-        acc.prevMs += pMs;
-        acc.prevCount += 1;
-      }
-    };
     for (const { s, cMs, pMs } of items) {
       if (s.nodeId === null || s.nodeId === routeId) {
         addTo(directAcc, cMs, pMs);
@@ -1596,6 +1678,7 @@ function buildRouteTreesFromTotals(
 /** 獨立計算依路線手風琴樹（單元測試與按需呼叫共用） */
 export function buildRouteTrees(input: {
   spans: readonly StatsSpan[];
+  cats?: readonly TimeCategoryRow[];
   period: StatsPeriod;
   key: string;
   now: number;
@@ -1603,7 +1686,7 @@ export function buildRouteTrees(input: {
   weekStart: 0 | 1;
   thresholdMin: (s: StatsSpan) => number | null;
   routeOf: (s: StatsSpan) => string;
-  nodesByRoute: Readonly<Record<string, readonly RouteTreeNodeInput[]>>;
+  nodesByRoute?: Readonly<Record<string, readonly RouteTreeNodeInput[]>>;
   sortBy?: StatsSortBy;
 }): Record<string, RouteTreeNode[]> {
   const cls = classifySpans(input.spans, input.now, input.thresholdMin);
@@ -1611,7 +1694,7 @@ export function buildRouteTrees(input: {
   const cmp = compareWindow(input.period, curWin, input.now, input.h, input.weekStart);
   const cur = windowTotals(input.spans, cls, curWin, input.now, input.routeOf);
   const prev = windowTotals(input.spans, cls, cmp.prev, input.now, input.routeOf);
-  return buildRouteTreesFromTotals(input.spans, cls, cur, prev, input.routeOf, input.nodesByRoute, input.sortBy);
+  return buildRouteTreesFromTotals(input.spans, cls, cur, prev, input.routeOf, input.nodesByRoute, input.sortBy, input.cats);
 }
 
 function groupRows(
@@ -1720,6 +1803,8 @@ function buildCustomTrend(
       byCategory: t.byCategory,
       byGroup: totalsByGroup(t.byCategory, cats),
       byTag: t.byTag,
+      untaggedMs: t.untaggedMs,
+      untaggedCount: t.untaggedCount,
       recordedMs: t.recordedMs,
       recordedCount: t.recordedCount,
       isCurrent: i === bucketStarts.length - 1,
@@ -1776,6 +1861,8 @@ export function buildStats(input: StatsInput): StatsResult {
         byCategory: t.byCategory,
         byGroup: totalsByGroup(t.byCategory, cats),
         byTag: t.byTag,
+        untaggedMs: t.untaggedMs,
+        untaggedCount: t.untaggedCount,
         recordedMs: t.recordedMs,
         recordedCount: t.recordedCount,
         isCurrent: i === keys.length - 1,
@@ -1825,7 +1912,7 @@ export function buildStats(input: StatsInput): StatsResult {
     groups: groupRows(cats, cur.byCategory, prev.byCategory, cur.countByCategory, prev.countByCategory),
     trend,
     routes: routeRows(cur.byRoute, prev.byRoute, cur.countByRoute, prev.countByRoute),
-    routeTrees: buildRouteTreesFromTotals(spans, cls, cur, prev, input.routeOf, input.nodesByRoute),
+    routeTrees: buildRouteTreesFromTotals(spans, cls, cur, prev, input.routeOf, input.nodesByRoute, "ms", cats),
     pending,
     empty: cur.recordedMs <= 0 && cur.pendingMs <= 0,
     tags,

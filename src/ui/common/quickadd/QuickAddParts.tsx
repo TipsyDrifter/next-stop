@@ -13,7 +13,7 @@ import { RouteRoundel } from "../RouteRoundel";
 import { Segmented } from "../Segmented";
 import { nodeNameOf } from "../../notes/notesBits";
 import type { QuickAddApi } from "./useQuickAdd";
-import { PRIORITY_TEXT, dateRangeChipText, dayText, type QuickChipKey, type RouteKind } from "./quickAddModel";
+import { PRIORITY_TEXT, dateRangeChipText, dayText, repeatChipText, type QuickChipKey, type RouteKind } from "./quickAddModel";
 import { useQuickSuggest } from "./useQuickSuggest";
 
 /* ───────── 圖示（16 格、1.3 線；跟 common/icons 同一種畫法） ───────── */
@@ -291,6 +291,34 @@ export function QuickChips({ api, hideDest = false, hideRouteKind = false, noDat
       {!isBranch && (
         <>
           {chip("date", <QIcon.flag />, t.date)}
+          {api.values.repeatRule && (
+            <span className="ns-qa-repchip" role="group" aria-label={`定期規則：${repeatChipText(api.values.repeatRule)}`}>
+              <button
+                type="button"
+                data-pop-toggle
+                data-chip="repeat"
+                aria-haspopup="dialog"
+                aria-expanded={open === "date"}
+                title="修改定期規則（於乘車日面板調整）"
+                className="ns-qa-repchip-main"
+                onClick={(e) => onOpen("date", e.currentTarget)}
+                {...keep}
+              >
+                <span className="ns-qa-repchip-ico" aria-hidden>↻</span>
+                <span className="v">{repeatChipText(api.values.repeatRule)}</span>
+              </button>
+              <button
+                type="button"
+                className="ns-qa-repchip-x"
+                aria-label="取消定期規則"
+                title="取消定期"
+                onClick={() => api.setRepeatRule(null)}
+                {...keep}
+              >
+                ×
+              </button>
+            </span>
+          )}
           {chip("time", <QIcon.clock />, t.time)}
           {chip("due", <QIcon.cal />, t.due, "締切日")}
           <button

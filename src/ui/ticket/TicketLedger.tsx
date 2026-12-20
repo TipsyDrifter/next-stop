@@ -626,7 +626,7 @@ export function TicketLedger({ listRef, onOpen }: TicketLedgerProps) {
       aria-label="帳簿"
       data-view={view}
       onClick={(e) =>
-        runOnBlankClick(e, ".ns-tk-row, .ns-tk-acard, .ns-tk-subbar, .ns-tk-pop, .ns-tk-panel, .ns-tk-cal, .ns-tk-stats", () => {
+        runOnBlankClick(e, ".ns-tk-row, .ns-tk-acard, .ns-tk-subbar, .ns-tk-pop, .ns-datepick, .ns-periodjump, .ns-tk-panel, .ns-tk-cal, .ns-tk-stats", () => {
           const s = useTicketStore.getState();
           if (s.panel.kind !== "none") s.requestEscape();
         })

@@ -1062,8 +1062,20 @@ export function planSplit(
   return plan;
 }
 
-export function isLongRun(s: Span, thresholdMin: number | null, now: number): boolean {
-  return !s.ack && thresholdMin !== null && durOf(s, now) > thresholdMin * MIN;
+export function isLongRun(
+  s: Span,
+  thresholdMin: number | null,
+  now: number,
+  scheduledEndMs: number | null = null,
+): boolean {
+  if (s.ack || thresholdMin === null) return false;
+  const endMs = s.end ?? now;
+  const durDeadline = s.start + thresholdMin * MIN;
+  const deadline =
+    scheduledEndMs !== null && Number.isFinite(scheduledEndMs)
+      ? Math.max(scheduledEndMs, durDeadline)
+      : durDeadline;
+  return endMs > deadline;
 }
 
 /* ── ①b：門檻與記號（①b①c 契約 §4.2） ── */
@@ -1072,6 +1084,26 @@ export type ThresholdSource = "estimate" | "task" | "category" | "global";
 export interface Threshold {
   min: number;
   source: ThresholdSource;
+}
+
+/**
+ * 2B-1（D-1.47-5）：計算防忘記停車提醒／待確認（pending）攔截門檻的牆鐘時刻（ms）。
+ * - 無門檻 ⇒ null
+ * - 門檻來自任務（`source === "task"`）且有表定牆鐘結束時刻 `scheduledEndMs` ⇒
+ *   取 `Math.max(scheduledEndMs, start + th.min * MIN)`（早開始不提前擾、晚開始須做滿預計時長才觸發提醒與攔截）
+ * - 其餘（單班自訂預估、分類預設、全域上限、無排定時刻）⇒ `start + th.min * MIN`
+ */
+export function pendingDeadlineMs(
+  start: number,
+  th: Threshold | null,
+  scheduledEndMs: number | null = null,
+): number | null {
+  if (th === null) return null;
+  const durDeadline = start + th.min * MIN;
+  if (th.source === "task" && scheduledEndMs !== null && Number.isFinite(scheduledEndMs)) {
+    return Math.max(scheduledEndMs, durDeadline);
+  }
+  return durDeadline;
 }
 
 /**
@@ -1127,13 +1159,14 @@ export function runMarker(s: Span, th: Threshold | null, now: number): RunMarker
 }
 
 /**
- * D-1.36-1（1A-1）待確認攔截門檻與唯讀顯示印記解耦：
- * - `!ended`（運行中）：完整 4 層（預估 → 任務預計 → 分類預設 → 全域上限）。
- * - `ended && s.ack`（已結束且經使用者確認過）：完整 4 層唯讀保留（`pending` 固定 `false`，不卡統計）。
- * - `ended && !s.ack`（已結束且未確認）：
- *   - 待確認（`pending`）只看 `blockThresholdOf(true, ...)`（`estimateMin → globalMaxMin`，絕不讓分類預設把正常長紀錄踢出統計）；
- *   - 若有 `estimateMin` 或 `taskEstimateMin` 且實際長度超過，仍顯示唯讀 `late`（`taskEstimateMin` 結束後 `pending: false`，僅超出 `globalMaxMin` 時 `pending: true`）；
- *   - 其餘未超 `estimateMin`/`taskEstimateMin`/`globalMaxMin` 的已結束未確認塊不標記。
+ * D-1.36-1（1A-1）＋ D-1.47-5（2B-1）表定到站制 × 待確認攔截門檻解耦：
+ * - 若無單班手動 `estimateMin`，且連結的車票排有明確預定結束時刻 `scheduledEndMs`（同時 `taskEstimateMin > 0`）：
+ *   - 唯讀誤點（`kind: "late"`）採「表定到站制」：一律拿 `endMs = s.end ?? now` 對照 `scheduledEndMs`，
+ *     未過 `scheduledEndMs` 不標誤點（提早發車或晚發車追回進度皆準點），超過則 `overMs = endMs - scheduledEndMs`。
+ *   - 運行中（`!ended`）的 `pending` 獨立取 `!s.ack && endMs > Math.max(scheduledEndMs, s.start + taskEstimateMin * MIN)`：
+ *     晚發車過了表定結束時刻只安靜顯示唯讀 `late`（`pending: false`），做滿預計時長後才進入 `pending: true`。
+ *   - 已結束（`ended`）比照 D-1.36-1 既有紀律：表定結束時刻只出唯讀 `late`（`pending: false`），僅 `!s.ack` 且超過 `globalMaxMin` 才 `pending: true`。
+ * - 其餘（有單班手動 `estimateMin`、無排定時刻、跨日離群保護退回、無連結）維持既有 4 層經過時長邏輯。
  */
 export function blockRunMarker(
   s: Span,
@@ -1143,7 +1176,29 @@ export function blockRunMarker(
   globalMaxMin: number,
   taskEstimateMin: number | null = null,
   now: number = Date.now(),
+  scheduledEndMs: number | null = null,
 ): RunMarker {
+  const hasOwnEst = estimateMin !== null && estimateMin > 0;
+  const effSchedEnd = !hasOwnEst && scheduledEndMs !== null && Number.isFinite(scheduledEndMs) ? scheduledEndMs : null;
+
+  if (effSchedEnd !== null && taskEstimateMin !== null && taskEstimateMin > 0) {
+    const endMs = s.end ?? now;
+    const dur = durOf(s, now);
+    if (!ended) {
+      const pendDeadline = Math.max(effSchedEnd, s.start + taskEstimateMin * MIN);
+      const pending = !s.ack && endMs > pendDeadline;
+      if (endMs > effSchedEnd) {
+        return { kind: "late", overMs: endMs - effSchedEnd, pending };
+      }
+      return { kind: "none" };
+    }
+    const pending = !s.ack && globalMaxMin > 0 && dur > globalMaxMin * MIN;
+    if (endMs > effSchedEnd) {
+      return { kind: "late", overMs: endMs - effSchedEnd, pending };
+    }
+    return pending ? { kind: "long", pending: true } : { kind: "none" };
+  }
+
   if (!ended || s.ack) {
     return runMarker(s, thresholdOf(estimateMin, cat, globalMaxMin, taskEstimateMin), now);
   }
@@ -1159,10 +1214,20 @@ export function blockRunMarker(
   return pending ? { kind: "long", pending: true } : { kind: "none" };
 }
 
-/** 「其實到幾點」的預設建議值：開始＋門檻，夾在 [開始+1 分, 上限−1 分]（＝原型） */
-export function longRunDefaultEnd(s: Span, thresholdMin: number, now: number): number {
+/** 「確認到站時刻」的預設建議值：若有表定結束時刻取 max(scheduledEndMs, 開始＋門檻)，否則開始＋門檻；夾在 [開始+1 分, 上限−1 分] */
+export function longRunDefaultEnd(
+  s: Span,
+  thresholdMin: number,
+  now: number,
+  scheduledEndMs: number | null = null,
+): number {
   const cap = s.end ?? now;
-  return clamp(s.start + thresholdMin * MIN, s.start + MIN, cap - MIN);
+  const durEnd = s.start + thresholdMin * MIN;
+  const target =
+    scheduledEndMs !== null && Number.isFinite(scheduledEndMs)
+      ? Math.max(scheduledEndMs, durEnd)
+      : durEnd;
+  return clamp(target, s.start + MIN, cap - MIN);
 }
 
 /** 「其實到幾點」三選一 */
@@ -1185,6 +1250,22 @@ export function planResolveLongRun(
     return mergePlans(split ?? emptyPlan(), ackPlan);
   }
   return ackPlan;
+}
+
+/**
+ * 1A-3（v1.47）：確認到站時刻完成後，決定是否仍要接續原動作 `then`。
+ * - `choice === "cat"`：已在面板內單步完成原班切斷並啟動／填妥新分類，絕不再呼叫 `continueAfterLongRun`（根治換車 300ms 重複彈 DepartPanel，或到着誤停剛發新車）。
+ * - `choice === "gap"`：原班已於 `end` 到站並留白（不再運行），若原動作為 `"arrive"` 亦不重複執行；僅 `"depart"` 或 `{ tile }` 才接續發新車。
+ * - `choice === "keep"`：原班照實維持，照常接續原動作。
+ */
+export function nextActionAfterLongRun<T extends "depart" | "arrive" | { tile: string; link?: BlockLink } | null>(
+  choice: LongRunChoice,
+  then: T,
+): T | null {
+  if (then === null) return null;
+  if (choice === "cat") return null;
+  if (choice === "gap" && then === "arrive") return null;
+  return then;
 }
 
 /* ── ①b：預估、多切點、合併（①b①c 契約 §4.3、§4.4） ── */

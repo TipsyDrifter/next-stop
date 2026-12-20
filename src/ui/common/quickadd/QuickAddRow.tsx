@@ -267,7 +267,8 @@ export function QuickAddRow({
 
   const isBranch = (positional ? positional.kind : api.target.kind) === "branch";
   const isPh = !isBranch && api.values.isPlaceholder;
-  const look = stubLook(positional ? { kind: positional.kind, parentId: "x", routeTagId: null } : api.target, isPh);
+  const hasRepeat = !isBranch && Boolean(api.values.repeatRule);
+  const look = stubLook(positional ? { kind: positional.kind, parentId: "x", routeTagId: null } : api.target, isPh, hasRepeat);
   const destRoute = api.values.dest.routeId ? api.routes.find((r) => r.id === api.values.dest.routeId) : null;
   const stubColor = positional ? (positional.accent ?? "var(--color-ink-soft)") : (destRoute?.color ?? "var(--route-none)");
   const into = positional ? "" : intoLabel(api);
@@ -368,8 +369,8 @@ export function QuickAddRow({
             {isBranch
               ? "Enter 建立支線 · Ctrl+Enter 連續建立 · Esc 取消"
               : positional
-                ? "語法：#荷札 · 14:00-15:30 · = 同乘車日 ｜ Enter 建立 · Tab 改層級 · Esc 取消"
-                : "語法：@路線 · #荷札 · 14:00-15:30 · = 同乘車日 ｜ Enter 建立 · Ctrl+Enter 連打 · Esc 取消"}
+                ? "語法：#荷札 · 14:00-15:30 · 每天 · = 同乘車日 ｜ Enter 建立 · Tab 改層級 · Esc 取消"
+                : "語法：@路線 · #荷札 · 14:00-15:30 · 每天／每週二五 · = 同乘車日 ｜ Enter 建立 · Ctrl+Enter 連打 · Esc 取消"}
           </div>
         </div>
 

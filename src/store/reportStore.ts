@@ -42,7 +42,8 @@ import {
   type ReportScopeFilter,
   type RouteRankSort,
 } from "../domain/report";
-import { blockThresholdOf, type TimeCategoryRow } from "../domain/timetable";
+import { MIN, blockThresholdOf, isoOf, pendingDeadlineMs, type TimeCategoryRow } from "../domain/timetable";
+import { resolveBlockSchedule } from "../domain/timetableScheduledEnd";
 import { compareStamps, stampShort } from "../domain/stamps";
 import { taskEstimateOf } from "../domain/timetableLink";
 import type { StatsSpan } from "../domain/timetableStats";
@@ -158,19 +159,27 @@ function thresholdWith(
     const catById: Record<string, TimeCategoryRow> = tt.ready
       ? tt.catById
       : Object.fromEntries(cats.map((c) => [c.id, c]));
-    return (s) =>
-      blockThresholdOf(
-        s.end !== null,
-        s.estimateMin,
-        catById[s.categoryId] ?? null,
-        max,
-        s.end === null
-          ? taskEstimateOf(
-              { node_id: s.nodeId, route_id: s.routeId },
-              tt.linkInfo,
-            )
-          : null,
-      )?.min ?? null;
+    const h = useUiStore.getState().dayStartHour;
+    return (s) => {
+      const ended = s.end !== null;
+      const sched = ended
+        ? null
+        : resolveBlockSchedule(
+            { started_at: isoOf(s.start), estimate_min: s.estimateMin, node_id: s.nodeId, route_id: s.routeId },
+            tt.linkInfo,
+            h,
+          );
+      const taskEst = ended
+        ? null
+        : (sched ? sched.durationMin : taskEstimateOf({ node_id: s.nodeId, route_id: s.routeId }, tt.linkInfo));
+      const th = blockThresholdOf(ended, s.estimateMin, catById[s.categoryId] ?? null, max, taskEst);
+      if (!th) return null;
+      if (!ended && th.source === "task" && sched) {
+        const deadline = pendingDeadlineMs(s.start, th, sched.scheduledEndMs);
+        if (deadline !== null) return Math.max(0, (deadline - s.start) / MIN);
+      }
+      return th.min;
+    };
   };
 }
 

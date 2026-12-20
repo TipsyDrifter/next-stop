@@ -78,6 +78,8 @@
 /* ── 磨光⑤ S8：沒有快選的浮動卡收窄（只有月格；7 欄 × 34px 夠按）；anchor 模式疊在 dialog 暗幕（z 40）之上，同 PopMenu ── */
 .ns-datepick.float.bare { width: 264px; }
 .ns-datepick.anchored { z-index: 60; }
+/* 底部附屬區插槽（選填；例如建票列「↻ 設為定期…」折疊列） */
+.ns-datepick-extra { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--color-dash); }
 /* 「清除」：月格下一行、靠右的淡字鈕（可清空的欄位才有） */
 .ns-datepick-foot { display: flex; justify-content: flex-end; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--color-dash); }
 .ns-datepick-clear {
@@ -229,3 +231,4 @@
  * MSheet 沒有 className 插槽，用 :has 認自己的內容（WebView2／Android WebView 都是 Chromium ≥105）。 */
 [data-shell="mobile"] .ns-msheet:not(.is-expanded):has(> .ns-msheet-body > .ns-mdatepick-sheet) { max-height: 90%; }
 [data-shell="mobile"] .ns-mdatepick-sheet { display: grid; gap: var(--sp-3); }
+[data-shell="mobile"] .ns-mdatepick-extra { padding-top: 10px; border-top: 1px dashed var(--color-dash); }

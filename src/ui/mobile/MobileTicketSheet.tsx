@@ -81,7 +81,6 @@ import { MobileDatePicker } from "../common/MobileDatePicker";
 import { dateRangeQuickSet } from "../common/DatePicker";
 import { scheduledQuickSet } from "../common/datePickRules";
 import { MSheet, MSheetItem } from "../common/MSheet";
-import { MobileSeatSheet, canActAsSeatSlot, releaseSeatedFlow } from "../common/seating";
 import { formatDateRangeBadge } from "../../domain/dateRange";
 import { useUiStore } from "../../store/uiStore";
 import { useMinuteTick } from "../schedule/useMinuteTick";
@@ -90,7 +89,6 @@ import { MobileTextSheet } from "./MobileTextSheet";
 import "./mobile-polish.css";
 import "./routemap/ticket-sheet.css";
 import { useMobileDetailStore } from "./detail/mobileDetailStore";
-import { copyTicketLink } from "../external/externalBridge";
 import { convertKindFlow, toggleStopoverFlow } from "../outline/nodeFlows";
 import { SETTLED_DEFER_MSG } from "./useMobileToday";
 import { mdw, sheetDeferItems } from "../schedule/streamModel";
@@ -146,7 +144,7 @@ export interface MobileTicketSheetProps {
     /** 丁 D-主-249：「新增支線（主題）…」（路線圖給；列車裡的列會接到它所在的那一層） */
     branch?: { onBranch(name: string): void } | null;
   } | null;
-  /** 「詳情…」（開手機詳情頁）；預設出，false＝不出 */
+  /** 「詳情…」（D-1.47-3 預設不出，單擊票卡本身即開詳情） */
   detail?: boolean;
   /** 排程之上多一段（⑫ 看板的現況）；子面板開著時不畫 */
   head?: ReactNode;
@@ -176,7 +174,7 @@ export function MobileTicketSheet({
   reorder,
   level,
   add,
-  detail = true,
+  detail = false,
   head,
   belowSchedule,
   flatArrange = false,
@@ -187,11 +185,9 @@ export function MobileTicketSheet({
   const [picking, setPicking] = useState(false);
   /** 「幾點…」「每班時刻…」（rule）／「本班時刻…」（run）按下去：改畫時刻 sheet */
   const [timeMode, setTimeMode] = useState<"rule" | "run" | null>(null);
-  /** 「改名…」／「記乘務記錄…」／「同層新增…」／「新增車票…」／「本班內容…」按下去：改畫一行輸入子面板 */
-  const [textMode, setTextMode] = useState<"rename" | "log" | "sibling" | "ticket" | "branch" | "runTitle" | null>(null);
-  /** 4C Mode B：配對待辦入座子面板 */
-  const [seatOpen, setSeatOpen] = useState(false);
-  /** 「編排 ▾」展開了沒（每次開 sheet 都從收合開始） */
+  /** 「改名…」／「記乘務記錄…」／「同層新增…」／「新增車票…」按下去：改畫一行輸入子面板 */
+  const [textMode, setTextMode] = useState<"rename" | "log" | "sibling" | "ticket" | "branch" | null>(null);
+  /** 「編排 ▾」／「新增・編排 ▾」展開了沒（每次開 sheet 都從收合開始） */
   const [arrangeOpen, setArrangeOpen] = useState(false);
   const arrangeId = useId();
   const arrangeRef = useRef<HTMLDivElement>(null);
@@ -281,40 +277,6 @@ export function MobileTicketSheet({
         onPick={(t) => {
           onClose();
           onMove({ routeId: t.routeId, nodeId: t.nodeId });
-        }}
-        onClose={onClose}
-      />
-    );
-  }
-
-  const slotDueOn = card.railDate ?? card.scheduledOn ?? today;
-
-  if (seatOpen && slotDueOn) {
-    return (
-      <MobileSeatSheet
-        slotId={card.nodeId}
-        slotName={card.customTitle || card.name}
-        dueOn={slotDueOn}
-        backId={backId}
-        onClose={onClose}
-      />
-    );
-  }
-
-  if (textMode === "runTitle" && card.railDate) {
-    return (
-      <MobileTextSheet
-        title="本班內容"
-        name={`${card.name} · ${md(card.railDate)}`}
-        initial={card.customTitle ?? ""}
-        placeholder={`留空則顯示母定期名「${card.name}」`}
-        submitLabel="寫入本班"
-        inputLabel="本班具體內容"
-        allowEmpty
-        backId={backId}
-        onSubmit={(text) => {
-          void useNodeStore.getState().setRunCustomTitle(card.nodeId, card.railDate!, text || null);
-          onClose();
         }}
         onClose={onClose}
       />
@@ -509,43 +471,26 @@ export function MobileTicketSheet({
       "未排"
     );
     schedule = (
-      <>
-        <div className="m-tks-cells">
-          {card.railDate &&
-            cell(
-              "date",
-              "本班日期…",
-              md(card.railDate),
-              settled ? explain(card.suspended ? "運休中——先取消運休才能改日期" : SETTLED_DEFER_MSG) : () => setPicking(true),
-              `這一班改日期，目前 ${mdw(card.railDate)}`,
-              settled,
-            )}
-          {card.railDate && cell("run", "本班時刻…", runSub, () => setTimeMode("run"), "本班改時刻")}
-          {cell("rule", "每班時刻…", card.ruleTime !== null ? hm(card.ruleTime) : "未排", () => setTimeMode("rule"))}
-          {cell(
-            "skip",
-            card.suspended ? "取消運休" : "本班運休",
-            card.railDate ? md(card.railDate) : "目前班次",
-            run(() => onSkip(!card.suspended)),
-            card.railDate ? `${card.suspended ? "取消運休" : "本班運休"} ${mdw(card.railDate)}` : undefined,
+      <div className="m-tks-cells">
+        {card.railDate &&
+          cell(
+            "date",
+            "本班日期…",
+            md(card.railDate),
+            settled ? explain(card.suspended ? "運休中——先取消運休才能改日期" : SETTLED_DEFER_MSG) : () => setPicking(true),
+            `這一班改日期，目前 ${mdw(card.railDate)}`,
+            settled,
           )}
-        </div>
-        {!settled && card.railDate && (
-          <div className="m-tks-pair">
-            <MSheetItem onClick={() => setTextMode("runTitle")}>
-              本班內容…
-              {card.customTitle && aside("已填")}
-            </MSheetItem>
-            <MSheetItem onClick={() => setSeatOpen(true)}>配對待辦入座…</MSheetItem>
-          </div>
+        {card.railDate && cell("run", "本班時刻…", runSub, () => setTimeMode("run"), "本班改時刻")}
+        {cell("rule", "每班時刻…", card.ruleTime !== null ? hm(card.ruleTime) : "未排", () => setTimeMode("rule"))}
+        {cell(
+          "skip",
+          card.suspended ? "取消運休" : "本班運休",
+          card.railDate ? md(card.railDate) : "目前班次",
+          run(() => onSkip(!card.suspended)),
+          card.railDate ? `${card.suspended ? "取消運休" : "本班運休"} ${mdw(card.railDate)}` : undefined,
         )}
-        {!settled && card.railDate && card.customTitle && (
-          <MSheetItem onClick={run(() => void useNodeStore.getState().setRunCustomTitle(card.nodeId, card.railDate!, null))}>
-            還原本班原名
-            {aside(card.name)}
-          </MSheetItem>
-        )}
-      </>
+      </div>
     );
   } else if (card.readOnly) {
     // 最後一道守門：定期券的歷史班次不出單發票那組項目（推遲／幾點…／清除乘車日）
@@ -554,92 +499,49 @@ export function MobileTicketSheet({
     schedule = note("已蓋済——先取消済章才能推遲");
   } else {
     const { first, monday } = sheetDeferItems(card.railDate, card.scheduledOn, today);
-    // 格子只放得下兩三個字：「推遲到明天」「排到明天」＝明天；「往後推一天」（未來票，不是明天）＝晚一天。讀屏念原句
-    const firstShort = first.label === "往後推一天" ? "晚一天" : "明天";
+    const isFlexRange = Boolean(card.scheduledEnd && !effMultiDay);
+    // 期間自由券第一格優先給「排今天（轉單日）」，一般票維持「明天／晚一天」，讓排程維持單列 4 格不膨脹
+    const firstShort = isFlexRange ? "排今天" : first.label === "往後推一天" ? "晚一天" : "明天";
+    const firstDay = isFlexRange ? today : first.day;
+    const firstAria = isFlexRange ? `排今天（轉單日） ${mdw(today)}` : `${first.label} ${mdw(first.day)}`;
     const pickSub =
       card.scheduledOn && card.scheduledEnd
         ? formatDateRangeBadge(card.scheduledOn, card.scheduledEnd)
         : card.scheduledOn
           ? md(card.scheduledOn)
           : "未排";
-    const canSlot = canActAsSeatSlot(
-      {
-        repeat_rule: null,
-        is_placeholder: card.isPlaceholder ? 1 : null,
-        scheduled_on: card.scheduledOn,
-        scheduled_end: card.scheduledEnd ?? null,
-        status: "todo",
-      },
-      false,
-    );
     schedule = (
-      <>
-        <div className="m-tks-cells">
-          {cell("first", firstShort, md(first.day), run(() => onDefer(first.day)), `${first.label} ${mdw(first.day)}`)}
-          {cell("monday", "下週一", md(monday), run(() => onDefer(monday)), `下週一 ${mdw(monday)}`)}
-          {cell(
-            "pick",
-            "日期／區間…",
-            pickSub,
-            () => setPicking(true),
-            card.scheduledOn ? `選日期或區間，目前 ${pickSub}` : "選日期或區間，目前未排",
-          )}
-          {/* D-主-81：小字＝時刻＋預計（「14:00・90 分」，同改版前右側小字的資訊量）；沒時刻＝「未排」 */}
-          {cell(
-            "time",
-            "幾點…",
-            card.ruleTime !== null ? (
-              <>
-                {hm(card.ruleTime)}
-                {est !== null && `・${est} 分`}
-              </>
-            ) : (
-              "未排"
-            ),
-            () => setTimeMode("rule"),
-            card.ruleTime !== null ? `幾點，目前 ${card.ruleTime}${est !== null ? `・${est} 分` : ""}` : "幾點，目前未排",
-          )}
-        </div>
-        {card.scheduledEnd && !effMultiDay && (
-          <MSheetItem onClick={run(() => onDefer(today))}>
-            排今天（轉單日）
-            {aside(md(today))}
-          </MSheetItem>
+      <div className="m-tks-cells">
+        {cell("first", firstShort, md(firstDay), run(() => onDefer(firstDay)), firstAria)}
+        {cell("monday", "下週一", md(monday), run(() => onDefer(monday)), `下週一 ${mdw(monday)}`)}
+        {cell(
+          "pick",
+          "日期／區間…",
+          pickSub,
+          () => setPicking(true),
+          card.scheduledOn ? `選日期或區間，目前 ${pickSub}` : "選日期或區間，目前未排",
         )}
-        {card.seatedInto && (
-          <MSheetItem
-            onClick={run(() => void releaseSeatedFlow(card.seatedInto!.slotNodeId, card.seatedInto!.dueOn, card.nodeId))}
-          >
-            釋出預留席
-            {aside(card.seatedInto.slotName)}
-          </MSheetItem>
+        {/* D-主-81：小字＝時刻＋預計（「14:00・90 分」，同改版前右側小字的資訊量）；沒時刻＝「未排」 */}
+        {cell(
+          "time",
+          "幾點…",
+          card.ruleTime !== null ? (
+            <>
+              {hm(card.ruleTime)}
+              {est !== null && `・${est} 分`}
+            </>
+          ) : (
+            "未排"
+          ),
+          () => setTimeMode("rule"),
+          card.ruleTime !== null ? `幾點，目前 ${card.ruleTime}${est !== null ? `・${est} 分` : ""}` : "幾點，目前未排",
         )}
-        {canSlot && !card.seatedInto && (
-          <MSheetItem onClick={() => setSeatOpen(true)}>
-            配對待辦入座…
-            {aside("頂替預留席")}
-          </MSheetItem>
-        )}
-      </>
+      </div>
     );
   }
 
-  /* ── ② 改名｜記乘務記錄 ── */
-  const textItems = [
-    onRename && (
-      <MSheetItem key="rename" onClick={() => setTextMode("rename")}>
-        {card.isPlaceholder ? "填入具體內容…" : "改名…"}
-      </MSheetItem>
-    ),
-    onLog && (
-      <MSheetItem key="log" onClick={() => setTextMode("log")}>
-        記乘務記錄…
-      </MSheetItem>
-    ),
-  ].filter(Boolean);
-
-  /* ── ③ 編排 ▾（移動到…・上移｜下移・降層｜升層，只出有給的） ── */
-  /** 一列兩格；做不到的那格淡掉、點了說原因 */
+  /* ── ② 結構／編排群組（D-1.47-3：路線圖收成「新增・編排 ▾」、今日有手排時收成「編排 ▾」，無附加編排時「移動到…」直接單列一步到位） ── */
+  const isStructureMode = Boolean(add || level);
   const pair = (
     key: string,
     a: { label: string; why: string | null; go(): void },
@@ -653,8 +555,51 @@ export function MobileTicketSheet({
       ))}
     </div>
   );
+
+  const stationItem = (() => {
+    if (!isStructureMode || !routeStList.length || !card.routeId) return null;
+    const s = useNodeStore.getState();
+    const cur = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId];
+    const stMap = new Map(routeStList.map((st) => [st.id, st]));
+    const byId = s.routeId === card.routeId ? s.tree.byId : undefined;
+    const inh = cur ? inheritedStationOf(cur, stMap, byId) : { stationId: null, inheritedFrom: null };
+    const stName = inh.stationId ? (stMap.get(inh.stationId)?.name ?? null) : null;
+    const labelText = stName ? (inh.inheritedFrom ? `繼承・${stName}` : stName) : "未排";
+    return (
+      <MSheetItem key="station" onClick={() => void startStationPick()}>
+        車站…
+        {aside(labelText)}
+      </MSheetItem>
+    );
+  })();
+
   const arrange: ReactNode[] = [];
   const arrangeWords: string[] = [];
+  if (add) {
+    const ticket = add.ticket;
+    arrange.push(
+      ticket ? (
+        <div key="adds" className="m-tks-pair">
+          <MSheetItem onClick={() => setTextMode("sibling")}>同層新增…</MSheetItem>
+          <MSheetItem off={ticket.why !== null} onClick={ticket.why !== null ? explain(ticket.why) : () => setTextMode("ticket")}>
+            新增車票…
+          </MSheetItem>
+        </div>
+      ) : (
+        <MSheetItem key="add-sib" onClick={() => setTextMode("sibling")}>
+          同層新增{KIND_LABEL[add.siblingKind]}…
+        </MSheetItem>
+      ),
+    );
+    if (add.branch && add.siblingKind !== "branch") {
+      arrange.push(
+        <MSheetItem key="add-branch" onClick={() => setTextMode("branch")}>
+          新增支線（主題）…
+        </MSheetItem>,
+      );
+    }
+    arrangeWords.push("新增");
+  }
   if (moveRule) {
     arrange.push(
       <MSheetItem key="move" onClick={() => void startMove()}>
@@ -683,76 +628,60 @@ export function MobileTicketSheet({
     );
     arrangeWords.push("層級");
   }
-  const convertTo = (targetKind: NodeKind) => {
-    void (async () => {
-      const s = useNodeStore.getState();
-      const n = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId] ?? (await nodeRepo.getNode(card.nodeId));
-      if (n) await convertKindFlow(n, targetKind);
-    })();
-  };
-  if (card.kind === "ticket" && card.routeId !== null) {
-    const s = useNodeStore.getState();
-    const cur = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId];
-    const pKind = cur?.parent_id ? (s.routes.some((r) => r.id === cur.parent_id) ? "route" : s.tree.byId[cur.parent_id]?.kind) : null;
-    const toBranchWhy = pKind === "train" || pKind === "car" ? "列車或車廂裡不能放支線——請先移到路線或支線底下" : null;
+  if (stationItem) {
+    arrange.push(stationItem);
+    arrangeWords.push("車站");
+  }
+  if (onRename && (isStructureMode || reorder)) {
     arrange.push(
-      <MSheetItem key="to-branch" off={toBranchWhy !== null} onClick={toBranchWhy !== null ? explain(toBranchWhy) : run(() => convertTo("branch"))}>
-        轉為支線
+      <MSheetItem key="rename" onClick={() => setTextMode("rename")}>
+        {card.isPlaceholder ? "填入具體內容…" : "改名…"}
       </MSheetItem>,
     );
-    arrangeWords.push("轉型");
-  } else if (card.kind === "branch") {
-    const kidLen = useNodeStore.getState().tree.childrenOf[card.nodeId]?.length ?? card.children?.total ?? 0;
-    if (kidLen === 0) {
+  }
+  if (isStructureMode) {
+    const convertTo = (targetKind: NodeKind) => {
+      void (async () => {
+        const s = useNodeStore.getState();
+        const n = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId] ?? (await nodeRepo.getNode(card.nodeId));
+        if (n) await convertKindFlow(n, targetKind);
+      })();
+    };
+    if (card.kind === "ticket" && card.routeId !== null) {
+      const s = useNodeStore.getState();
+      const cur = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId];
+      const pKind = cur?.parent_id ? (s.routes.some((r) => r.id === cur.parent_id) ? "route" : s.tree.byId[cur.parent_id]?.kind) : null;
+      const toBranchWhy = pKind === "train" || pKind === "car" ? "列車或車廂裡不能放支線——請先移到路線或支線底下" : null;
       arrange.push(
-        <MSheetItem key="to-ticket" onClick={run(() => convertTo("ticket"))}>
-          轉為車票
+        <MSheetItem key="to-branch" off={toBranchWhy !== null} onClick={toBranchWhy !== null ? explain(toBranchWhy) : run(() => convertTo("branch"))}>
+          轉為支線
         </MSheetItem>,
       );
-      arrangeWords.push("轉型");
+    } else if (card.kind === "branch") {
+      const kidLen = useNodeStore.getState().tree.childrenOf[card.nodeId]?.length ?? card.children?.total ?? 0;
+      if (kidLen === 0) {
+        arrange.push(
+          <MSheetItem key="to-ticket" onClick={run(() => convertTo("ticket"))}>
+            轉為車票
+          </MSheetItem>,
+        );
+      }
     }
   }
 
-  /* ── ④ 新增 ── */
-  let adds: ReactNode = null;
-  if (add) {
-    const ticket = add.ticket;
-    adds = ticket ? (
-      <div className="m-tks-pair is-cut">
-        <MSheetItem onClick={() => setTextMode("sibling")}>同層新增…</MSheetItem>
-        <MSheetItem off={ticket.why !== null} onClick={ticket.why !== null ? explain(ticket.why) : () => setTextMode("ticket")}>
-          新增車票…
-        </MSheetItem>
-      </div>
-    ) : (
-      <MSheetItem cut onClick={() => setTextMode("sibling")}>
-        同層新增{KIND_LABEL[add.siblingKind]}…
-      </MSheetItem>
-    );
-    if (add.branch && add.siblingKind !== "branch") {
-      adds = (
-        <>
-          {adds}
-          <MSheetItem onClick={() => setTextMode("branch")}>新增支線（主題）…</MSheetItem>
-        </>
-      );
-    }
-  }
+  const useFlatMove = (flatArrange || (!isStructureMode && !reorder)) && arrange.length === 1;
+  const arrangeGroupTitle = add ? "新增・編排" : "編排";
 
-  /* ── ⑬ 複製連結（支線是主題，不算票）：跟「詳情…」排一列，不把「刪除」再往折線下擠 ── */
-  const copyLink =
-    card.kind === "branch" ? null : (
-      <MSheetItem
-        onClick={() => {
-          onClose();
-          void copyTicketLink(card.nodeId);
-        }}
-      >
-        複製連結
+  const logItem =
+    !head && onLog && card.kind !== "branch" ? (
+      <MSheetItem key="log" onClick={() => setTextMode("log")}>
+        記乘務記錄…
       </MSheetItem>
-    );
+    ) : null;
+
   const detailItem = detail ? (
     <MSheetItem
+      key="detail"
       onClick={() => {
         onClose();
         useMobileDetailStore.getState().open(card.nodeId, card.isRepeat ? card.railDate : null);
@@ -761,10 +690,11 @@ export function MobileTicketSheet({
       詳情…
     </MSheetItem>
   ) : null;
-  // v1.31 D-1.31-4：途中下車保留在右鍵／⋯ 選單、看板與詳情面板（看板 sheet 已透過 head 提供現況四格，不重複出）
+
   const stopoverItem =
     !head && card.kind !== "branch" && !card.readOnly && !card.done && !card.suspended ? (
       <MSheetItem
+        key="stopover"
         onClick={() => {
           onClose();
           void toggleStopoverFlow(card.nodeId);
@@ -773,29 +703,14 @@ export function MobileTicketSheet({
         {card.paused ? "解除途中下車" : "途中下車"}
       </MSheetItem>
     ) : null;
-  const quickMetaRow = [detailItem, stopoverItem, copyLink].filter(Boolean);
 
-  const stationItem = (() => {
-    if (!routeStList.length || !card.routeId) return null;
-    const s = useNodeStore.getState();
-    const cur = s.tree.byId[card.nodeId] ?? s.today.byId[card.nodeId] ?? s.calendar.nodes[card.nodeId];
-    const stMap = new Map(routeStList.map((st) => [st.id, st]));
-    const byId = s.routeId === card.routeId ? s.tree.byId : undefined;
-    const inh = cur ? inheritedStationOf(cur, stMap, byId) : { stationId: null, inheritedFrom: null };
-    const stName = inh.stationId ? (stMap.get(inh.stationId)?.name ?? null) : null;
-    const labelText = stName ? (inh.inheritedFrom ? `繼承・${stName}` : stName) : "未排";
-    return (
-      <MSheetItem onClick={() => void startStationPick()}>
-        車站…
-        {aside(labelText)}
-      </MSheetItem>
-    );
-  })();
-
-  /* ── ⑤ 各線附加項 ── */
-  const lineItems = lineTicketSheetItems().map(({ id, Item }) => (
-    <Item key={id} nodeId={card.nodeId} name={card.name} close={onClose} />
-  ));
+  /* ── ⑤ 各線附加項（発車・荷札…） ── */
+  const lineItems =
+    card.kind === "branch"
+      ? []
+      : lineTicketSheetItems().map(({ id, Item }) => (
+          <Item key={id} nodeId={card.nodeId} name={card.name} close={onClose} />
+        ));
 
   return (
     <MSheet list title={card.name} backId={backId} onClose={onClose}>
@@ -805,12 +720,11 @@ export function MobileTicketSheet({
       {/* 唯讀的卡（定期券歷史班次）只留上面那一行說明，以下一項都不出（磨光① D-1） */}
       {!card.readOnly && (
         <>
-          {stationItem}
-          {textItems.length === 2 ? <div className="m-tks-pair">{textItems}</div> : textItems}
-          {flatArrange && arrange.length === 1 && arrange}
-          {arrange.length > 0 && !(flatArrange && arrange.length === 1) && (
+          {lineItems.length > 1 ? <div className="m-tks-lines">{lineItems}</div> : lineItems}
+          {stopoverItem}
+          {useFlatMove && arrange}
+          {arrange.length > 0 && !useFlatMove && (
             <>
-              {/* 群組開關：要帶 aria-expanded／aria-controls，直接畫同一個 .ns-msheet-item（↑↓ 照樣停得到） */}
               <button
                 type="button"
                 className="ns-msheet-item m-tks-grp"
@@ -818,24 +732,21 @@ export function MobileTicketSheet({
                 aria-controls={arrangeId}
                 onClick={() => setArrangeOpen((o) => !o)}
               >
-                編排
+                {arrangeGroupTitle}
                 {aside(arrangeWords.join("・"))}
                 <span className="m-tks-caret" aria-hidden>
                   ▾
                 </span>
               </button>
               {arrangeOpen && (
-                <div ref={arrangeRef} id={arrangeId} className="m-tks-grp-body" role="group" aria-label="編排">
+                <div ref={arrangeRef} id={arrangeId} className="m-tks-grp-body" role="group" aria-label={arrangeGroupTitle}>
                   {arrange}
                 </div>
               )}
             </>
           )}
-          {adds}
-          {quickMetaRow.length > 1 ? <div className="m-tks-lines">{quickMetaRow}</div> : quickMetaRow}
-          {/* 各線附加項（接縫 #56 後半；旅客筆記：荷札…、時刻表：発車）——別線的元件自己畫 MSheetItem；
-              兩項以上排成一列多格（第三輪，D-主-76 補強：路線圖多一列「新增」時，一項一列會把「刪除」擠到折線下） */}
-          {lineItems.length > 1 ? <div className="m-tks-lines">{lineItems}</div> : lineItems}
+          {logItem}
+          {detailItem}
           {/* 刪除：先關 sheet 再問（D-2）；赭字、撕線、最後（貼著殼補的「取消」） */}
           {onDelete && (
             <MSheetItem

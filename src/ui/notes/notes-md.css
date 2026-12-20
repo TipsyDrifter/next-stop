@@ -386,6 +386,70 @@
   cursor: default;
 }
 
+/* 6. 行內 @路線／@日期 參照小牌（v1.49 · D-1.47-9；100% 語意層 CSS Tokens，壓在行框內不撐高行距） */
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 1.54em;
+  max-width: 100%;
+  margin: 0 .1em;
+  padding: 0 .52em 0 .38em;
+  border-radius: var(--radius-card);
+  font-family: var(--font-body);
+  font-size: .86em;
+  line-height: 1;
+  letter-spacing: .02em;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast), color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention.is-route {
+  border: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-paper-high) 82%, transparent);
+  color: var(--color-ink);
+  font-weight: 500;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention.is-route.is-parked {
+  border-style: dashed;
+  color: var(--color-ink-soft);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention.is-date {
+  padding: 0 .52em 0 .44em;
+  border: 1px dashed var(--color-dash);
+  background: color-mix(in srgb, var(--color-paper-used) 74%, transparent);
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention-ico {
+  flex: none;
+  color: var(--color-ink-faint);
+  transition: color var(--dur-fast);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention-roundel {
+  flex: none;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention:hover {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--color-line));
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention:hover .ns-md-mention-ico {
+  color: var(--sel-fg);
+}
+:is(.ns-notes-md, .ns-notes-mread) .ns-md-mention:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
 /* ═══ 二、任務側板的「筆記」區（契約 §5.1；住在核心 FieldRow 裡） ═══ */
 .ns-notes-nf { min-width: 0; }
 .ns-notes-nflist { list-style: none; margin: 0; padding: 0; }
@@ -448,7 +512,9 @@
   :is(.ns-notes-md, .ns-notes-mread) .ns-md-summary,
   :is(.ns-notes-md, .ns-notes-mread) .ns-md-summary::before,
   :is(.ns-notes-md, .ns-notes-mread) .ns-md-codecopy,
-  :is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card {
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-att-card,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-mention,
+  :is(.ns-notes-md, .ns-notes-mread) .ns-md-mention-ico {
     transition: none;
   }
   .ns-notes-dayauxrow:hover .ar { transform: none; }

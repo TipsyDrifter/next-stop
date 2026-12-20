@@ -14,9 +14,11 @@ import { dayKeyOf, dayWindow } from "../lib/date";
 import type { NodeRow } from "../domain";
 import {
   MISSING_NODE_NAME,
+  diaryTocExcerpt,
   escapeLike,
   footprintDayKeys,
   groupFootprints,
+  type DiaryTocItem,
   type FootprintDay,
   type FootprintLog,
   type FootprintSeal,
@@ -26,6 +28,8 @@ import {
 import type {
   CreateNoteInput,
   DiarySearchQuery,
+  DiaryStreamPage,
+  DiaryStreamQuery,
   NoteListItem,
   NotePatch,
   NoteRepository,
@@ -335,6 +339,91 @@ export class SqliteNoteRepository implements NoteRepository {
       [day],
     );
     return rows.map(toItem);
+  }
+
+  async listDiaryStream(q: DiaryStreamQuery = {}): Promise<DiaryStreamPage> {
+    const db = await getDb();
+    const limitDays = Math.max(1, Math.floor(q.limitDays ?? 20));
+    const beforeDay = q.beforeDay?.trim() || undefined;
+    const throughDay = q.throughDay?.trim() || undefined;
+
+    const dayWhere: string[] = ["deleted_at IS NULL", "kind = 'diary'", "entry_date IS NOT NULL", "entry_date != ''"];
+    const dayArgs: unknown[] = [];
+    if (beforeDay) {
+      dayArgs.push(beforeDay);
+      dayWhere.push(`entry_date < $${dayArgs.length}`);
+    }
+    dayArgs.push(limitDays + 1);
+    const dayRows = await db.select<{ day: string }[]>(
+      `SELECT DISTINCT entry_date AS day
+       FROM notes
+       WHERE ${dayWhere.join(" AND ")}
+       ORDER BY entry_date DESC
+       LIMIT $${dayArgs.length}`,
+      dayArgs,
+    );
+    if (dayRows.length === 0) {
+      return { items: [], hasMore: false };
+    }
+
+    const initialHasMore = dayRows.length > limitDays;
+    const pageDays = initialHasMore ? dayRows.slice(0, limitDays) : dayRows;
+    const oldestPageDay = pageDays[pageDays.length - 1]!.day;
+
+    let cutoffDay = oldestPageDay;
+    let hasMore = initialHasMore;
+    if (throughDay && (!beforeDay || throughDay < beforeDay) && throughDay < oldestPageDay) {
+      cutoffDay = throughDay;
+      if (initialHasMore) {
+        const older = await db.select<{ ok: number }[]>(
+          `SELECT 1 AS ok
+           FROM notes
+           WHERE deleted_at IS NULL AND kind = 'diary' AND entry_date IS NOT NULL AND entry_date != '' AND entry_date < $1
+           LIMIT 1`,
+          [cutoffDay],
+        );
+        hasMore = older.length > 0;
+      }
+    }
+
+    const itemWhere: string[] = [ALIVE, "n.kind = 'diary'", "n.entry_date IS NOT NULL", "n.entry_date != ''", "n.entry_date >= $1"];
+    const itemArgs: unknown[] = [cutoffDay];
+    if (beforeDay) {
+      itemArgs.push(beforeDay);
+      itemWhere.push(`n.entry_date < $${itemArgs.length}`);
+    }
+    const rows = await db.select<RawItem[]>(
+      `${SELECT_ITEM}
+       WHERE ${itemWhere.join(" AND ")}
+       ORDER BY n.entry_date DESC, n.noted_at ASC, n.created_at ASC`,
+      itemArgs,
+    );
+    return { items: rows.map(toItem), hasMore };
+  }
+
+  async listDiaryToc(): Promise<DiaryTocItem[]> {
+    const db = await getDb();
+    const rows = await db.select<{
+      id: string;
+      entry_date: string;
+      title: string | null;
+      body_head: string;
+      noted_at: string;
+      created_at: string;
+    }[]>(
+      `SELECT id, entry_date, title, substr(body, 1, 240) AS body_head, noted_at, created_at
+       FROM notes
+       WHERE deleted_at IS NULL AND kind = 'diary' AND entry_date IS NOT NULL AND entry_date != ''
+       ORDER BY entry_date DESC, noted_at ASC, created_at ASC`,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      entry_date: r.entry_date,
+      title: r.title,
+      excerpt: diaryTocExcerpt(r.body_head),
+      noted_at: r.noted_at,
+      created_at: r.created_at,
+    }));
   }
 
   async searchDiary(q: DiarySearchQuery): Promise<NoteListItem[]> {

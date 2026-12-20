@@ -78,19 +78,12 @@
 .ns-pagehead-title .ns-datenav > :not(.t) { align-self: center; }
 .ns-pagehead-title .ns-datenav .t { min-width: 2.6em; font: inherit; letter-spacing: inherit; font-variant-numeric: tabular-nums; } /* 保底寬＝兩位數月份，翻頁時右側的 › 與「今天」不跳 */
 
-/* ═══ ClockInput 新變體（v1.32 2A-1 精簡）：（語意快選列）／ −15 ｜時刻框｜ +15 ／說明行（日期，跨天赭字） ═══ */
+/* ═══ ClockInput（D-1.47-8 退役左右 ±15）：（語意快選列）／時刻框／說明行（日期，跨天赭字） ═══ */
 .ns-clock { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; }
 .ns-clock-quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .chip.ns-chip.ns-clock-tmx { font-family: var(--font-latin); letter-spacing: .04em; font-variant-numeric: tabular-nums; }
 .ns-clock-row { display: flex; align-items: center; gap: var(--sp-1); }
-/* 微調鈕＝.ns-btn.btn-ghost.ns-btn--sm（高 --ctl-h-sm）；這裡只收窄、改拉丁數字、擋長按的選字與選單 */
-.ns-clock .step {
-  min-width: 34px; padding: 0 6px;
-  font-family: var(--font-latin); letter-spacing: .02em; font-variant-numeric: tabular-nums;
-  touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
-}
-.ns-clock .step:active:not(:disabled), .ns-clock .step.is-held { border-color: var(--accent); background: var(--sel-bg); color: var(--color-ink); }
-.ns-clock-inwrap { position: relative; display: inline-flex; margin: 0 var(--sp-1); }
+.ns-clock-inwrap { position: relative; display: inline-flex; margin: 0; }
 /* 時刻框＝.techo-input 底線式；拉丁 600、--fs-title；手機高度跟 --ctl-input（44）走 */
 .techo-input.ns-clock-in {
   box-sizing: border-box; width: 92px; min-height: var(--ctl-input);

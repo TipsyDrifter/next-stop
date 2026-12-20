@@ -34,10 +34,11 @@ import {
 import { REPEAT_ONLY_MSG, REPEAT_RESCHEDULE_MSG } from "../../data";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
 import { resetRunTimeFlow } from "../outline/nodeFlows";
-import { isSettling, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
-import { useSelectionStore } from "../../store/selectionStore";
+import { bindNodeToastUndo, isSettling, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { addDays, todayKey } from "../../lib/date";
+import { lineTodayHotkey } from "../../lines/runtime";
+import { moveTargetRule } from "../../domain/moveTo";
 import { canStampRow, dayRowModel, mmdd, type DayRowModel } from "../calendar/DayRow";
 import { INBOX_TOAST, showRescheduleToast } from "../today/useTodayController";
 import { SETTLED_DEFER_MSG } from "../mobile/useMobileToday";
@@ -46,7 +47,7 @@ import { timeReceipt } from "../mobile/MobileTimeSheet";
 import { planPickDay } from "../mobile/pickDay";
 import { requestMoveTo } from "../common/moveTo";
 import { moveRunFlow, toggleStopoverFlow } from "../outline/nodeFlows";
-import type { PopMenuItem } from "../common/PopMenu";
+import { rowsOf, type PopMenuItem } from "../common/PopMenu";
 
 /** 一個動作目標：班次列（日曆同一把尺）或「只在締切日浮出來」的票（手機卡用，§0-1 第 14 條） */
 export type ScheduleTarget = { kind: "entry"; row: DayRowModel } | { kind: "due"; node: NodeRow };
@@ -217,7 +218,7 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
             ? `多日乘車日已改為 ${offset ? "明天" : "今天"} 單日票`
             : `期間自由券已排進${offset ? "明天" : "今天"}`,
           actionLabel: "復原",
-          onAction: () => void ns().updateNode(node.id, prev),
+          onAction: bindNodeToastUndo(() => ns().updateNode(node.id, prev)),
         });
       } else if (next !== row.entry.date) {
         showRescheduleToast(node.id, prev, next);
@@ -266,7 +267,7 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
           ui().showToast({
             message: INBOX_TOAST,
             actionLabel: "復原",
-            onAction: () => void ns().updateNode(node.id, prev),
+            onAction: bindNodeToastUndo(() => ns().updateNode(node.id, prev)),
           });
           return;
         }
@@ -282,13 +283,13 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
               ui().showToast({
                 message: plan.day === key ? "多日乘車日已改為今天單日票" : `多日乘車日已改為 ${mmdd(plan.day)} 單日票`,
                 actionLabel: "復原",
-                onAction: () => void ns().updateNode(node.id, prev),
+                onAction: bindNodeToastUndo(() => ns().updateNode(node.id, prev)),
               });
             } else if (wasFlex) {
               ui().showToast({
                 message: plan.day === key ? "期間自由券已排進今天" : `期間自由券已改排至 ${mmdd(plan.day)}`,
                 actionLabel: "復原",
-                onAction: () => void ns().updateNode(node.id, prev),
+                onAction: bindNodeToastUndo(() => ns().updateNode(node.id, prev)),
               });
             } else {
               showRescheduleToast(node.id, prev, plan.day);
@@ -335,7 +336,7 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
           ? `多日乘車日已改為 ${formatDateRangeBadge(start, end)}`
           : `期間自由券已改排 ${formatDateRangeBadge(start, end)}`,
         actionLabel: "復原",
-        onAction: () => void ns().updateNode(node.id, prev),
+        onAction: bindNodeToastUndo(() => ns().updateNode(node.id, prev)),
       });
     },
 
@@ -384,12 +385,8 @@ export function makeScheduleActions(shell: "desktop" | "mobile"): ScheduleAction
 }
 
 /**
- * 串流與日浮層每列 ⋯ 的項目（UI 丙-3 D5；視覺規範 §2.6、§3.1-1；今日列 ⋯ 的同一套字）。開卡那一刻才算。
- *   単發票・未交代｜推遲一項（誤點→「推遲到今天」T；今天→「推遲到明天」Shift+T；未來→「提前到今天」T）＋「選日期…」（推遲小卡）
- *   定期券　　　　｜「運休」／「取消運休」（U；歷史班次停用＋說明）＋（目前與未來、還沒交代的班）「這一班改到今天／明天」（T／Shift+T）＋「這一班改到…」（推遲小卡；⑥ D-主-295）
- *   一律　　　　　｜「移動到…」（選中＋開側板挑選器）・「詳情」（`.`）・「刪除」（赭字、虛線隔開、最後）
- * 已交代（済／運休）的不給改期項（推遲小卡也會擋；不放一個點了只會吐守門句的項）。
- * `openDefer`＝開推遲小卡，錨在 ⋯ 鈕（呼叫端給；DayPopover／StreamView 各自管小卡的 state）。
+ * 行程表（串流、週間見開き、一日行路日頁）每列 ⋯ 的項目（D-1.47-3：≤6 項一步調度捷徑）：
+ *   発車｜改期（推遲／選日期…）｜途中下車／本班運休｜移動到…｜刪除。
  */
 export function scheduleRowMenu(
   actions: ScheduleActions,
@@ -404,18 +401,20 @@ export function scheduleRowMenu(
 ): PopMenuItem[] {
   const node = row.node;
   if (!node) return [];
+  const paused = node.status === "paused" && !row.done && !row.skipped;
+  const settled = row.done || row.skipped || paused;
   const items: PopMenuItem[] = [];
+  const depart = lineTodayHotkey("timetable.today.depart");
+  if (depart && !row.isHistory && !settled && (!row.isRepeat || row.isCurrent)) {
+    items.push({
+      key: "depart",
+      label: "発車",
+      onSelect: () => depart(node.id),
+    });
+  }
   if (row.isRepeat) {
     const can = row.isCurrent || row.isFuture;
-    items.push({
-      key: "suspend",
-      label: row.skipped ? "取消運休" : "運休",
-      hotkeyId: "daylist.suspend",
-      disabled: !can,
-      why: HISTORY_MSG,
-      onSelect: () => actions.suspend(row),
-    });
-    if (can && !row.done && !row.skipped) {
+    if (can && !settled) {
       items.push(
         row.entry.date === opts.today
           ? { key: "tomorrow", label: "這一班改到明天", hotkeyId: "daylist.schedule.tomorrow", onSelect: () => actions.scheduleRelative(row, 1) }
@@ -423,24 +422,36 @@ export function scheduleRowMenu(
         { key: "pick", label: "這一班改到…", onSelect: opts.openDefer },
       );
     }
-  } else if (!row.done && !row.skipped) {
+    items.push({
+      key: "suspend",
+      label: row.skipped ? "取消運休" : "本班運休",
+      hotkeyId: "daylist.suspend",
+      disabled: !can,
+      why: HISTORY_MSG,
+      onSelect: () => actions.suspend(row),
+    });
+  } else if (!settled) {
     const d = row.entry.date;
     if (isFlexibleRangeTicket(node)) {
-      items.push({
-        key: "pull-today",
-        label: "排今天（轉單日）",
-        hotkeyId: "daylist.schedule.today",
-        onSelect: () => void useNodeStore.getState().pullRangeTicketToToday(node.id),
-      });
-      items.push({ key: "pick", label: "選日期／區間…", onSelect: opts.openDefer });
+      items.push(
+        {
+          key: "pull-today",
+          label: "排今天（轉單日）",
+          hotkeyId: "daylist.schedule.today",
+          onSelect: () => void useNodeStore.getState().pullRangeTicketToToday(node.id),
+        },
+        { key: "pick", label: "選日期／區間…", onSelect: opts.openDefer },
+      );
     } else if (isMultiDayTicket(node)) {
-      items.push({
-        key: "pull-today",
-        label: "改為今天單日",
-        hotkeyId: "daylist.schedule.today",
-        onSelect: () => actions.defer({ kind: "entry", row }, opts.today),
-      });
-      items.push({ key: "pick", label: "改多日日期…", onSelect: opts.openDefer });
+      items.push(
+        {
+          key: "pull-today",
+          label: "改為今天單日",
+          hotkeyId: "daylist.schedule.today",
+          onSelect: () => actions.defer({ kind: "entry", row }, opts.today),
+        },
+        { key: "pick", label: "改多日日期…", onSelect: opts.openDefer },
+      );
     } else {
       items.push(
         d === opts.today
@@ -451,30 +462,28 @@ export function scheduleRowMenu(
               hotkeyId: "daylist.schedule.today",
               onSelect: () => actions.scheduleRelative(row, 0),
             },
+        { key: "pick", label: "選日期／區間…", onSelect: opts.openDefer },
       );
-      items.push({ key: "pick", label: "選日期／區間…", onSelect: opts.openDefer });
     }
   }
-  // ⑧ 同類：多選的可點入口（串流／週間見開き／一日行路皆支援）
-  if (opts.pick) {
-    items.push({ key: "select", label: "選取", onSelect: opts.pick });
-  } else if (opts.picked !== undefined || opts.order !== undefined) {
+  if ((!row.isRepeat || row.isCurrent) && !row.isHistory && !row.done && !row.skipped) {
     items.push({
-      key: "select",
-      label: opts.picked ? "取消選取" : "選取",
-      onSelect: () => {
-        const sel = useSelectionStore.getState();
-        if (opts.order) sel.toggle("schedule", node.id, opts.order);
-        else if (opts.picked) sel.clear();
-        else sel.start("schedule", node.id);
-      },
+      key: "stopover",
+      label: node.status === "paused" ? "解除途中下車" : "途中下車",
+      onSelect: () => void toggleStopoverFlow(node.id),
     });
   }
-  items.push(
-    { key: "move", label: "移動到…", onSelect: () => requestMoveTo(node.id) },
-    { key: "panel", label: "詳情", hotkeyId: "daylist.panel", onSelect: () => actions.openPanel(node.id, row.isRepeat ? row.entry.date : null) },
-    { key: "del", label: "刪除", cut: true, danger: true, onSelect: () => actions.remove(node.id) },
-  );
+  if (moveTargetRule(node.kind)) {
+    items.push({ key: "move", label: "移動到…", onSelect: () => requestMoveTo(node.id) });
+  }
+  items.push({ key: "del", label: "刪除", cut: true, danger: true, onSelect: () => actions.remove(node.id) });
+  if (rowsOf(items).length > 6) {
+    for (const it of items) {
+      if (it.key === "tomorrow" || it.key === "today" || it.key === "pull-today" || it.key === "pick") {
+        it.group = "改期";
+      }
+    }
+  }
   return items;
 }
 

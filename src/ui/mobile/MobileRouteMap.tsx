@@ -1156,14 +1156,6 @@ export default function MobileRouteMap() {
         <MSheet list title={n.name} backId={ROUTEMAP_SHEET_LAYER} onClose={() => setSheetId(null)}>
           <p className="m-tks-note">{PARKED_ADD_WHY}</p>
           <MSheetItem
-            onClick={() => {
-              setSheetId(null);
-              openDetail(n.id);
-            }}
-          >
-            詳情…
-          </MSheetItem>
-          <MSheetItem
             danger
             cut
             onClick={() => {
@@ -1313,7 +1305,20 @@ export default function MobileRouteMap() {
 
       {zoom ? (
         <header className="m2-head m2-head-row">
-          <div className="m2-head-text">
+          <div
+            className="m2-head-text"
+            role="button"
+            tabIndex={0}
+            style={{ cursor: "pointer" }}
+            aria-label={`詳情——${zoom.name}`}
+            onClick={() => openDetail(zoom.id)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openDetail(zoom.id);
+              }
+            }}
+          >
             <h2 className="m2-head-title">{zoom.name}</h2>
             <p className="m2-head-sub">
               {KIND_LABEL[zoom.kind]}

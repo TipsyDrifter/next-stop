@@ -27,18 +27,29 @@ import { useAttachmentStore } from "./attachmentStore";
 import type { AttachmentDraft } from "../domain/attachments";
 import { useUiStore } from "./uiStore";
 import { useNodeStore } from "./nodeStore";
+import { discardEditUndo, isEditUndoing, pushEditUndo, runWithoutEditUndo } from "./editUndoStore";
 import { addDays, todayKey } from "../lib/date";
 import {
   guessTransferTo,
   parseBreakdownSort,
   parseFacet,
   parseFacetKind,
+  parseStatsLens,
   parseStatsSpan,
   parseTicketView,
   parseTransferMemo,
   rememberTransfer,
   type TransferMemo,
 } from "../domain/ticketPrefs";
+import {
+  buildAccountMonthTrend,
+  buildAllAccountStatements,
+  buildNetWorthReport,
+  type AccountMonthTrendPoint,
+  type AccountPeriodStatement,
+  type NetWorthReport,
+  type TicketStatsLens,
+} from "../domain/ticketNetWorth";
 import {
   KEY_LOCK_PIN_HASH,
   KEY_MONTH_START_DAY,
@@ -176,7 +187,7 @@ import {
   type RepeatQuick,
   type RepeatQuickFreq,
 } from "../domain/ticketPlan";
-import { NO_TAG_KEY, matchesTagFilter } from "../domain/ticketView";
+import { matchesTagFilter } from "../domain/ticketView";
 import {
   TK_TAG_ENTRY,
   TK_TAG_REPEAT,
@@ -267,6 +278,107 @@ export type TicketDialog =
   | { kind: "contract"; id: string | null; presetKind?: ContractKind }
   | { kind: "contractSettle"; contractId: string };
 
+/** 單筆帳目完整快照（含帳目資料列與關聯荷札名稱），供修改復原 Toast 與全域 Ctrl+Z 撤銷共用 */
+export interface TicketEntrySnapshot {
+  entry: EntryRow;
+  tags: string[];
+}
+
+/** 售票口帳目異動收據（涵蓋新增、修改、刪除與分期群組刪除，內含一鍵無損復原閉包） */
+export interface TicketUndoReceipt {
+  kind: "create" | "update" | "delete" | "deleteInstallment";
+  label: string;
+  entryId: string;
+  before: TicketEntrySnapshot | null;
+  after?: EntryRow | null;
+  deletedIds?: string[];
+  createdRepeatId?: string | null;
+  undo: () => Promise<boolean>;
+}
+
+export interface UpdateEntryOptions {
+  /** 一併覆寫的荷札名稱清單（undefined 表示不動荷札） */
+  tags?: readonly string[];
+  /** 成功更新後是否彈出 6 秒「已修改帳目 · 復原」Toast */
+  showUndoToast?: boolean;
+  /** 是否寫入復原收據與通知全域復原棧（預設 true；復原動作本身執行時為 false） */
+  recordUndo?: boolean;
+}
+
+export type TicketUndoSink = (receipt: TicketUndoReceipt) => void;
+let undoSink: TicketUndoSink | null = null;
+let ticketUndoSeq = 0;
+
+/** 供全域 Ctrl+Z 復原棧或測試替身掛載售票口帳目新增／修改／刪除收據 */
+export function registerTicketUndoSink(sink: TicketUndoSink | null): () => void {
+  undoSink = sink;
+  return () => {
+    if (undoSink === sink) undoSink = null;
+  };
+}
+
+/** 將售票口收據同步壓入全域 Ctrl+Z 復原棧，並確保 Toast「復原」與 Ctrl+Z 互不重複觸發 */
+function emitTicketUndo(
+  setLast: (r: TicketUndoReceipt) => void,
+  rawReceipt: TicketUndoReceipt,
+  toastFn?: (onToastUndo: () => void) => void,
+): TicketUndoReceipt {
+  const token = `ticket:${++ticketUndoSeq}:${rawReceipt.entryId}`;
+  let consumed = false;
+  const rawUndo = rawReceipt.undo;
+  const guardedUndo = async (): Promise<boolean> => {
+    if (consumed) return false;
+    consumed = true;
+    discardEditUndo(token);
+    return runWithoutEditUndo(() => rawUndo());
+  };
+  const receipt: TicketUndoReceipt = { ...rawReceipt, undo: guardedUndo };
+  setLast(receipt);
+  if (!isEditUndoing()) {
+    pushEditUndo({
+      label: receipt.label,
+      scope: "ticket",
+      token,
+      undo: async () => {
+        await guardedUndo();
+      },
+    });
+  }
+  undoSink?.(receipt);
+  if (toastFn) {
+    toastFn(() => {
+      void guardedUndo();
+    });
+  }
+  return receipt;
+}
+
+/** 將改前 EntryRow 快照轉為無損還原的 EntryPatch（保留原主幣別／帳戶幣別／轉入幣別折算額與分期／手續費欄位） */
+export function snapshotToEntryPatch(before: EntryRow): EntryPatch {
+  return {
+    ...(before.kind !== "adjust" ? { kind: before.kind } : {}),
+    amountMinor: before.amount_minor,
+    currency: before.currency,
+    accountId: before.account_id,
+    toAccountId: before.to_account_id,
+    categoryId: before.category_id,
+    occurredOn: before.occurred_on,
+    occurredAt: before.occurred_at,
+    item: before.item ?? "",
+    note: before.note,
+    feeMinor: before.fee_minor,
+    installmentGroupId: before.installment_group_id,
+    installmentIndex: before.installment_index,
+    installmentTotal: before.installment_total,
+    routeId: before.route_id,
+    override: {
+      mainMinor: before.main_minor,
+      accountMinor: before.account_minor,
+      ...(before.to_amount_minor !== null ? { toAmountMinor: before.to_amount_minor } : {}),
+    },
+  };
+}
+
 /** 向下相容既有六種管理對話框呼叫端：統一正規化為統合「管帳」對話框並定位至對應分籤 */
 export function normalizeTicketDialog(d: TicketDialog): TicketDialog {
   if (isTicketManageTab(d.kind)) return { kind: "manage", tab: d.kind };
@@ -297,7 +409,8 @@ export interface TicketStore {
   selectedId: string | null;
   panel: TicketPanel;
   draft: TicketDraft | null; // panel.kind === "new" 時（售票口④：多 tags／repeat／wishId／fromTemplateId）
-  savedAt: number | null; // 舊票即時存成功的時間（「已存」淡字）
+  savedAt: number | null; // 帳目寫入成功的時間戳
+  lastUndo: TicketUndoReceipt | null; // 最近一筆帳目異動收據（供 6 秒復原 Toast 與全域 Ctrl+Z 串接）
   lastAccountId: string | null;
   recent: { income: string[]; expense: string[] }; // 最近用過 8 個
   /** 記一筆的「常用」（磨光⑥ §2-3；只改顯示順序）：分類＝30 天次數多的在前、不滿 8 個用 recent 補；帳戶＝30 天前 3 名（帳戶 ≤ 3 個時空）。warm／refresh 跟 recent 一起重讀 */
@@ -318,7 +431,7 @@ export interface TicketStore {
   cycleFilter(): Promise<void>; // Tab：全部 → 未封存帳戶依序 → 全部
   select(id: string | null): void;
   moveSelection(delta: 1 | -1): void; // 跨日分組；到邊界不動
-  requestEscape(): void; // 新票有內容 ⇒ askConfirm「放棄這一筆？」；否則 panel none／取消選取
+  requestEscape(onClosed?: () => void): void; // 新票有內容 ⇒ askConfirm「放棄這一筆？」（點放棄後呼叫 onClosed）；否則 panel none／取消選取並立即呼叫 onClosed
 
   /* 記一筆（新票：明確存檔，0-8） */
   openNew(seed?: Partial<TicketDraft>): void; // 預設：expense、帳戶＝defaultAccountId、今天（日界線）、現在、帳戶幣別；④：沒荷札、不重複
@@ -329,12 +442,12 @@ export interface TicketStore {
    * again ⇒ 留 kind／帳戶／分類／日期，清金額、備註、荷札、定期（回不重複）、wishId、fromTemplateId
    */
   saveDraft(opts: { again: boolean; attachments?: readonly AttachmentDraft[] }): Promise<boolean>;
-  /* 舊票：即時存（UI 用 panel/fields.tsx:76 useDebouncedCommit 去抖後呼叫） */
+  /* 舊票：檢視與確認制修改（D-1.47-2：拍下改前快照並回傳復原閉包，showUndoToast 時彈 6 秒復原 Toast） */
   openEntry(id: string): void;
   openAccount(id: string): void;
   closePanel(): void;
-  updateEntry(id: string, patch: EntryPatch): Promise<void>; // 成功 ⇒ savedAt = Date.now()、refresh
-  deleteEntry(id: string): Promise<void>; // 軟刪＋toast「已刪除這一筆」帶「復原」（restoreEntry）
+  updateEntry(id: string, patch: EntryPatch, opts?: UpdateEntryOptions): Promise<TicketUndoReceipt | null>;
+  deleteEntry(id: string): Promise<TicketUndoReceipt | null>; // 軟刪＋toast「已刪除這一筆」帶「復原」（restoreEntry）
 
   /* 帳戶 */
   /** 回新帳戶（失敗 toast、回 null）；當下 dialog 帶 then ⇒ 接著 openNew／pick（2-16） */
@@ -415,6 +528,12 @@ export interface TicketStore {
   setStatsRoot(id: string | null): void;
   statsEntries: EntryRow[]; // trendRange(period) 的帳（已套 filterAccountId）
   stats: StatsData | null; // 純函式從 statsEntries 算
+  /** 4B-1（D-1.47-7）：統計頁雙視角（收支統計 cashflow ｜ 資產與淨值 networth；存本機） */
+  statsLens: TicketStatsLens;
+  setStatsLens(lens: TicketStatsLens): void;
+  /** 4B-1：從 statsFetchRange.from 撈到 FAR_DAY 的全帳戶帳目（供反推歷史總資產／負債／淨值與各帳戶期初期末餘額） */
+  statsNetWorthEntries: EntryRow[];
+  statsNetWorth: NetWorthReport | null;
   /* 月曆（0-2、0-16） */
   calendar: CalendarCell[][] | null; // calendarCells(month 的 entries, month, weekStart, today)；entries／weekStart 變就重算
   jumpToDay(dayKey: string): Promise<void>; // 切清單、確保那個月、選中那天第一筆；沒帳 ⇒ pendingDay＝最接近的日、dayNotice
@@ -556,6 +675,11 @@ export interface TicketStore {
   moveCategoryUnder(id: string, parentId: string | null, index?: number): Promise<boolean>;
   /** 帳戶頁（D-票-79）每個帳戶（含封存）的卡片數字；`setView("accounts")` 時載，之後每次 refresh 重算；沒載過＝null */
   accountCards: Record<string, AccountCard> | null;
+  /** 4B-1：帳戶頁與帳戶詳情共用之當月（跟隨 store.month）期初期末對帳單與近 6 個月月底餘額走勢點 */
+  accountStatements: Record<string, AccountPeriodStatement> | null;
+  accountTrendPoints: Record<string, AccountMonthTrendPoint[]> | null;
+  accountStatementMonth: string | null;
+  ensureAccountStatements(): Promise<void>;
 
   /* ═══ v1.33 3B：統計排序、自訂月起算日、主幣別切換、隱私遮罩與帳本密碼鎖 ═══ */
   /** 統計各切面排序（依金額 ｜ 依筆數；存本機） */
@@ -632,6 +756,7 @@ export const TK_TEXT = {
   savedTransfer: (amount: string, from: string, to: string) => `已記 ⇄ ${amount} ${from} → ${to}`, // 0-33
   pendingCat: "（分類待補）", // §5.7
   undo: "復原",
+  updated: "已修改帳目", // D-1.47-2
   deleted: "已刪除這一筆", // 0-33
   adjusted: (signed: string) => `已精算 ${signed}`, // §5.7
   adjustSame: "餘額沒有變", // 0-33
@@ -725,6 +850,7 @@ export const KEY_STATS_MODE = "ticket_stats_mode"; // v1.40 D-1.40-4：五段式
 export const KEY_STATS_FACET = "ticket_stats_facet"; // B1：切面 分類／帳戶／路線／荷札（讀回過 facetAllowed）
 export const KEY_STATS_KIND = "ticket_stats_kind"; // B1：收支 支出／收入
 export const KEY_STATS_SORT = "ticket_stats_sort"; // v1.33 3B：統計排序 依金額／依筆數
+export const KEY_STATS_LENS = "ticket_stats_lens"; // 4B-1：統計視角 收支統計／資產與淨值
 /** B2：轉帳的轉入帳戶記憶（JSON，domain/ticketPrefs 的 TransferMemo）；一台一份、不分殼——帳戶是同一批 */
 export const KEY_TRANSFER_TO = "ticket_transfer_to";
 export const DEFAULT_KIND = "expense" as const;
@@ -845,7 +971,7 @@ function tagCtx(): { entryTags: Record<string, string[]>; tagName: (key: string)
   return { entryTags: entityTagMap(idx, TK_TAG_ENTRY), tagName: tagNameOf(idx) };
 }
 
-const isUnfilterableKey = (k: string | null | undefined): boolean => k === GONE_KEY || k === UNSPLIT_KEY || k === NO_TAG_KEY;
+const isUnfilterableKey = (k: string | null | undefined): boolean => k === GONE_KEY || k === UNSPLIT_KEY;
 
 const dayStart = (): number => useUiStore.getState().dayStartHour;
 const today = (): string => todayKey(dayStart());
@@ -1037,6 +1163,24 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     );
   }
 
+  /** 從 statsNetWorthEntries 與 balances 重算資產與淨值報告（純函式；不讀 repo） */
+  function computeNetWorth(): NetWorthReport {
+    const s = get();
+    const t = today();
+    const ws = useUiStore.getState().weekStart;
+    return buildNetWorthReport(
+      s.accounts,
+      s.balances,
+      s.statsNetWorthEntries,
+      s.statsSpec,
+      t,
+      ws,
+      s.monthStartDay,
+      s.curByCode,
+      s.filterAccountId,
+    );
+  }
+
   /** 計算各信用卡帳單週期摘要（純函式） */
   function computeCardCycles(accounts: readonly AccountRow[], entries: readonly EntryRow[], dayKey: string): Record<string, CreditCardCycleSummary> {
     const out: Record<string, CreditCardCycleSummary> = {};
@@ -1047,16 +1191,29 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     return out;
   }
 
-  /** 帳戶頁：讀走勢第一個月起到最後的帳（全部帳戶、一次），配現在的餘額算每張卡與信用卡帳單週期。不排隊：呼叫端在 serial 裡（refresh 內）或包 serial */
+  /** 帳戶頁與帳戶詳情對帳：跟隨售票口當前帳務月 `month` 讀取走勢起點至 `FAR_DAY` 之帳目，一次算齊 accountCards、期初期末對帳單、6 個月走勢與信用卡帳單週期。不排隊：呼叫端在 serial 裡或包 serial */
   async function loadAccountCards(): Promise<void> {
-    const sd = get().monthStartDay;
+    const s0 = get();
+    const sd = s0.monthStartDay;
     const t = today();
-    const month = monthOf(t, sd);
-    const r = accountsRange(month, sd);
-    const entries = await ticketRepo.listEntries(r.from, r.toExcl, null);
+    const targetMonth = s0.month || monthOf(t, sd);
+    const r = accountsRange(targetMonth, sd);
+    const cardFrom = dayStep(t, -65);
+    const minFrom = r.from < cardFrom ? r.from : cardFrom;
+    const entries = await ticketRepo.listEntries(minFrom, FAR_DAY, null);
     const s = get();
+    const curRange = monthRange(targetMonth, sd);
+    const statements = buildAllAccountStatements(s.accounts, s.balances, entries, curRange, s.curByCode);
+    const trendPts: Record<string, AccountMonthTrendPoint[]> = {};
+    for (const a of s.accounts) {
+      if (a.deleted_at !== null) continue;
+      trendPts[a.id] = buildAccountMonthTrend(a.id, s.balances[a.id] ?? 0, entries, targetMonth, sd);
+    }
     set({
-      accountCards: accountCards(s.accounts, s.balances, entries, month, sd),
+      accountCards: accountCards(s.accounts, s.balances, entries, targetMonth, sd),
+      accountStatements: statements,
+      accountTrendPoints: trendPts,
+      accountStatementMonth: targetMonth,
       cardCycles: computeCardCycles(s.accounts, entries, t),
     });
   }
@@ -1074,19 +1231,32 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     set({ cardCycles: computeCardCycles(s.accounts, entries, t) });
   }
 
-  /** 讀 ticketStatsFetchRange(statsSpec) 的帳＋重算 stats。不排隊：呼叫端在 serial 裡（refresh 內）或包 serial */
+  /** 讀 ticketStatsFetchRange(statsSpec).from 至 FAR_DAY 的全帳戶帳目＋重算收支 stats 與資產淨值 statsNetWorth。不排隊：呼叫端在 serial 裡或包 serial */
   async function loadStats(): Promise<void> {
     const s = get();
     const r = ticketStatsFetchRange(s.statsSpec, today(), useUiStore.getState().weekStart, s.monthStartDay);
-    const statsEntries = await ticketRepo.listEntries(r.from, r.toExcl, s.filterAccountId);
-    set({ statsEntries });
-    set({ stats: computeStats(), budgetLines: computeBudgetLines() });
+    const allToFar = await ticketRepo.listEntries(r.from, FAR_DAY, null);
+    const fid = s.filterAccountId;
+    const statsEntries = allToFar.filter(
+      (e) => e.occurred_on < r.toExcl && (fid === null || e.account_id === fid || e.to_account_id === fid),
+    );
+    set({ statsEntries, statsNetWorthEntries: allToFar });
+    set({ stats: computeStats(), statsNetWorth: computeNetWorth(), budgetLines: computeBudgetLines() });
   }
 
-  /** 月曆格（只用 month 那個帳務月的帳；本月外的格空著） */
-  function computeCalendar(entries: readonly EntryRow[], month: string): CalendarCell[][] {
+  /** 月曆格（只用 month 那個帳務月且符合帳戶篩選的帳；本月外的格與跨視圖暫釘他戶帳皆排除） */
+  function computeCalendar(
+    entries: readonly EntryRow[],
+    month: string,
+    filterAccountId: string | null = get().filterAccountId,
+  ): CalendarCell[][] {
     const sd = get().monthStartDay;
-    const own = entries.filter((e) => monthOf(e.occurred_on, sd) === month);
+    const own = entries.filter(
+      (e) =>
+        e.deleted_at === null &&
+        monthOf(e.occurred_on, sd) === month &&
+        (filterAccountId === null || e.account_id === filterAccountId || e.to_account_id === filterAccountId),
+    );
     return calendarCells(own, month, useUiStore.getState().weekStart, today(), sd);
   }
 
@@ -1144,15 +1314,17 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     view: TicketView;
     span: StatsSpan;
     statsMode: TicketStatsMode;
+    statsLens: TicketStatsLens;
     facet: Facet;
     facetKind: "expense" | "income";
     statsSort: BreakdownSort;
   }> {
     const get1 = (k: string) => settingsRepo.get(prefKey(k, shell)).catch(() => null);
-    const [view, spanRaw, modeRaw, facet, kind, sort] = await Promise.all([
+    const [view, spanRaw, modeRaw, lensRaw, facet, kind, sort] = await Promise.all([
       get1(KEY_TICKET_VIEW),
       get1(KEY_STATS_SPAN),
       get1(KEY_STATS_MODE),
+      get1(KEY_STATS_LENS),
       get1(KEY_STATS_FACET),
       get1(KEY_STATS_KIND),
       get1(KEY_STATS_SORT),
@@ -1163,6 +1335,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       view: parseTicketView(view),
       span: statsMode === "year" ? "year" : "month",
       statsMode,
+      statsLens: parseStatsLens(lensRaw),
       facet: parseFacet(facet),
       facetKind: parseFacetKind(kind),
       statsSort: parseBreakdownSort(sort),
@@ -1388,6 +1561,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     panel: { kind: "none" },
     draft: null,
     savedAt: null,
+    lastUndo: null,
     lastAccountId: null,
     recent: { income: [], expense: [] },
     frequent: { income: [], expense: [], accounts: [] },
@@ -1407,6 +1581,9 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     statsRoot: null,
     statsEntries: [],
     stats: null,
+    statsLens: "cashflow",
+    statsNetWorthEntries: [],
+    statsNetWorth: null,
     calendar: null,
     pendingDay: null,
     dayNotice: null,
@@ -1434,6 +1611,9 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     wishKinds: [],
     wish: EMPTY_WISH_VIEW,
     accountCards: null,
+    accountStatements: null,
+    accountTrendPoints: null,
+    accountStatementMonth: null,
     cardCycles: {},
     statsSort: DEFAULT_BREAKDOWN_SORT,
     monthStartDay: DEFAULT_MONTH_START_DAY,
@@ -1478,6 +1658,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
             if (prefs) {
               set({
                 span: prefs.span,
+                statsLens: prefs.statsLens,
                 facet: facetAllowed(prefs.facet, get().filterAccountId),
                 facetKind: prefs.facetKind,
                 statsSort: prefs.statsSort,
@@ -1532,9 +1713,25 @@ export const useTicketStore = create<TicketStore>((set, get) => {
             return ticketRepo.listEntries(r.from, r.toExcl, filter);
           }),
         ]);
-        const entries: EntryRow[] = [];
-        for (const l of lists as EntryRow[][]) for (const e of l) entries.push(e);
+        const monthEntries: EntryRow[] = [];
+        for (const l of lists as EntryRow[][]) for (const e of l) monthEntries.push(e);
         const s = get();
+        let pinnedEntry: EntryRow | null = null;
+        if (
+          s.panel.kind === "entry" &&
+          s.view !== "list" &&
+          !monthEntries.some((e) => e.id === (s.panel as { id: string }).id)
+        ) {
+          const pRow = await ticketRepo.getEntry(s.panel.id);
+          if (
+            pRow &&
+            pRow.deleted_at === null &&
+            (filter === null || pRow.account_id === filter || pRow.to_account_id === filter)
+          ) {
+            pinnedEntry = pRow;
+          }
+        }
+        const entries = pinnedEntry ? [...monthEntries, pinnedEntry] : monthEntries;
         const ids = new Set(entries.map((e) => e.id));
         const keepSel = s.selectedId !== null && ids.has(s.selectedId);
         const panelGone = s.panel.kind === "entry" && !ids.has(s.panel.id);
@@ -1550,20 +1747,29 @@ export const useTicketStore = create<TicketStore>((set, get) => {
           totals: accountTotals(s.accounts, balances as Record<string, number>, s.curByCode),
           hasAny: hasAny as boolean,
           entries,
-          days: groupByDay(entries, filter),
-          monthSum: filter === null ? monthSum(entries, s.month, s.monthStartDay) : null,
+          days: groupByDay(monthEntries, filter),
+          monthSum: filter === null ? monthSum(monthEntries, s.month, s.monthStartDay) : null,
           selectedId: keepSel ? s.selectedId : null,
           panel: panelGone ? { kind: "none" } : s.panel,
           error: null,
         });
         // 第②階段（②契約 §3.4）：路線花費作廢重查、月曆重算、統計與搜尋結果跟著重讀（本身已在 serial 裡，不再排隊）
         routeSpendGen++;
-        set({ routeSpend: {}, calendar: computeCalendar(entries, get().month) });
+        set({ routeSpend: {}, calendar: computeCalendar(monthEntries, get().month, filter) });
         // 第③階段（③契約 §3.8）：月曆「超」格重算；統計預算卡在 loadStats 裡一起算
-        set({ overDay: computeOverDay(entries, get().month) });
+        set({ overDay: computeOverDay(monthEntries, get().month) });
         if (get().view === "stats") await loadStats();
-        if (get().view === "accounts") await loadAccountCards(); // 售票口④ 第二輪：帳戶頁開著才重查（沒開過＝不查）
-        else await refreshCardCycles();
+        if (get().view === "accounts" || get().panel.kind === "account") await loadAccountCards();
+        else {
+          if (
+            get().accountStatements !== null ||
+            get().accountTrendPoints !== null ||
+            get().accountStatementMonth !== null
+          ) {
+            set({ accountStatements: null, accountTrendPoints: null, accountStatementMonth: null });
+          }
+          await refreshCardCycles();
+        }
         if (isFilterActive(get().filter)) await runQuery();
         // 售票口④：帳變了 ⇒ 備註記憶作廢（載過就背景重載）、今日頁的定期提示重查
         invalidateNoteRecall();
@@ -1578,14 +1784,16 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       if (!touched) return;
       ticketRepo.resetItemBackfill?.();
       if (ctx.wiped) {
-        set({ panel: { kind: "none" }, draft: null, selectedId: null, dialog: null, filterAccountId: null, ready: false });
+        set({ panel: { kind: "none" }, draft: null, selectedId: null, dialog: null, filterAccountId: null, ready: false, lastUndo: null });
         // 第②階段：視圖回清單、搜尋清空、統計與路線花費作廢（②契約 §3.4）
         routeSpendGen++;
         routeSpendMonth = "";
         set({
           view: "list", searchOpen: false, filter: EMPTY_FILTER, results: null, resultDays: [], resultSort: DEFAULT_ENTRY_SORT,
-          listFilter: EMPTY_FILTER, listSort: DEFAULT_ENTRY_SORT, drill: null, statsRoot: null, accountCards: null, cardCycles: {},
-          statsEntries: [], stats: null, pendingDay: null, dayNotice: null, routeSpend: {},
+          listFilter: EMPTY_FILTER, listSort: DEFAULT_ENTRY_SORT, drill: null, statsRoot: null,
+          accountCards: null, accountStatements: null, accountTrendPoints: null, accountStatementMonth: null, cardCycles: {},
+          statsEntries: [], stats: null, statsLens: "cashflow", statsNetWorthEntries: [], statsNetWorth: null,
+          pendingDay: null, dayNotice: null, routeSpend: {},
           monthStartDay: DEFAULT_MONTH_START_DAY,
           statsSpec: defaultTicketStatsSpec(today(), useUiStore.getState().weekStart, DEFAULT_MONTH_START_DAY, "month"),
         });
@@ -1694,21 +1902,27 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       get().select(flat[j].id);
     },
 
-    requestEscape() {
+    requestEscape(onClosed) {
+      const done = typeof onClosed === "function" ? onClosed : undefined;
       const { panel, draft } = get();
       if (panel.kind === "new" && draftHasContent(draft)) {
         useUiStore.getState().askConfirm({
           title: TK_TEXT.discardTitle,
           confirmLabel: TK_TEXT.discardConfirm,
-          onConfirm: () => set({ panel: { kind: "none" }, draft: null }),
+          onConfirm: () => {
+            set({ panel: { kind: "none" }, draft: null });
+            done?.();
+          },
         });
         return;
       }
       if (panel.kind === "new") {
         set({ panel: { kind: "none" }, draft: null });
+        done?.();
         return;
       }
       set({ panel: { kind: "none" }, selectedId: null, draft: null });
+      done?.();
     },
 
     /* ───────── 記一筆 ───────── */
@@ -1947,36 +2161,61 @@ export const useTicketStore = create<TicketStore>((set, get) => {
           const groupId = row.installment_group_id;
           const perMinor = Math.round(input.amountMinor / periods);
           const perText = `${currencySymbol(row.currency)} ${moneyText(perMinor, decimalsOf(row.currency))}`;
-          toast(TK_TEXT.installmentSaved(periods, perText), TK_TEXT.undo, () => {
-            void write(() => ticketRepo.softDeleteInstallmentGroup(groupId));
-          });
+          const label = TK_TEXT.installmentSaved(periods, perText);
+          const undo = () => write(() => ticketRepo.softDeleteInstallmentGroup(groupId));
+          emitTicketUndo(
+            (r) => set({ lastUndo: r }),
+            {
+              kind: "create",
+              label,
+              entryId: row.id,
+              before: null,
+              after: row,
+              undo,
+            },
+            (onUndo) => toast(label, TK_TEXT.undo, onUndo),
+          );
         } else {
           let text = savedText(row);
           if (res.repeatId) text += TK_TEXT.savedRepeat(quickRepeatLabel(d.repeat)) + (filled ? TK_TEXT.repeatSavedFilled(filled) : "");
           if (d.wishId) text += TK_TEXT.savedWish;
           const repeatId = res.repeatId;
-          toast(text, TK_TEXT.undo, () => {
-            void (async () => {
-              try {
-                // 復原＝刪這筆（願望讀的時候就回到想買）＋刪剛建的規則（補記的那幾筆一起刪）
-                await serial(async () => {
-                  await ticketRepo.softDeleteEntry(row.id);
-                  if (repeatId) {
-                    // 先刪規則再刪補記的帳：規則已刪 ⇒ 那幾天不會被記進 skipped_days（touchSkipped 只碰還在的規則）
-                    await ticketRepo.softDeleteRepeat(repeatId);
-                    if (filled) {
-                      for (const e of await ticketRepo.listEntries(addDays(row.occurred_on, 1), addDays(today(), 1), null)) {
-                        if (e.repeat_id === repeatId && isRepeatMade(e)) await ticketRepo.softDeleteEntry(e.id);
-                      }
+          const undo = async (): Promise<boolean> => {
+            try {
+              // 復原＝刪這筆（願望讀的時候就回到想買）＋刪剛建的規則（補記的那幾筆一起刪）
+              await serial(async () => {
+                await ticketRepo.softDeleteEntry(row.id);
+                if (repeatId) {
+                  // 先刪規則再刪補記的帳：規則已刪 ⇒ 那幾天不會被記進 skipped_days（touchSkipped 只碰還在的規則）
+                  await ticketRepo.softDeleteRepeat(repeatId);
+                  if (filled) {
+                    for (const e of await ticketRepo.listEntries(addDays(row.occurred_on, 1), addDays(today(), 1), null)) {
+                      if (e.repeat_id === repeatId && isRepeatMade(e)) await ticketRepo.softDeleteEntry(e.id);
                     }
                   }
-                });
-                await serial(() => get().refresh());
-              } catch (e) {
-                failToast(e);
-              }
-            })();
-          });
+                }
+              });
+              await serial(() => get().refresh());
+              notifyReminderFactsChanged();
+              return true;
+            } catch (e) {
+              failToast(e);
+              return false;
+            }
+          };
+          emitTicketUndo(
+            (r) => set({ lastUndo: r }),
+            {
+              kind: "create",
+              label: text,
+              entryId: row.id,
+              before: null,
+              after: row,
+              createdRepeatId: repeatId,
+              undo,
+            },
+            (onUndo) => toast(text, TK_TEXT.undo, onUndo),
+          );
         }
         return true;
       } catch (e) {
@@ -1999,9 +2238,20 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         },
         (deletedIds) => {
           if (!deletedIds.length) return;
-          toast(TK_TEXT.installmentDeleted(deletedIds.length), TK_TEXT.undo, () => {
-            void write(() => ticketRepo.restoreEntries(deletedIds));
-          });
+          const label = TK_TEXT.installmentDeleted(deletedIds.length);
+          const undo = () => write(() => ticketRepo.restoreEntries(deletedIds));
+          emitTicketUndo(
+            (r) => set({ lastUndo: r }),
+            {
+              kind: "deleteInstallment",
+              label,
+              entryId: deletedIds[0],
+              before: null,
+              deletedIds,
+              undo,
+            },
+            (onUndo) => toast(label, TK_TEXT.undo, onUndo),
+          );
         },
       );
     },
@@ -2033,36 +2283,132 @@ export const useTicketStore = create<TicketStore>((set, get) => {
     },
 
     openEntry(id) {
-      set({ selectedId: id, panel: { kind: "entry", id }, draft: null, savedAt: null });
+      const s = get();
+      let entries = s.entries;
+      if (!entries.some((e) => e.id === id)) {
+        const extra =
+          s.statsEntries.find((e) => e.id === id) ??
+          s.statsNetWorthEntries.find((e) => e.id === id) ??
+          s.results?.find((e) => e.id === id) ??
+          null;
+        if (extra) entries = [...entries, extra];
+      }
+      set({ entries, selectedId: id, panel: { kind: "entry", id }, draft: null, savedAt: null });
     },
 
     openAccount(id) {
       set({ panel: { kind: "account", id }, draft: null });
+      const s = get();
+      if (s.accountStatements === null || s.accountStatementMonth !== s.month) {
+        void serial(loadAccountCards).catch(() => undefined);
+      }
+    },
+
+    async ensureAccountStatements() {
+      const s = get();
+      if (s.accountStatements !== null && s.accountStatementMonth === s.month) return;
+      try {
+        await serial(loadAccountCards);
+      } catch (e) {
+        set({ error: errText(e) });
+      }
     },
 
     closePanel() {
       set({ panel: { kind: "none" }, draft: null });
     },
 
-    async updateEntry(id, patch) {
-      await write(
-        () => ticketRepo.updateEntry(id, patch),
-        () => set({ savedAt: Date.now() }),
-      );
+    async updateEntry(id, patch, opts) {
+      try {
+        const nextTags = opts?.tags !== undefined ? draftTagNames(opts.tags) : null;
+        const hasPatch = Object.keys(patch).length > 0;
+        const res = await serial(async () => {
+          const beforeEntry = await ticketRepo.getEntry(id);
+          if (!beforeEntry || beforeEntry.deleted_at !== null) {
+            throw new RangeError("這一筆已經刪除了");
+          }
+          const beforeTags = await tagNamesFor(TK_TAG_ENTRY, id);
+          const tagsChanged = nextTags !== null && !sameNames(nextTags, beforeTags);
+          const afterEntry = hasPatch ? await ticketRepo.updateEntry(id, patch) : beforeEntry;
+          if (tagsChanged && nextTags !== null) {
+            await writeTags(TK_TAG_ENTRY, id, nextTags);
+          }
+          return {
+            before: { entry: beforeEntry, tags: beforeTags } satisfies TicketEntrySnapshot,
+            after: afterEntry,
+            wrote: hasPatch || tagsChanged,
+          };
+        });
+        await serial(() => get().refresh());
+        notifyReminderFactsChanged();
+        set({ savedAt: Date.now() });
+        const beforeSnap = res.before;
+        const undo = async (): Promise<boolean> =>
+          write(async () => {
+            const cur = await ticketRepo.getEntry(id);
+            if (!cur) return;
+            if (cur.deleted_at !== null) await ticketRepo.restoreEntry(id);
+            await ticketRepo.updateEntry(id, snapshotToEntryPatch(beforeSnap.entry));
+            const curTags = await tagNamesFor(TK_TAG_ENTRY, id);
+            if (!sameNames(curTags, beforeSnap.tags)) {
+              await writeTags(TK_TAG_ENTRY, id, beforeSnap.tags);
+            }
+          });
+        const rawReceipt: TicketUndoReceipt = {
+          kind: "update",
+          label: TK_TEXT.updated,
+          entryId: id,
+          before: beforeSnap,
+          after: res.after,
+          undo,
+        };
+        if (opts?.recordUndo !== false && res.wrote) {
+          return emitTicketUndo(
+            (r) => set({ lastUndo: r }),
+            rawReceipt,
+            opts?.showUndoToast ? (onUndo) => toast(TK_TEXT.updated, TK_TEXT.undo, onUndo) : undefined,
+          );
+        }
+        if (opts?.showUndoToast && res.wrote) {
+          toast(TK_TEXT.updated, TK_TEXT.undo, () => {
+            void runWithoutEditUndo(() => undo());
+          });
+        }
+        return rawReceipt;
+      } catch (e) {
+        failToast(e);
+        return null;
+      }
     },
 
     async deleteEntry(id) {
-      await write(
+      let captured: TicketEntrySnapshot | null = null;
+      const ok = await write(
         async () => {
+          const beforeEntry = await ticketRepo.getEntry(id);
+          if (beforeEntry) {
+            const beforeTags = await tagNamesFor(TK_TAG_ENTRY, id).catch(() => []);
+            captured = { entry: beforeEntry, tags: beforeTags };
+          }
           await ticketRepo.softDeleteEntry(id);
           if (get().selectedId === id || (get().panel.kind === "entry" && (get().panel as { id: string }).id === id)) {
             set({ selectedId: null, panel: { kind: "none" } });
           }
         },
-        () =>
-          toast(TK_TEXT.deleted, TK_TEXT.undo, () => {
-            void write(() => ticketRepo.restoreEntry(id));
-          }),
+      );
+      if (!ok) return null;
+      const undo = () => write(() => ticketRepo.restoreEntry(id));
+      return emitTicketUndo(
+        (r) => set({ lastUndo: r }),
+        {
+          kind: "delete",
+          label: TK_TEXT.deleted,
+          entryId: id,
+          before: captured,
+          deletedIds: [id],
+          undo,
+        },
+        (onUndo) => toast(TK_TEXT.deleted, TK_TEXT.undo, onUndo),
       );
     },
 
@@ -2275,6 +2621,12 @@ export const useTicketStore = create<TicketStore>((set, get) => {
       set({ statsSort: sort });
       savePref(KEY_STATS_SORT, sort);
       if (get().stats) set({ stats: computeStats() });
+    },
+
+    setStatsLens(lens) {
+      if (lens === get().statsLens) return;
+      set({ statsLens: lens, drill: null });
+      savePref(KEY_STATS_LENS, lens);
     },
 
     togglePrivacyMask() {
@@ -2526,7 +2878,7 @@ export const useTicketStore = create<TicketStore>((set, get) => {
         // 日曆／統計視圖收起右側板（§5.1）；新票草稿（panel new）不丟
         set({ panel: { kind: "none" }, selectedId: null });
       }
-      if (v === "calendar") set({ calendar: computeCalendar(s.entries, s.month) }); // 每次進來重算：今天的標記跨午夜也跟得上
+      if (v === "calendar") set({ calendar: computeCalendar(s.entries, s.month, s.filterAccountId) }); // 每次進來重算：今天的標記跨午夜也跟得上
       set({ view: v });
       if (v === "stats") {
         try {
@@ -3580,7 +3932,13 @@ useUiStore.subscribe((s, prev) => {
   const t = useTicketStore.getState();
   const nowDay = todayKey(s.dayStartHour);
   if (t.calendar !== null) {
-    const own = t.entries.filter((e) => monthOf(e.occurred_on, t.monthStartDay) === t.month);
+    const fid = t.filterAccountId;
+    const own = t.entries.filter(
+      (e) =>
+        e.deleted_at === null &&
+        monthOf(e.occurred_on, t.monthStartDay) === t.month &&
+        (fid === null || e.account_id === fid || e.to_account_id === fid),
+    );
     useTicketStore.setState({ calendar: calendarCells(own, t.month, s.weekStart, nowDay, t.monthStartDay) });
   }
   if (t.stats !== null) {
@@ -3596,6 +3954,17 @@ useUiStore.subscribe((s, prev) => {
         t.facetKind,
         ctx,
         { catRoot: t.statsRoot, sort: t.statsSort, fallbackPeriod: t.period },
+      ),
+      statsNetWorth: buildNetWorthReport(
+        t.accounts,
+        t.balances,
+        t.statsNetWorthEntries,
+        t.statsSpec,
+        nowDay,
+        s.weekStart,
+        t.monthStartDay,
+        t.curByCode,
+        t.filterAccountId,
       ),
     });
   }

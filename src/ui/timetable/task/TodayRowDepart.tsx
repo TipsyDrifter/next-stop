@@ -70,11 +70,12 @@ export function TodayRowDepart({ nodeId, name }: { nodeId: string; name: string;
   useHotkeyRevision();
   const running = useTimetableStore((s) => (s.running !== null && s.running.node_id === nodeId ? s.running : null));
   const settled = useNodeStore((s) => isTaskSettled(s, nodeId));
+  const onTodayPage = useUiStore((s) => s.page === "today");
 
   if (running) return <RunMark block={running} shell="desktop" />;
   if (settled) return null;
 
-  const h = hotkeyById(TODAY_DEPART_HOTKEY);
+  const h = onTodayPage ? hotkeyById(TODAY_DEPART_HOTKEY) : null;
   const keys = h ? formatChord(h.chords[0]).join("+") : null;
   return (
     <span className="meta-hover">

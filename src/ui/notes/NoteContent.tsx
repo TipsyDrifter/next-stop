@@ -36,7 +36,13 @@ import { DatePicker } from "../common/DatePicker";
 import { IconChevron, IconPlus } from "../common/icons";
 import { PopMenu, type PopMenuItem } from "../common/PopMenu";
 import { EntityTagPills } from "../common/TagPills";
-import { NoteEditorToolbar, NoteToc, useNotePhotoInsert, useSlashMenu } from "./editor";
+import {
+  NoteEditorToolbar,
+  NoteToc,
+  useInlineMentionSuggest,
+  useNotePhotoInsert,
+  useSlashMenu,
+} from "./editor";
 import { resolveLeaveNote } from "./leaveSync";
 import { MdBody } from "./md/MdBody";
 import { NoteExternalUpdateBar } from "./NoteExternalUpdateBar";
@@ -293,6 +299,12 @@ export function NoteContent({
     },
   });
 
+  const mentionSug = useInlineMentionSuggest(taRef, (next) => {
+    latestLocalRef.current = { ...latestLocalRef.current, body: next };
+    setBody(next);
+    queue({ body: next });
+  });
+
   const slashMenu = useSlashMenu({
     taRef,
     setText: (nextText) => {
@@ -301,6 +313,7 @@ export function NoteContent({
       queue({ body: nextText });
     },
     onInsertPhoto: photoInsert.openFilePicker,
+    onTriggerMention: mentionSug.update,
   });
 
   const tagSug = useInlineTagSuggest(taRef, (next) => {
@@ -419,6 +432,7 @@ export function NoteContent({
 
   const leaveEditing = (focusRead: boolean) => {
     slashMenu.close();
+    mentionSug.close();
     tagSug.close();
     const local = { title, body };
     const known = useNotesStore.getState().selectedNoteId;
@@ -768,11 +782,14 @@ export function NoteContent({
             <div className="ns-notes-bodywrap">
               {photoInsert.fileInput}
               {slashMenu.popup}
+              {mentionSug.popup}
               {tagSug.popup}
               {editing ? (
                 <>
                   <NoteEditorToolbar
                     onInsertSnippet={slashMenu.insertSnippet}
+                    onInsertMention={mentionSug.insertToken}
+                    onTriggerMention={mentionSug.triggerAtCaret}
                     onInsertPhoto={() => photoInsert.openFilePicker()}
                     photoBusy={photoInsert.busy}
                     menuOpenRef={toolbarMenuOpenRef}
@@ -782,7 +799,7 @@ export function NoteContent({
                     ref={taRef}
                     className="ns-notes-ta"
                     value={body}
-                    placeholder="寫點什麼…（行首輸入 / 可插入表格、核取清單或相片）"
+                    placeholder="寫點什麼…（輸入 @ 可標註路線或日期，行首輸入 / 可插入表格、核取清單或相片）"
                     aria-label="內文"
                     onChange={(e) => {
                       latestLocalRef.current = { ...latestLocalRef.current, body: e.target.value };
@@ -790,14 +807,17 @@ export function NoteContent({
                       queue({ body: e.target.value });
                     }}
                     onSelect={() => {
+                      mentionSug.bind.onSelect();
                       tagSug.bind.onSelect();
                       slashMenu.bind.onSelect();
                     }}
                     onKeyUp={() => {
+                      mentionSug.bind.onKeyUp();
                       tagSug.bind.onKeyUp();
                       slashMenu.bind.onKeyUp();
                     }}
                     onClick={() => {
+                      mentionSug.bind.onClick();
                       tagSug.bind.onClick();
                       slashMenu.bind.onClick();
                     }}
@@ -810,6 +830,7 @@ export function NoteContent({
                     }}
                     onKeyDown={(e) => {
                       if (slashMenu.onKeyDown(e)) return;
+                      if (mentionSug.onKeyDown(e)) return;
                       if (tagSug.onKeyDown(e)) return;
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (e.key === "Escape") {

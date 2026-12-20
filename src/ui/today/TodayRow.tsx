@@ -62,7 +62,6 @@ import { SubTicketsDrawer } from "./SubTicketsDrawer";
 import { InlineTicketEditor } from "../common/quickadd";
 import type { QuickChipKey } from "../common/quickadd/quickAddModel";
 import { rowContextMenu } from "../common/contextMenu";
-import { useReattach } from "../common/quickadd/reattach";
 import { QuickDueChip, QuickPriorityChip } from "../common/quickadd/QuickPriorityChip";
 import {
   canActAsSeatSlot,
@@ -308,8 +307,6 @@ export function TodayRow({
   const [runDraft, setRunDraft] = useState("");
   const [kidsOpen, setKidsOpen] = useState(false);
   const runInputRef = useRef<HTMLInputElement>(null);
-  /** 票根改掛（v1.31 D-1.31-5）：挑選器收起後焦點還給今日容器（鍵盤流接得下去） */
-  const reattach = useReattach(row, actions.focusContainer);
   /** 定期券的唯一判定（見檔頭「定期券口徑」）；null＝乘車券／臨時券 */
   const rule = parseRule(row.repeat_rule);
   /** 済了沒：活著的定期券看班次結局，非定期券（含退役定期券，occurrence 恆 null）看 nodes.status */
@@ -328,7 +325,8 @@ export function TodayRow({
   const isMulti = !rule && isMultiDayTicket(row);
   const railDate = row.occurrence?.due_on ?? (late && hasSpan ? row.scheduled_end : row.scheduled_on);
   const effEst = effectiveEstimateMin(row);
-  const canSeatHere = !rangeDrawer && !row.seated_into && canActAsSeatSlot(row, settled) && Boolean(railDate);
+  const canSeatHere =
+    !rangeDrawer && !row.seated_into && Boolean(row.is_placeholder) && canActAsSeatSlot(row, settled) && Boolean(railDate);
 
   const openRunFill = () => {
     setRunDraft(row.custom_title ?? "");
@@ -588,15 +586,16 @@ export function TodayRow({
             ) : null,
             row.parent_id === null && !row.is_placeholder ? <span>臨時車票</span> : null,
             seatItems,
-            !rule && row.is_placeholder && !settled ? (
+            row.is_placeholder && !row.seated_into && !row.custom_title && !settled && (!rule || railDate) ? (
               <button
                 type="button"
                 tabIndex={-1}
                 className="chip chip-btn"
-                title="填入具體車票標題並轉為一般車票"
+                title={rule ? "填寫本班具體內容" : "填入具體車票標題並轉為一般車票"}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setInlineEdit({ picker: null });
+                  if (rule) openRunFill();
+                  else setInlineEdit({ picker: null });
                 }}
               >
                 ✎ 填入內容…
@@ -660,36 +659,12 @@ export function TodayRow({
           (fresh ? " fresh" : "")
         }
       >
-        {/* 票根：路線代碼／路線名／票號（無路線＝虛線「臨」）。
-            v1.31 D-1.31-5：圓牌＋路線名＝改掛入口（點了開「掛到哪」挑選器）；票號與票根空白處照舊是拖曳的把手 */}
+        {/* 票根：路線代碼／路線名／票號（無路線＝虛線「臨」）。D-1.47-3：純粹路線識別與拖曳把手，不攔截點擊改掛 */}
         <div className="stub" style={{ color: accent }}>
           {row.status === "doing" && <PunchNick title="入鋏（進行中）" />}
-          {reattach.can ? (
-            <button
-              type="button"
-              tabIndex={-1}
-              data-pop-toggle
-              className="stub-move"
-              aria-haspopup="dialog"
-              aria-expanded={reattach.isOpen}
-              aria-label={`改掛路線或列車（目前：${lineName}）`}
-              title={`改掛到別的路線／列車（目前：${lineName}）`}
-              onClick={(e) => {
-                e.stopPropagation();
-                reattach.open(e.currentTarget);
-              }}
-            >
-              <RouteRoundel route={route ?? null} size={31} variant="outline" fallback="initial" emptyMode="temp" />
-              <span className="line-name">{lineName}</span>
-            </button>
-          ) : (
-            <>
-              <RouteRoundel route={route ?? null} size={31} variant="outline" fallback="initial" emptyMode="temp" />
-              <span className="line-name">{lineName}</span>
-            </>
-          )}
+          <RouteRoundel route={route ?? null} size={31} variant="outline" fallback="initial" emptyMode="temp" />
+          <span className="line-name">{lineName}</span>
           <span className="serial">No.{row.serial}</span>
-          {reattach.picker}
         </div>
 
         {/* 票面 */}
@@ -701,19 +676,9 @@ export function TodayRow({
             setInlineEdit({ picker: null });
           }}
         >
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="打開詳情側板"
-            title={`詳情（${hotkeyCaps("today.panel")}）`}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.openPanel(row.id);
-            }}
-            className={"fare-class" + (fare.teiki ? " teiki" : "")}
-          >
+          <span className={"fare-class" + (fare.teiki ? " teiki" : "")}>
             {fare.label}
-          </button>
+          </span>
 
           {inlineEdit ? (
             <InlineTicketEditor
@@ -804,58 +769,7 @@ export function TodayRow({
           <div className="meta">
             <MetaItems items={metaItems} />
             <EntityTagPills entityType="node" entityId={row.id} max={3} compact />
-            {/* Mode A：定期券本班填空入口（hover／選中現身） */}
-            {rule && !settled && !row.seated_into && railDate && !runFillOpen && (
-              <span className="meta-hover">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  className="chip chip-btn"
-                  title="只填寫今天這一班的具體內容，不改母定期券標題"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openRunFill();
-                  }}
-                >
-                  {row.custom_title ? "✎ 改本班內容" : "✎ 本班內容"}
-                </button>
-              </span>
-            )}
-            {/* 原型沒有的控件：締切段的「＋乘車日」（T 鍵才是主要入口），hover／選中才現身；有結局時不畫 */}
-            {due && !settled && <span className="meta-hover">{deferChip("＋乘車日", false)}</span>}
-            {/* 原型沒有的控件：與頁首日期重複的那一枚乘車日 chip，hover／選中才現身（多日乘車日已常駐顯示進度牌，不重複） */}
-            {!rangeDrawer && !late && !due && !isMulti && (!chipDate || chipDate === dateKey) && (
-              <span className="meta-hover">
-                {deferChip(chipDate ? `執行 ${mmdd(chipDate)}` : "＋乘車日", false)}
-              </span>
-            )}
-            {/* v1.31 D-1.31-5：未設締切／未設高優先的車票，滑過才浮出輕量快排小鈕（不常駐 5 顆空白膠囊）；有結局時不畫 */}
-            {!settled && (!row.due_on || row.priority !== "high") && (
-              <span className="meta-hover">
-                {!row.due_on && (
-                  <QuickDueChip
-                    nodeId={row.id}
-                    dueOn={null}
-                    scheduledOn={row.scheduled_end ?? chipDate}
-                    today={dateKey}
-                    className="chip chip-btn"
-                    title="排締切日"
-                    onDone={actions.focusContainer}
-                  >
-                    ＋締切
-                  </QuickDueChip>
-                )}
-                {row.priority !== "high" && (
-                  <QuickPriorityChip
-                    nodeId={row.id}
-                    priority={row.priority}
-                    className="chip chip-btn"
-                    onDone={actions.focusContainer}
-                  />
-                )}
-              </span>
-            )}
-            {/* 別線的今日列動作／標記（插槽 todayRowActions，接縫 #66）：沒有線填＝不出 DOM */}
+            {/* 別線的今日列動作／標記（插槽 todayRowActions，接縫 #66；D-1.47-3 滑過最多僅浮現單一顆 ▶ 発車，結案／途中下車由 TodayRowDepart 內部守門同時保留正在跑標記） */}
             {lineTodayRowActions("desktop").map(({ id, Desktop }) =>
               Desktop ? <Desktop key={id} nodeId={row.id} name={row.name} selected={selected} /> : null,
             )}

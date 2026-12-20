@@ -9,11 +9,13 @@ import {
   NO_DEST,
   leaveNote,
   mergeQuick,
+  repeatChipText,
   resolveQuickTarget,
   stubLook,
   type QuickDest,
 } from "../../src/ui/common/quickadd/quickAddModel.ts";
 import type { QuickAddParse } from "../../src/domain/quickAdd.ts";
+import { afterRule, fixedRule } from "../../src/domain/repeat.ts";
 
 const ROUTE: QuickDest = { routeId: "r1", nodeId: null, nodeKind: "route" };
 const TRAIN: QuickDest = { routeId: "r1", nodeId: "t1", nodeKind: "train" };
@@ -82,6 +84,44 @@ describe("mergeQuick：chip ＞ 文字 ＞ 預設", () => {
     assert.equal(v.estimateMin, null);
     assert.ok(v.on.has("time"));
   });
+  test("定期規則：面板手動覆寫優先於文字語法，並收斂單日起算", () => {
+    const typed = fixedRule("daily", "2026-11-02");
+    const picked = fixedRule("weekly", "2026-11-03", { byweekday: [2, 5] });
+    const v1 = mergeQuick(parse({ repeatRule: typed, scheduledOn: "2026-11-02" }), {}, defaults, noKind);
+    assert.deepEqual(v1.repeatRule, typed);
+    assert.equal(v1.repeatTouched, true);
+    assert.equal(v1.scheduledEnd, null);
+
+    // 面板覆寫為每週二五＋改起算日 11/10 → start 同步到 11/10，並清掉訖日
+    const v2 = mergeQuick(
+      parse({ repeatRule: typed, scheduledOn: "2026-11-02", scheduledEnd: "2026-11-05" }),
+      { repeatRule: picked, scheduledOn: "2026-11-10" },
+      defaults,
+      noKind,
+    );
+    assert.equal(v2.scheduledOn, "2026-11-10");
+    assert.equal(v2.scheduledEnd, null);
+    assert.equal(v2.isMultiDay, false);
+    assert.equal(v2.repeatRule?.start, "2026-11-10");
+    assert.deepEqual(v2.repeatRule?.mode === "fixed" ? v2.repeatRule.byweekday : null, [2, 5]);
+
+    // 面板清空成無日期 → 定期規則一併清掉
+    const v3 = mergeQuick(parse({ repeatRule: typed, scheduledOn: "2026-11-02" }), { scheduledOn: null }, defaults, noKind);
+    assert.equal(v3.scheduledOn, null);
+    assert.equal(v3.repeatRule, null);
+  });
+});
+
+describe("repeatChipText：定期小籤短標", () => {
+  test("精巧短標格式", () => {
+    assert.equal(repeatChipText(fixedRule("daily", "2026-11-02")), "每天");
+    assert.equal(repeatChipText(fixedRule("daily", "2026-11-02", { interval: 3 })), "每 3 天");
+    assert.equal(repeatChipText(fixedRule("weekly", "2026-11-02", { byweekday: [2, 5] })), "每週二・五");
+    assert.equal(repeatChipText(fixedRule("weekly", "2026-11-02", { byweekday: [1, 2, 3, 4, 5] })), "平日");
+    assert.equal(repeatChipText(fixedRule("weekly", "2026-11-02", { byweekday: [0, 6] })), "每週末");
+    assert.equal(repeatChipText(fixedRule("monthly", "2026-11-02", { bymonthday: [5] })), "每月 5 號");
+    assert.equal(repeatChipText(afterRule(3, "2026-11-02")), "完成後 3 天");
+  });
 });
 
 describe("leaveNote：票離開眼前才出收據", () => {
@@ -113,5 +153,10 @@ describe("stubLook：票根寫會建成什麼", () => {
     const l = stubLook(resolveQuickTarget(ROUTE, "ticket"));
     assert.equal(l.badge, "臨");
     assert.equal(l.fare, "臨時券");
+  });
+  test("帶有定期規則時票種顯示定期券（支線維持支線）", () => {
+    assert.equal(stubLook(resolveQuickTarget(NO_DEST, "ticket"), false, true).fare, "定期券");
+    assert.equal(stubLook(resolveQuickTarget(TRAIN, "ticket"), false, true).fare, "定期券");
+    assert.equal(stubLook(resolveQuickTarget(ROUTE, "branch"), false, true).fare, "支線");
   });
 });

@@ -9,13 +9,19 @@
  * - W1（蓋到既有紀錄的赭字）由 `useCoverWarn` 經 store.previewCover 預演，不寫入。
  * - 面板只讀 store、只叫 store 的動作（契約 §2.6-3）。
  */
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { findBlockIn, type TimeBlockRow } from "../../../domain/timetable";
-import { clockInputRefDay } from "../../../domain/timetableClockInput";
+import { adjacentOtherDay, clockDateLabel, clockDayChipLabel, clockInputRefDay } from "../../../domain/timetableClockInput";
+import { toDateKey } from "../../../lib/date";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { useUiStore } from "../../../store/uiStore";
 import { ClockInput, type ClockInputHandle } from "../../common/ClockInput";
+import { DatePicker } from "../../common/DatePicker";
+import { MobileDatePicker } from "../../common/MobileDatePicker";
+import { backwardQuickSet, isPickableDay } from "../../common/datePickRules";
+import { IconCalendar } from "../../common/icons";
+import { useBackLayer } from "../../mobile/backStack";
 import { useShell } from "../../mobile/useShell";
 
 export interface PanelProps {
@@ -127,6 +133,8 @@ export function Stepper({
   enterKeyHint,
   handleRef,
   refDay,
+  calendarDay,
+  dateLabel,
 }: {
   value: number;
   lo: number;
@@ -138,6 +146,8 @@ export function Stepper({
   enterKeyHint?: "done" | "next";
   handleRef?: Ref<ClockInputHandle>;
   refDay?: string;
+  calendarDay?: string;
+  dateLabel?: boolean | "other";
 }) {
   const mobile = useShell() === "mobile";
   return (
@@ -153,8 +163,163 @@ export function Stepper({
       autoFocus={autoFocus}
       enterKeyHint={enterKeyHint}
       refDay={refDay}
+      calendarDay={calendarDay}
+      dateLabel={dateLabel}
       handleRef={handleRef}
     />
+  );
+}
+
+/**
+ * 2B-2（v1.48 / D-1.47-5）：補記／編輯時間塊的自由選日期按鈕（桌機錨定 `DatePicker`、手機底部 `MobileDatePicker`＋`useBackLayer`）。
+ * - 與面板參考日 `refDay` 同日為溫和次要色、跨日曆日自動轉為醒目赭色（`--color-late`）。
+ * - 當合法範圍恰好為相鄰跨午夜 2 天時，旁邊僅附單一顆「另一天」快捷切換膠囊，兼顧跨午夜一鍵切換且絕不重複堆疊日期字樣。
+ */
+export function BlockDateButton({
+  valueMs,
+  refDay,
+  min,
+  max,
+  today,
+  label,
+  quickDays,
+  onPickDay,
+}: {
+  valueMs: number;
+  refDay: string;
+  min?: string;
+  max?: string;
+  today: string;
+  label: string;
+  quickDays?: readonly string[];
+  onPickDay(dayKey: string): void;
+}) {
+  const mobile = useShell() === "mobile";
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const layerId = "timetable.blockDate." + useId();
+  const close = useCallback(() => setOpen(false), []);
+  const closeSheet = useCallback(() => {
+    setOpen(false);
+    queueMicrotask(() => btnRef.current?.focus({ preventScroll: true }));
+  }, []);
+  useBackLayer(layerId, open && mobile, closeSheet, "dialog");
+
+  const currentDay = toDateKey(new Date(valueMs));
+  const dateInfo = clockDateLabel(valueMs, refDay);
+  const quick = backwardQuickSet(today).filter((q) => isPickableDay(q.day, min, max));
+  const otherDay = quickDays ? adjacentOtherDay(quickDays, currentDay) : null;
+  const otherFull = (() => {
+    if (!otherDay) return "";
+    const [y, m, d] = otherDay.split("-").map(Number);
+    return clockDateLabel(new Date(y, m - 1, d, 12).getTime(), otherDay).text;
+  })();
+
+  const handlePick = (dk: string): void => {
+    if (mobile) closeSheet();
+    else setOpen(false);
+    onPickDay(dk);
+  };
+
+  return (
+    <span className="ns-tt-datebar">
+      <button
+        ref={btnRef}
+        type="button"
+        className={"ns-tt-opt is-solid is-num ns-tt-datebtn" + (dateInfo.other ? " is-other" : "") + (open ? " is-open" : "")}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${label}：${dateInfo.text}，點擊選擇日期`}
+        title={`點擊選擇${label}`}
+        data-tt-drop-draft=""
+        data-pop-toggle=""
+        onClick={() => setOpen((v) => !v)}
+      >
+        <IconCalendar />
+        <span>{dateInfo.text}</span>
+      </button>
+      {otherDay && (
+        <button
+          type="button"
+          className="ns-tt-opt is-solid is-num ns-tt-daychip ns-tt-dayquick"
+          aria-label={`${label}快速切換至 ${otherFull}`}
+          title={`快速切換至 ${otherFull}`}
+          data-tt-drop-draft=""
+          onClick={() => onPickDay(otherDay)}
+        >
+          ⇄ {clockDayChipLabel(otherDay)}
+        </button>
+      )}
+      {open && !mobile && (
+        <DatePicker
+          label={label}
+          value={currentDay}
+          min={min}
+          max={max}
+          today={today}
+          quick={quick}
+          markValue
+          anchor={btnRef.current}
+          onPick={handlePick}
+          onClose={close}
+        />
+      )}
+      {open && mobile && (
+        <MobileDatePicker
+          title={label}
+          value={currentDay}
+          min={min}
+          max={max}
+          today={today}
+          quick={quick}
+          backId={layerId}
+          backKind="dialog"
+          onPick={handlePick}
+          onClose={closeSheet}
+        />
+      )}
+    </span>
+  );
+}
+
+/**
+ * 1A-4（v1.47）：跨日日期切換小膠囊。
+ * 當時刻可選範圍跨越不同日曆日時顯示（如 `10/22`｜`10/23`），讓使用者一鍵切換歸屬日曆日並鎖定後續打字與錶盤解析。
+ */
+export function DaySwitchChips({
+  days,
+  currentDay,
+  onPickDay,
+  label,
+}: {
+  days: readonly string[];
+  currentDay: string;
+  onPickDay(dayKey: string): void;
+  label: string;
+}) {
+  if (days.length < 2) return null;
+  return (
+    <span className="ns-tt-dayswitch" role="group" aria-label={`${label}・歸屬日期`}>
+      {days.map((dk) => {
+        const on = dk === currentDay;
+        const [y, m, d] = dk.split("-").map(Number);
+        const full = clockDateLabel(new Date(y, m - 1, d, 12).getTime(), dk).text;
+        return (
+          <button
+            key={dk}
+            type="button"
+            className={"ns-tt-opt is-solid is-num ns-tt-daychip" + (on ? " is-on" : "")}
+            aria-pressed={on}
+            aria-label={`${label}切換至 ${full}`}
+            title={`切換至 ${full}`}
+            data-tt-drop-draft=""
+            onClick={() => onPickDay(dk)}
+          >
+            {clockDayChipLabel(dk)}
+          </button>
+        );
+      })}
+    </span>
   );
 }
 

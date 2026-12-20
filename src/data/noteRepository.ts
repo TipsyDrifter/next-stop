@@ -8,7 +8,9 @@
  * 建車票不經這裡：一律走既有 `nodeRepo.create`／`move`（D-筆-18）。
  */
 import type { NodeKind, NodeRow } from "../domain";
-import type { FootprintDay, NoteKind, NoteRow } from "../domain/notes";
+import type { DiaryTocItem, FootprintDay, NoteKind, NoteRow } from "../domain/notes";
+
+export type { DiaryTocItem };
 
 /** 列表用的一列：NoteRow ＋ 由 node_id JOIN nodes 推出來的欄（不存表） */
 export interface NoteListItem extends NoteRow {
@@ -64,6 +66,23 @@ export interface DiarySearchQuery {
   offset?: number;
 }
 
+/** v1.49（3A-1）：日記連續時間流分段查詢（以「完整有寫日記的日子」為分頁單位，絕不切斷同日多篇） */
+export interface DiaryStreamQuery {
+  /** 續載游標：僅查 entry_date < beforeDay 的更早日記 */
+  beforeDay?: string;
+  /** 跳轉涵蓋下界：若比 limitDays 的最舊日更早，自動將範圍延伸至 <= 並包含 throughDay，確保時間流不斷裂 */
+  throughDay?: string;
+  /** 預設 20 個有寫日記的不重複日子 */
+  limitDays?: number;
+}
+
+export interface DiaryStreamPage {
+  /** 嚴格排序：entry_date DESC, noted_at ASC, created_at ASC */
+  items: NoteListItem[];
+  /** 是否還有更早的有日記日子未載入 */
+  hasMore: boolean;
+}
+
 export interface NotesQuery {
   /** undefined＝不篩；"none"＝沒掛節點的；字串＝該路線（含掛在其支線／列車／車廂上的） */
   routeId?: string | "none";
@@ -107,6 +126,10 @@ export interface NoteRepository {
   /* ── 車次②・日記（§3.3；只加） ── */
   /** 某一天的日記：kind='diary' AND entry_date=$day AND alive；noted_at ASC, created_at ASC（0-4） */
   listDiary(day: string): Promise<NoteListItem[]>;
+  /** v1.49（3A-1）：連續時間流分段查詢（依不重複 entry_date DESC 分頁，entry_date DESC, noted_at ASC, created_at ASC） */
+  listDiaryStream(q?: DiaryStreamQuery): Promise<DiaryStreamPage>;
+  /** v1.49（3A-6）：輕量級全庫手札目次查詢（僅投影前 240 字產出單行 excerpt，排序 entry_date DESC, noted_at ASC, created_at ASC） */
+  listDiaryToc(): Promise<DiaryTocItem[]>;
   /** 頁內搜尋：kind='diary' AND alive AND (title LIKE OR body LIKE)；entry_date DESC, noted_at DESC；空白＝[] */
   searchDiary(q: DiarySearchQuery): Promise<NoteListItem[]>;
   /** 區間（含兩端）內有日記的日子：{ [day]: 篇數 } */

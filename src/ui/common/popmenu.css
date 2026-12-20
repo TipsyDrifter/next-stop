@@ -12,6 +12,9 @@
   position: fixed;
   z-index: 60;
   min-width: 216px;
+  max-height: min(360px, calc(100vh - 24px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 0 6px;
 }
 .ns-popmenu:focus { outline: none; }

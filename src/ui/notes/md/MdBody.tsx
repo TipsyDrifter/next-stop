@@ -23,6 +23,10 @@ import { attachmentRepo } from "../../../data/attachmentRepo";
 import type { AttachmentRow } from "../../../domain/attachments";
 import { tokenizeCode } from "../../../domain/codeHighlight";
 import {
+  formatMentionDateChipLabel,
+  resolveRouteMention,
+} from "../../../domain/inlineMentions";
+import {
   extractNoteAttachmentIds,
   parseMarkdown,
   removeAttachmentFromMarkdown,
@@ -31,13 +35,23 @@ import {
   type MdBlock,
   type MdInline,
 } from "../../../domain/markdown";
+import type { NodeRow } from "../../../domain/node";
 import { inlineSegments } from "../../../domain/tags";
+import { todayKey } from "../../../lib/date";
+import { isMobileShell } from "../../../lib/shell";
 import { useAttachmentStore } from "../../../store/attachmentStore";
+import { useDepotStore } from "../../../store/depotStore";
+import { runAtomicNav } from "../../../store/navHistoryStore";
+import { useNodeStore } from "../../../store/nodeStore";
+import { useNotesStore } from "../../../store/notesStore";
 import type { TagBackRef } from "../../../store/tagStore";
 import { useTagStore } from "../../../store/tagStore";
 import { useUiStore } from "../../../store/uiStore";
 import { IconCamera } from "../../common/attachments/AttachmentCountBadge";
 import { PhotoLightbox, type LightboxPhotoItem } from "../../common/attachments/PhotoLightbox";
+import { RouteRoundel } from "../../common/RouteRoundel";
+import { revealOnRouteMap } from "../../mobile/routeMapReveal";
+import { notesFlush } from "../notesFlush";
 import { openLink } from "../openLink";
 import { TagChip } from "../tags/TagChip";
 import { emRuns } from "./emRuns";
@@ -65,13 +79,102 @@ interface MdRenderCtxValue {
   attLoading: boolean;
   onOpenPhoto: (attId: string) => void;
   onToggleTask?: (lineIndex: number) => void;
+  routes: readonly NodeRow[];
+  today: string;
 }
 
 const MdRenderCtx = createContext<MdRenderCtxValue>({
   attById: new Map(),
   attLoading: false,
   onOpenPhoto: () => {},
+  routes: [],
+  today: "",
 });
+
+function DateMentionChip({ day, raw, today }: { day: string; raw: string; today: string }) {
+  const label = formatMentionDateChipLabel(day, today);
+  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void runAtomicNav(async () => {
+      await notesFlush.fn?.();
+      const ui = useUiStore.getState();
+      if (isMobileShell()) ui.setMobileTab("notes");
+      else ui.setPage("notes");
+      await useNotesStore.getState().openDiaryAt(day);
+    });
+  };
+  return (
+    <button
+      type="button"
+      className="ns-md-mention is-date"
+      title={`查看 ${day} 的手札（${raw}）`}
+      aria-label={`前往 ${label} 的日記手札`}
+      onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
+    >
+      <svg
+        className="ns-md-mention-ico"
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        aria-hidden="true"
+      >
+        <rect x="2.3" y="3.2" width="11.4" height="10.3" rx="1.4" />
+        <path d="M2.3 6.4h11.4M5.3 1.8v2.6M10.7 1.8v2.6" strokeLinecap="round" />
+      </svg>
+      <span className="ns-md-mention-label">{label}</span>
+    </button>
+  );
+}
+
+function RouteMentionChip({ route, raw }: { route: NodeRow; raw: string }) {
+  const parked = route.arrived_on !== null;
+  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void runAtomicNav(async () => {
+      await notesFlush.fn?.();
+      const ui = useUiStore.getState();
+      const mobile = isMobileShell();
+      if (route.arrived_on !== null) {
+        useDepotStore.getState().setTab("ride");
+        useDepotStore.getState().openBook(route.id);
+        if (mobile) ui.setMobileTab("depot");
+        else ui.setPage("depot");
+        return;
+      }
+      if (mobile) {
+        revealOnRouteMap(route.id, null);
+      } else {
+        await useNodeStore.getState().openRoute(route.id);
+        ui.setPage("routemap");
+        ui.setZoom(null);
+        ui.select(null);
+      }
+    });
+  };
+  return (
+    <button
+      type="button"
+      className={parked ? "ns-md-mention is-route is-parked" : "ns-md-mention is-route"}
+      title={parked ? `查看車庫路線「${route.name}」乘車記錄簿（${raw}）` : `前往路線「${route.name}」（${raw}）`}
+      aria-label={parked ? `前往車庫路線 ${route.name}` : `前往路線 ${route.name}`}
+      onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
+    >
+      <RouteRoundel route={route} size={15} className="ns-md-mention-roundel" />
+      <span className="ns-md-mention-label">{route.name}</span>
+    </button>
+  );
+}
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -202,6 +305,7 @@ function CodeBlock({ text, lang }: { text: string; lang: string | null }) {
 
 function Inlines({ nodes, backRef, inEm }: { nodes: readonly MdInline[]; backRef(): TagBackRef; inEm?: boolean }) {
   const renderTag = useContext(MdTagSlot);
+  const { routes, today } = useContext(MdRenderCtx);
   return (
     <>
       {nodes.map((n, i) => {
@@ -222,6 +326,30 @@ function Inlines({ nodes, backRef, inEm }: { nodes: readonly MdInline[]; backRef
                 </Fragment>
               );
             return <Fragment key={i}>{n.text}</Fragment>;
+          case "dateMention":
+            return <DateMentionChip key={i} day={n.day} raw={n.raw} today={today} />;
+          case "atMention": {
+            const matchedRoute = resolveRouteMention(n.name, routes);
+            if (!matchedRoute) {
+              if (inEm) {
+                return (
+                  <Fragment key={i}>
+                    {emRuns(n.raw).map((r, k) =>
+                      r.latin ? (
+                        <span key={k} className="lat">
+                          {r.text}
+                        </span>
+                      ) : (
+                        <Fragment key={k}>{r.text}</Fragment>
+                      ),
+                    )}
+                  </Fragment>
+                );
+              }
+              return <Fragment key={i}>{n.raw}</Fragment>;
+            }
+            return <RouteMentionChip key={i} route={matchedRoute} raw={n.raw} />;
+          }
           case "code":
             return <code key={i}>{n.text.replace(/^(`+)([\s\S]*)\1$/, "$2")}</code>;
           case "url": {
@@ -463,6 +591,9 @@ export function MdBody({
   onUpdateBody,
   sourceLabel,
 }: MdBodyProps) {
+  const routes = useNodeStore((s) => s.routes);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const today = useMemo(() => todayKey(dayStartHour), [dayStartHour]);
   const blocks = useMemo(() => parseMarkdown(body, inlineSegments), [body]);
   const attIds = useMemo(() => extractNoteAttachmentIds(body), [body]);
   const altById = useMemo(() => collectAltMap(blocks), [blocks]);
@@ -544,8 +675,10 @@ export function MdBody({
       attLoading,
       onOpenPhoto,
       onToggleTask,
+      routes,
+      today,
     }),
-    [attById, attLoading, onOpenPhoto, onToggleTask],
+    [attById, attLoading, onOpenPhoto, onToggleTask, routes, today],
   );
 
   if (!blocks.length) return <p className="ph">{empty}</p>;

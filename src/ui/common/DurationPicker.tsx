@@ -1,19 +1,16 @@
 /**
- * DurationPicker / DurationField——全站唯一指定「預估時長」與「目標時數」挑選器（v1.32 2A-2；v1.40 D-1.40-2 升級為「時、分」雙數字格＋點擊即開快選選單）。
+ * DurationPicker / DurationField——全站唯一指定「預估時長」與「目標時數」挑選器（v1.32 2A-2；v1.40 D-1.40-2；v1.47 1A-5 全站雙純數字格大一統）。
  *
- * 兩種呈現形態共用同一顆時長核心（`src/domain/duration.ts`）：
- *   A. `collapsible={true}`（或直接用 `<DurationField />`，供詳情側板、手機詳情頁、時刻表面板與分段列使用）：
- *      - 外觀為獨立的「`[ 0 ] 小時 [ 10 ] 分`」兩個純數字欄位（「小時」「分」為框外固定印刷標籤，免刪中文字、免切輸入法，`inputMode="numeric"`）。
- *      - 支援像時刻表一樣**連敲四碼自動跳格**：在「時」框敲滿兩位數（如 `00`、`01`）自動跳進「分」框並全選，連敲 `0010` 即自動填入 `0` 小時 `10` 分；
- *        也可直接點「分」框單敲 `25`（自動視為 `0` 小時 `25` 分）。
- *      - **點擊即展開按鈕選單**（移除多餘的「快選 ▾」鈕）：
- *        · 桌機：點擊「時」或「分」格時游標留在框內可隨時打字，下方同步展開 `時 × 分` 快選矩陣；點選分鐘格、按 Enter 或點外部即自動收起。
- *        · 手機：點擊欄位開啟底部 `MSheet`（上方附雙數字格供按需打字，下方攤開觸控友善快選矩陣，避免系統鍵盤遮擋按鈕）。
- *   B. `collapsible={false}`（預設，供建票列小浮層 `QuickAddPickers` 等本來就在彈出卡內的場景直接攤開矩陣）。
+ * 全站（含 `mode="matrix"` 與 `mode="goal"`、可收合 `DurationField` 與彈窗直攤 `DurationPicker`）一律統一採用
+ * 框外印單位的「`[ 時 ] 小時 [ 分 ] 分`」雙純數字格（`inputMode="numeric"`），徹底退役舊版混國字單一文字框 `.ns-dur-bar`：
+ *   - 支援連敲四碼自動跳格（如 `0010` → `0` 小時 `10` 分、`0130` → `1` 小時 `30` 分；目標月／區間大尺度模式前導零仍自動跳格，非前導零可續敲如 `100` 小時）。
+ *   - 搭配時分快選矩陣：`matrix` 為 `0h–4h+`（展開 `4h–8h`）× `00–50m`；`goal` 保留依日／週／月切換的高頻小時快選＋`00/15/30/45m` 微調。
+ *   - `collapsible={true}`（`<DurationField />`）：桌機點格／聚焦即展開快選抽屜、點選分鐘或外部自動收起；手機點擊開啟底部 `MSheet`。
+ *   - `collapsible={false}`（`<DurationPicker />`）：於已打開的時間浮層／Sheet／展開區內直接顯示雙數字格＋快選矩陣，零雙層巢狀、零二次點擊。
  *
  * 鍵盤與 IME 紀律：
  *   - 嚴格三道組字守門（`e.nativeEvent.isComposing || e.keyCode === 229 || composing.current`）
- *   - `Escape` 還原進入輸入框前的值並收起快選矩陣，且 `stopPropagation()` 絕不誤關外層浮層／側板／對話框。
+ *   - `Escape` 還原進入輸入框前的值並收起快選抽屜，且 `stopPropagation()` 絕不誤關外層浮層／側板／對話框。
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
@@ -27,7 +24,7 @@ import {
   composeMatrixHour,
   composeMatrixMinute,
   formatDurationShort,
-  parseDurationInput,
+  normalizeDigitsOnly,
   parseHourMinuteSlots,
   splitDurationMatrix,
   splitHourMinuteSlots,
@@ -65,16 +62,16 @@ export interface DurationPickerProps {
   /** 緊湊版（桌機側板 220px 控制欄、建票列浮層） */
   compact?: boolean;
   /**
-   * v1.40 D-1.40-2：「時、分」雙數字格＋點擊即開快選選單模式（預設 `false` 相容既有建票彈出浮層）。
+   * v1.40 D-1.40-2：「時、分」雙數字格＋點擊即開快選選單模式（預設 `false` 供彈出浮層／Sheet 直接攤開快選矩陣）。
    */
   collapsible?: boolean;
-  /** `collapsible={false}` 時空值佔位字 */
+  /** 保留向後相容 prop（雙純數字格模式不使用單框佔位字） */
   placeholder?: string;
-  /** 智慧輸入框打字時，只要當前草稿可合法解析就即時觸發 `onChange` */
+  /** 雙格打字時，只要當前草稿可合法解析就即時觸發 `onChange` */
   liveCommit?: boolean;
   /** 按 Enter 確認合法值後的額外動作（如收起建票浮層） */
   onEnter?(): void;
-  /** 右側附加動作（如發車面板的「收起／不預估」） */
+  /** 右側附加動作（如發車面板的「收起／不預估」、行為鏈的常用分鐘快捷） */
   extra?: ReactNode;
   /** 是否顯示內建的清除鈕（預設 `!extra`） */
   showClear?: boolean;
@@ -83,7 +80,7 @@ export interface DurationPickerProps {
   className?: string;
 }
 
-/** 「時、分」雙數字格（支援 0010 連敲自動跳格）＋點擊展開快選選單的時長欄位 */
+/** 「時、分」雙純數字格（支援 0010 連敲自動跳格）＋點擊展開快選選單的時長欄位 */
 export function DurationField(props: Omit<DurationPickerProps, "collapsible">) {
   return <DurationPicker {...props} collapsible />;
 }
@@ -97,7 +94,6 @@ export function DurationPicker({
   maxMin = mode === "goal" ? DURATION_GOAL_MAX : DURATION_DEFAULT_MAX,
   compact = false,
   collapsible = false,
-  placeholder,
   liveCommit = false,
   onEnter,
   extra,
@@ -106,14 +102,13 @@ export function DurationPicker({
   className,
 }: DurationPickerProps) {
   const shell = useShell();
-  const isMobileCollapsible = collapsible && mode === "matrix" && shell === "mobile";
+  const isMobileCollapsible = collapsible && shell === "mobile";
   const normValue = value !== null && Number.isFinite(value) && value > 0 ? Math.min(maxMin, Math.round(value)) : null;
+  const maxHourDigits = mode === "goal" && goalPeriod !== "day" ? 4 : 2;
 
   const [matrixOpen, setMatrixOpen] = useState(false);
   const [extOpen, setExtOpen] = useState(false);
   const [armedZero, setArmedZero] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [draft, setDraft] = useState("");
   const [hDraft, setHDraftState] = useState("");
   const [mDraft, setMDraftState] = useState("");
   const hDraftRef = useRef("");
@@ -135,25 +130,21 @@ export function DurationPicker({
   const droppedRef = useRef(false);
   const justFocusedSlot = useRef<"h" | "m" | null>(null);
   const focusOrigin = useRef<number | null>(normValue);
-  const inputRef = useRef<HTMLInputElement>(null);
   const hourInputRef = useRef<HTMLInputElement>(null);
   const minInputRef = useRef<HTMLInputElement>(null);
 
-  // 同步外部 normValue 到單框草稿與雙數字格草稿
+  // 同步外部 normValue 到雙數字格草稿
   useEffect(() => {
     if (normValue !== null) setArmedZero(false);
-    if (!focused) {
-      setDraft(normValue !== null ? formatDurationShort(normValue) : "");
-    }
     if (slotFocused === null && !(isMobileCollapsible && matrixOpen)) {
       const slots = splitHourMinuteSlots(normValue);
       setHDraft(slots.hText);
       setMDraft(slots.mText);
       setErr(null);
     }
-  }, [normValue, focused, slotFocused, isMobileCollapsible, matrixOpen]);
+  }, [normValue, slotFocused, isMobileCollapsible, matrixOpen]);
 
-  // 桌機可收合模式展開時：點擊元件外部自動提交雙格草稿並收合快選選單
+  // 桌機可收合模式展開時：點擊元件外部自動收合快選抽屜
   useEffect(() => {
     if (!collapsible || isMobileCollapsible || !matrixOpen) return;
     const onDocDown = (ev: PointerEvent) => {
@@ -167,21 +158,20 @@ export function DurationPicker({
   }, [collapsible, isMobileCollapsible, matrixOpen]);
 
   const parsedSlots =
-    collapsible && (slotFocused !== null || (isMobileCollapsible && matrixOpen))
+    slotFocused !== null || (isMobileCollapsible && matrixOpen)
       ? parseHourMinuteSlots(hDraft, mDraft, { maxMin, allowNull })
       : undefined;
-  const parsedSingleDraft = !collapsible && focused ? parseDurationInput(draft, { maxMin }) : undefined;
 
-  const activeMin = collapsible
-    ? parsedSlots !== undefined && (parsedSlots !== null || allowNull)
+  const activeMin =
+    parsedSlots !== undefined && (parsedSlots !== null || allowNull)
       ? parsedSlots
-      : normValue
-    : focused && parsedSingleDraft !== undefined && (parsedSingleDraft !== null || allowNull)
-      ? parsedSingleDraft
       : normValue;
 
   const parts = splitDurationMatrix(activeMin);
-  const shownInput = focused ? draft : normValue !== null ? formatDurationShort(normValue) : "";
+  const isCustomSlotMin =
+    mode === "goal"
+      ? parts.mins !== null && !(GOAL_MINUTES as readonly number[]).includes(parts.mins)
+      : parts.isCustomMin;
 
   const triggerShake = (msg: string) => {
     setErr(msg);
@@ -198,7 +188,10 @@ export function DurationPicker({
   const commitSlots = (hRaw: string, mRaw: string): boolean => {
     const res = parseHourMinuteSlots(hRaw, mRaw, { maxMin, allowNull });
     if (res === undefined) {
-      triggerShake("分鐘請填 00–59");
+      const mDigits = normalizeDigitsOnly(mRaw);
+      const mNum = mDigits === "" ? 0 : Number(mDigits);
+      const msg = mNum >= 60 ? "分鐘請填 00–59" : !allowNull ? "請填入大於 0 的時長" : "分鐘請填 00–59";
+      triggerShake(msg);
       syncSlotsFromMin(normValue);
       return false;
     }
@@ -207,54 +200,6 @@ export function DurationPicker({
     syncSlotsFromMin(res);
     if (res !== normValue) onChange(res);
     return true;
-  };
-
-  const commitSingleDraft = (raw: string): boolean => {
-    const res = parseDurationInput(raw, { maxMin });
-    if (res === null) {
-      if (allowNull) {
-        setErr(null);
-        setArmedZero(false);
-        if (normValue !== null) onChange(null);
-        return true;
-      }
-      setDraft(normValue !== null ? formatDurationShort(normValue) : "");
-      setErr(null);
-      return true;
-    }
-    if (res === undefined) {
-      const trimmed = raw.trim();
-      triggerShake(`無法辨識「${trimmed.slice(0, 12)}」——可輸入如 90、1h30、1.5h`);
-      setDraft(normValue !== null ? formatDurationShort(normValue) : "");
-      return false;
-    }
-    setErr(null);
-    setArmedZero(false);
-    setDraft(formatDurationShort(res));
-    if (res !== normValue) onChange(res);
-    return true;
-  };
-
-  const onSingleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229 || composing.current) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      e.stopPropagation();
-      const ok = commitSingleDraft(e.currentTarget.value);
-      if (ok) {
-        if (onEnter) onEnter();
-        else e.currentTarget.blur();
-      }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      droppedRef.current = true;
-      const prev = focusOrigin.current;
-      setErr(null);
-      setDraft(prev !== null ? formatDurationShort(prev) : "");
-      if (liveCommit && prev !== normValue) onChange(prev);
-      e.currentTarget.blur();
-    }
   };
 
   const focusMinuteAndSelect = () => {
@@ -322,7 +267,7 @@ export function DurationPicker({
     }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
-      const cur = parseHourMinuteSlots(hDraft, mDraft, { maxMin, allowNull: true }) ?? 0;
+      const cur = parseHourMinuteSlots(hDraftRef.current, mDraftRef.current, { maxMin, allowNull: true }) ?? 0;
       const step = slot === "h" ? 60 : 5;
       const delta = e.key === "ArrowUp" ? step : -step;
       const next = Math.max(allowNull ? 0 : 5, Math.min(maxMin, cur + delta));
@@ -335,16 +280,15 @@ export function DurationPicker({
   const pickHour = (h: number) => {
     setErr(null);
     if (h < 4) setExtOpen(false);
-    const baseMin = isMobileCollapsible ? activeMin : normValue;
+    const baseMin = activeMin;
     if (h === 0 && baseMin === null) {
       setArmedZero((z) => !z);
       setHDraft("0");
-      if (mDraft === "") setMDraft("00");
+      if (mDraftRef.current === "") setMDraft("00");
       return;
     }
     setArmedZero(false);
     const next = composeMatrixHour(baseMin, h, { allowNull, maxMin });
-    setDraft(next !== null ? formatDurationShort(next) : "");
     syncSlotsFromMin(next);
     if (next !== normValue) onChange(next);
   };
@@ -352,12 +296,34 @@ export function DurationPicker({
   const pickMinute = (m: number) => {
     setErr(null);
     setArmedZero(false);
-    const baseMin = isMobileCollapsible ? activeMin : normValue;
+    const baseMin = activeMin;
     const next = composeMatrixMinute(baseMin, m, { allowNull, maxMin });
-    setDraft(next !== null ? formatDurationShort(next) : "");
     syncSlotsFromMin(next);
     if (next !== normValue) onChange(next);
-    // 點選分鐘後即自動完成並收起選單
+    if (collapsible) {
+      setMatrixOpen(false);
+      setExtOpen(false);
+      hourInputRef.current?.blur();
+      minInputRef.current?.blur();
+    }
+  };
+
+  const pickGoalPreset = (p: number) => {
+    setErr(null);
+    setArmedZero(false);
+    const clamped = Math.min(maxMin, p);
+    syncSlotsFromMin(clamped);
+    if (clamped !== normValue) onChange(clamped);
+  };
+
+  const pickGoalMinute = (m: number) => {
+    setErr(null);
+    setArmedZero(false);
+    const baseMin = activeMin;
+    const baseH = Math.floor((baseMin ?? 60) / 60);
+    const next = Math.min(maxMin, Math.max(1, baseH * 60 + m));
+    syncSlotsFromMin(next);
+    if (next !== normValue) onChange(next);
     if (collapsible) {
       setMatrixOpen(false);
       setExtOpen(false);
@@ -371,7 +337,6 @@ export function DurationPicker({
     setErr(null);
     setArmedZero(false);
     setExtOpen(false);
-    setDraft("");
     setHDraft("");
     setMDraft("");
     if (normValue !== null) onChange(null);
@@ -385,133 +350,59 @@ export function DurationPicker({
     (collapsible ? " is-collapsible" + (matrixOpen ? " is-open" : "") : "") +
     (className ? " " + className : "");
 
-  if (mode === "goal") {
-    const presets = goalPresetsOf(goalPeriod);
-    const curMin = activeMin ?? 60;
-    const curH = Math.floor(curMin / 60);
-    const curM = curMin % 60;
-    const isNonGrid = !presets.includes(curMin) && !(GOAL_MINUTES as readonly number[]).includes(curM);
-
-    return (
-      <div ref={rootRef} className={rootCls} role="group" aria-label={ariaLabel}>
-        <div className="ns-dur-hours" role="group" aria-label={`${ariaLabel}快選`}>
-          {presets.map((p) => {
-            const isExact = curMin === p;
-            const isHourMatch = p >= 60 && p % 60 === 0 && curH * 60 === p;
-            const on = isExact || isHourMatch;
-            return (
-              <button
-                key={p}
-                type="button"
-                className={"ns-dur-cell" + (on ? " is-on" : "")}
-                aria-pressed={on}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setErr(null);
-                  const clamped = Math.min(maxMin, p);
-                  setDraft(formatDurationShort(clamped));
-                  if (clamped !== normValue) onChange(clamped);
-                }}
-              >
-                {formatDurationShort(p)}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="ns-dur-mins" role="group" aria-label={`${ariaLabel}分鐘微調`}>
-          {GOAL_MINUTES.map((m) => {
-            const on = curM === m;
-            const disabled = curH === 0 && m === 0;
-            const label = m === 45 ? "45m" : String(m).padStart(2, "0");
-            return (
-              <button
-                key={m}
-                type="button"
-                className={"ns-dur-cell" + (on ? " is-on" : "")}
-                aria-pressed={on}
-                disabled={disabled}
-                aria-label={`${m} 分`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setErr(null);
-                  const next = Math.min(maxMin, Math.max(1, curH * 60 + m));
-                  setDraft(formatDurationShort(next));
-                  if (next !== normValue) onChange(next);
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="ns-dur-bar">
-          <span className="ns-dur-inwrap">
-            <input
-              ref={inputRef}
-              type="text"
-              inputMode="text"
-              className={
-                "techo-input ns-dur-in" +
-                (isNonGrid ? " is-custom" : "") +
-                (shake ? " is-shake" : "")
-              }
-              value={shownInput}
-              placeholder={placeholder ?? "10h / 12.5h / 90m"}
-              aria-label={`${ariaLabel}（可輸入 12.5h、10h30、90m）`}
-              aria-invalid={err !== null || undefined}
-              onAnimationEnd={() => setShake(false)}
-              onCompositionStart={() => {
-                composing.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                composing.current = false;
-                if (liveCommit) {
-                  const v = parseDurationInput(e.currentTarget.value, { maxMin });
-                  if (v !== undefined && v !== null && v !== normValue) onChange(v);
-                }
-              }}
-              onFocus={() => {
-                droppedRef.current = false;
-                focusOrigin.current = normValue;
-                setDraft(normValue !== null ? formatDurationShort(normValue) : "");
-                setFocused(true);
-              }}
-              onChange={(e) => {
-                const raw = e.target.value;
-                setDraft(raw);
-                if (err) setErr(null);
-                if (liveCommit && !composing.current) {
-                  const v = parseDurationInput(raw, { maxMin });
-                  if (v !== undefined && v !== null && v !== normValue) onChange(v);
-                }
-              }}
-              onBlur={(e) => {
-                setFocused(false);
-                if (droppedRef.current) {
-                  droppedRef.current = false;
-                  return;
-                }
-                commitSingleDraft(e.currentTarget.value);
-              }}
-              onKeyDown={onSingleInputKeyDown}
-            />
-          </span>
-          {extra}
-        </div>
-        {err && (
-          <p className="ns-dur-err" role="status" aria-live="polite">
-            {err}
-          </p>
-        )}
+  // ── 目標大尺度快選矩陣（依日／週／月與區間切換高頻小時＋00/15/30/45m） ──
+  const goalPresets = goalPresetsOf(goalPeriod);
+  const goalCurMin = activeMin ?? 60;
+  const goalCurH = Math.floor(goalCurMin / 60);
+  const goalCurM = goalCurMin % 60;
+  const goalMatrixNodes = (
+    <>
+      <div className="ns-dur-hours" role="group" aria-label={`${ariaLabel}快選`}>
+        {goalPresets.map((p) => {
+          const isExact = goalCurMin === p;
+          const isHourMatch = p >= 60 && p % 60 === 0 && goalCurH * 60 === p;
+          const on = isExact || isHourMatch;
+          return (
+            <button
+              key={p}
+              type="button"
+              className={"ns-dur-cell" + (on ? " is-on" : "")}
+              aria-pressed={on}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pickGoalPreset(p)}
+            >
+              {formatDurationShort(p)}
+            </button>
+          );
+        })}
       </div>
-    );
-  }
+      <div className="ns-dur-mins" role="group" aria-label={`${ariaLabel}分鐘微調`}>
+        {GOAL_MINUTES.map((m) => {
+          const on = goalCurM === m;
+          const disabled = goalCurH === 0 && m === 0;
+          const label = m === 45 ? "45m" : String(m).padStart(2, "0");
+          return (
+            <button
+              key={m}
+              type="button"
+              className={"ns-dur-cell" + (on ? " is-on" : "")}
+              aria-pressed={on}
+              disabled={disabled}
+              aria-label={`${m} 分`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pickGoalMinute(m)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
 
+  // ── 一般時 × 分雙排快選矩陣 ──
   const highHourOn = parts.hours !== null && parts.hours >= 4;
   const highHourLabel = highHourOn ? `${parts.hours}h` : "4h+";
-
   const matrixNodes = (
     <>
       <div className="ns-dur-hours" role="group" aria-label={`${ariaLabel}・小時`}>
@@ -544,9 +435,7 @@ export function DurationPicker({
             setArmedZero(false);
             if (!highHourOn && !extOpen) {
               setExtOpen(true);
-              const baseMin = isMobileCollapsible ? activeMin : normValue;
-              const next = composeMatrixHour(baseMin, 4, { allowNull, maxMin });
-              setDraft(next !== null ? formatDurationShort(next) : "");
+              const next = composeMatrixHour(activeMin, 4, { allowNull, maxMin });
               syncSlotsFromMin(next);
               if (next !== normValue) onChange(next);
             } else {
@@ -606,7 +495,9 @@ export function DurationPicker({
     </>
   );
 
-  // ── 「時、分」雙數字格編輯組（桌機行內與手機 Sheet 頂部共用）──
+  const activeQuickNodes = mode === "goal" ? goalMatrixNodes : matrixNodes;
+
+  // ── 全站唯一：「[ 時 ] 小時 [ 分 ] 分」雙純數字格編輯組 ──
   const renderDualNumericSlots = (openDrawerOnFocus: boolean) => {
     const anySlotFocused = slotFocused !== null;
     const onSlotMouseUp = (slot: "h" | "m", e: ReactMouseEvent<HTMLInputElement>) => {
@@ -626,12 +517,13 @@ export function DurationPicker({
         return;
       }
       commitSlots(hDraftRef.current, mDraftRef.current);
-      // 若 Tab 離開整個 DurationField，自動收起選單
       if (openDrawerOnFocus && (!nextNode || !rootRef.current?.contains(nextNode))) {
         setMatrixOpen(false);
         setExtOpen(false);
       }
     };
+
+    const showZeroPlaceholder = anySlotFocused || !collapsible || matrixOpen;
 
     return (
       <div
@@ -652,16 +544,25 @@ export function DurationPicker({
           type="text"
           inputMode="numeric"
           pattern="[0-9]*"
-          className={"techo-input ns-dur-slot is-h" + (parts.isCustomMin ? " is-custom" : "")}
+          className={"techo-input ns-dur-slot is-h" + (isCustomSlotMin ? " is-custom" : "")}
           value={hDraft}
-          placeholder={anySlotFocused || matrixOpen ? "0" : "—"}
+          placeholder={showZeroPlaceholder ? "0" : "—"}
           aria-label={`${ariaLabel}・小時（連敲如 0010 可自動填入時與分）`}
           aria-invalid={err !== null || undefined}
           onCompositionStart={() => {
             composing.current = true;
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(e) => {
             composing.current = false;
+            const step = applyHourSlotTyping(e.currentTarget.value, { maxHourDigits });
+            setHDraft(step.hText);
+            const nextM = step.spillMin !== null ? step.spillMin : mDraftRef.current;
+            if (step.spillMin !== null) setMDraft(step.spillMin);
+            if (liveCommit) {
+              const v = parseHourMinuteSlots(step.hText, nextM, { maxMin, allowNull });
+              if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
+            }
+            if (step.jumpToMin) focusMinuteAndSelect();
           }}
           onFocus={(e) => {
             droppedRef.current = false;
@@ -674,15 +575,20 @@ export function DurationPicker({
           onMouseUp={(e) => onSlotMouseUp("h", e)}
           onChange={(e) => {
             if (err) setErr(null);
-            const step = applyHourSlotTyping(e.target.value);
+            const isIme = composing.current || ("isComposing" in e.nativeEvent && Boolean(e.nativeEvent.isComposing));
+            if (isIme) {
+              setHDraft(e.target.value);
+              return;
+            }
+            const step = applyHourSlotTyping(e.target.value, { maxHourDigits });
             setHDraft(step.hText);
-            const nextM = step.spillMin !== null ? step.spillMin : mDraft;
+            const nextM = step.spillMin !== null ? step.spillMin : mDraftRef.current;
             if (step.spillMin !== null) setMDraft(step.spillMin);
-            if (liveCommit && !composing.current) {
+            if (liveCommit) {
               const v = parseHourMinuteSlots(step.hText, nextM, { maxMin, allowNull });
               if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
             }
-            if (step.jumpToMin && !composing.current) {
+            if (step.jumpToMin) {
               focusMinuteAndSelect();
             }
           }}
@@ -703,16 +609,24 @@ export function DurationPicker({
           type="text"
           inputMode="numeric"
           pattern="[0-9]*"
-          className={"techo-input ns-dur-slot is-m" + (parts.isCustomMin ? " is-custom" : "")}
+          className={"techo-input ns-dur-slot is-m" + (isCustomSlotMin ? " is-custom" : "")}
           value={mDraft}
-          placeholder={anySlotFocused || matrixOpen ? "00" : "—"}
+          placeholder={showZeroPlaceholder ? "00" : "—"}
           aria-label={`${ariaLabel}・分鐘`}
           aria-invalid={err !== null || undefined}
           onCompositionStart={() => {
             composing.current = true;
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(e) => {
             composing.current = false;
+            const step = applyMinuteSlotTyping(e.currentTarget.value);
+            const nextH = step.hSpill !== null ? step.hSpill : hDraftRef.current;
+            if (step.hSpill !== null) setHDraft(step.hSpill);
+            setMDraft(step.mText);
+            if (liveCommit) {
+              const v = parseHourMinuteSlots(nextH, step.mText, { maxMin, allowNull });
+              if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
+            }
           }}
           onFocus={(e) => {
             droppedRef.current = false;
@@ -725,11 +639,16 @@ export function DurationPicker({
           onMouseUp={(e) => onSlotMouseUp("m", e)}
           onChange={(e) => {
             if (err) setErr(null);
+            const isIme = composing.current || ("isComposing" in e.nativeEvent && Boolean(e.nativeEvent.isComposing));
+            if (isIme) {
+              setMDraft(e.target.value);
+              return;
+            }
             const step = applyMinuteSlotTyping(e.target.value);
-            const nextH = step.hSpill !== null ? step.hSpill : hDraft;
+            const nextH = step.hSpill !== null ? step.hSpill : hDraftRef.current;
             if (step.hSpill !== null) setHDraft(step.hSpill);
             setMDraft(step.mText);
-            if (liveCommit && !composing.current) {
+            if (liveCommit) {
               const v = parseHourMinuteSlots(nextH, step.mText, { maxMin, allowNull });
               if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
             }
@@ -750,7 +669,7 @@ export function DurationPicker({
     );
   };
 
-  // ── v1.40：「時、分」雙數字格＋點擊即開快選選單（DurationField / collapsible）──
+  // ── 可收合模式（DurationField；桌機點格展開抽屜、手機開底部 MSheet，支援 matrix 與 goal） ──
   if (collapsible) {
     if (isMobileCollapsible) {
       const shownSlots = splitHourMinuteSlots(normValue);
@@ -825,7 +744,7 @@ export function DurationPicker({
               <div className="ns-dur-msheet-body">
                 {renderDualNumericSlots(false)}
                 <p className="ns-dur-mhint">點選下方按鈕即套用，或點數字格連敲如 0010</p>
-                <div className="ns-dur-drawer is-sheet">{matrixNodes}</div>
+                <div className="ns-dur-drawer is-sheet">{activeQuickNodes}</div>
                 {err && (
                   <p className="ns-dur-err" role="status" aria-live="polite">
                     {err}
@@ -857,7 +776,7 @@ export function DurationPicker({
           {extra}
         </div>
 
-        {matrixOpen && <div className="ns-dur-drawer">{matrixNodes}</div>}
+        {matrixOpen && <div className="ns-dur-drawer">{activeQuickNodes}</div>}
 
         {err && (
           <p className="ns-dur-err" role="status" aria-live="polite">
@@ -868,76 +787,27 @@ export function DurationPicker({
     );
   }
 
+  // ── 直攤模式（collapsible={false}，供已展開之彈窗／Sheet／設定區使用；同樣採雙純數字格，零單一文字框） ──
   return (
     <div ref={rootRef} className={rootCls} role="group" aria-label={ariaLabel}>
-      {matrixNodes}
-
-      <div className="ns-dur-bar">
-        <span className="ns-dur-inwrap">
-          <input
-            ref={inputRef}
-            type="text"
-            inputMode="text"
-            className={
-              "techo-input ns-dur-in" +
-              (parts.isCustomMin ? " is-custom" : "") +
-              (shake ? " is-shake" : "")
-            }
-            value={shownInput}
-            placeholder={placeholder ?? "70 / 1h10 / 2.5h"}
-            aria-label={`${ariaLabel}輸入（可輸入 70、1h10、2.5h）`}
-            aria-invalid={err !== null || undefined}
-            onAnimationEnd={() => setShake(false)}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={(e) => {
-              composing.current = false;
-              if (liveCommit) {
-                const v = parseDurationInput(e.currentTarget.value, { maxMin });
-                if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
-              }
-            }}
-            onFocus={() => {
-              droppedRef.current = false;
-              focusOrigin.current = normValue;
-              setDraft(normValue !== null ? formatDurationShort(normValue) : "");
-              setFocused(true);
-            }}
-            onChange={(e) => {
-              const raw = e.target.value;
-              setDraft(raw);
-              if (err) setErr(null);
-              if (liveCommit && !composing.current) {
-                const v = parseDurationInput(raw, { maxMin });
-                if (v !== undefined && (v !== null || allowNull) && v !== normValue) onChange(v);
-              }
-            }}
-            onBlur={(e) => {
-              setFocused(false);
-              if (droppedRef.current) {
-                droppedRef.current = false;
-                return;
-              }
-              commitSingleDraft(e.currentTarget.value);
-            }}
-            onKeyDown={onSingleInputKeyDown}
-          />
-        </span>
+      <div className="ns-dur-fbar">
+        {renderDualNumericSlots(false)}
         {allowNull && showClear && normValue !== null && (
           <button
             type="button"
-            className="ns-dur-clear"
+            className="ns-iconbtn ns-dur-x"
             title="清除時長（不設）"
             aria-label={`清除${ariaLabel}`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={clearAll}
           >
-            × 不設
+            <IconClose />
           </button>
         )}
         {extra}
       </div>
+
+      {activeQuickNodes}
 
       {err && (
         <p className="ns-dur-err" role="status" aria-live="polite">

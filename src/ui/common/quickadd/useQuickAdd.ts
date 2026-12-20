@@ -17,7 +17,9 @@ import { normalizeDateRange } from "../../../domain/dateRange";
 import { compareSiblings } from "../../../domain/nodeOrder";
 import { excludeSubtrees } from "../../../domain/moveTo";
 import { parseQuickAdd, stripTokens, type QuickAddCtx, type QuickAddParse, type QuickTokenKind } from "../../../domain/quickAdd";
+import { currentDue, type RepeatRule } from "../../../domain/repeat";
 import { todayKey } from "../../../lib/date";
+import { runWithoutEditUndo } from "../../../store/editUndoStore";
 import { useNodeStore } from "../../../store/nodeStore";
 import { useTagStore } from "../../../store/tagStore";
 import { useUiStore } from "../../../store/uiStore";
@@ -118,6 +120,8 @@ export interface QuickAddApi {
   setSyncDueWithScheduled(on: boolean): void;
   setPriority(p: Priority | null): void;
   setTags(names: readonly string[]): void;
+  /** 設定或取消定期規則（v1.48 D-1.47-4） */
+  setRepeatRule(rule: RepeatRule | null): void;
   /** 有名字、不在組字中 */
   canSubmit: boolean;
   /** 自己建（非 positional）；成功回新票、清成下一張 */
@@ -158,6 +162,20 @@ export async function attachQuickTags(nodeId: string, names: readonly string[]):
   } catch (e) {
     console.warn("建票列：荷札沒掛上", e);
     useUiStore.getState().showToast({ message: "荷札沒掛上——請在詳情裡再掛一次" }, 4000);
+  }
+}
+
+/** 建好後掛定期規則（v1.48 D-1.47-4；包在 runWithoutEditUndo 避免殘留多餘 Ctrl+Z 步驟） */
+export async function applyQuickRepeat(nodeId: string, rule: RepeatRule | null): Promise<void> {
+  if (!rule) return;
+  try {
+    const res = await runWithoutEditUndo(() => useNodeStore.getState().setRepeatRule(nodeId, rule));
+    if (!res.ok) {
+      useUiStore.getState().showToast({ message: res.reason ?? "定期規則未套用——請在詳情裡再設定" }, 4000);
+    }
+  } catch (e) {
+    console.warn("建票列：定期規則未套用", e);
+    useUiStore.getState().showToast({ message: "定期規則未套用——請在詳情裡再設定" }, 4000);
   }
 }
 
@@ -229,23 +247,35 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
     if (!disableDest && parsedText.includes("@")) warm();
   }, [parsedText, disableDest, warm]);
 
+  const mergedDefaults = useMemo<QuickDefaults>(
+    () => ({
+      ...opts.defaults,
+      ...(opts.initialSyncDue !== undefined ? { syncDueWithScheduled: opts.initialSyncDue } : {}),
+      ...carry,
+    }),
+    [opts.defaults, opts.initialSyncDue, carry],
+  );
+
+  const repeatAnchor = chips.scheduledOn ?? mergedDefaults.scheduledOn ?? today;
+
   const ctx: QuickAddCtx = useMemo(
     () => ({
       today,
       dayStartHour,
       weekStart,
+      repeatAnchor,
       // 位置型（或不可搬移之行內編輯）：@ 一律不認（留在名稱裡）
       routes: disableDest ? [] : routes.map((r) => ({ id: r.id, name: r.name, code: r.code })),
       tasksOf: disableDest ? undefined : (routeId: string) => tasks.get(routeId) ?? [],
     }),
-    [today, dayStartHour, weekStart, routes, tasks, disableDest],
+    [today, dayStartHour, weekStart, repeatAnchor, routes, tasks, disableDest],
   );
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 
   const parse = useMemo(() => parseQuickAdd(parsedText, ctx), [parsedText, ctx]);
 
-  // 使用者在點過 chip 後若又主動在輸入框打出同種語法（如 `=`、`14:00-15:30`、`@路線`），自動釋放該格 chip 覆寫讓新打語法生效
+  // 使用者在點過 chip 後若又主動在輸入框打出同種語法（如 `=`、`14:00-15:30`、`@路線`、`每天`），自動釋放該格 chip 覆寫讓新打語法生效
   const prevTokKindsRef = useRef<Set<QuickTokenKind>>(new Set());
   useEffect(() => {
     const curKinds = new Set(parse.tokens.map((t) => t.kind));
@@ -278,6 +308,7 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
       }
       if (added.includes("priority")) drop("priority");
       if (added.includes("tag")) drop("tags");
+      if (added.includes("repeat")) drop("repeatRule");
       return next;
     });
   }, [parse]);
@@ -293,14 +324,6 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
       return null;
     },
     [tasks],
-  );
-  const mergedDefaults = useMemo<QuickDefaults>(
-    () => ({
-      ...opts.defaults,
-      ...(opts.initialSyncDue !== undefined ? { syncDueWithScheduled: opts.initialSyncDue } : {}),
-      ...carry,
-    }),
-    [opts.defaults, opts.initialSyncDue, carry],
   );
   const destNameOf = useCallback(
     (d: QuickDest): string | null => {
@@ -395,17 +418,42 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
   const setDateRange = useCallback(
     (start: string | null, end: string | null, isMultiDay = false) => {
       const norm = normalizeDateRange(start, end);
+      const dropRepeat = norm.scheduledOn === null || norm.scheduledEnd !== null;
       setChips((c) => ({
         ...c,
         scheduledOn: norm.scheduledOn,
         scheduledEnd: norm.scheduledEnd,
         isMultiDay: norm.scheduledEnd ? Boolean(isMultiDay) : false,
+        ...(dropRepeat ? { repeatRule: null } : {}),
       }));
       stripFor("date");
+      if (dropRepeat) {
+        const t = stripTokens(textRef.current, "repeat", ctxRef.current);
+        if (t !== textRef.current) setText(t);
+      }
     },
-    [stripFor],
+    [stripFor, setText],
   );
   const setDate = useCallback((d: string | null) => setDateRange(d, null, false), [setDateRange]);
+  const setRepeatRule = useCallback(
+    (rule: RepeatRule | null) => {
+      setChips((c) => {
+        if (!rule) return { ...c, repeatRule: null };
+        const curDate = live.current.values.scheduledOn;
+        const startDate = curDate ?? rule.start;
+        const nextRule: RepeatRule = rule.start === startDate ? rule : { ...rule, start: startDate };
+        const hasRange = live.current.values.scheduledEnd !== null;
+        return {
+          ...c,
+          repeatRule: nextRule,
+          ...(hasRange || !curDate ? { scheduledOn: startDate, scheduledEnd: null, isMultiDay: false } : {}),
+        };
+      });
+      const t = stripTokens(textRef.current, "repeat", ctxRef.current);
+      if (t !== textRef.current) setText(t);
+    },
+    [setText],
+  );
   const setTime = useCallback(
     (t: string | null, estimateMin: number | null) => (setChips((c) => ({ ...c, scheduledTime: t, estimateMin })), stripFor("time")),
     [stripFor],
@@ -495,7 +543,10 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
         isPlaceholder: v.isPlaceholder || undefined,
         dayStartHour: dsh,
       },
-      afterCreate: (row) => attachQuickTags(row.id, v.tags),
+      afterCreate: async (row) => {
+        await applyQuickRepeat(row.id, v.repeatRule);
+        await attachQuickTags(row.id, v.tags);
+      },
     };
   }, []);
 
@@ -516,8 +567,8 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
         stationId: v.stationId,
         afterId: o.afterId ?? undefined,
         scheduledOn: isBranch ? null : v.scheduledOn,
-        scheduledEnd: isBranch ? null : v.scheduledEnd,
-        isMultiDay: isBranch ? undefined : (v.isMultiDay || undefined),
+        scheduledEnd: isBranch || v.repeatRule ? null : v.scheduledEnd,
+        isMultiDay: isBranch || v.repeatRule ? undefined : (v.isMultiDay || undefined),
         scheduledTime: isBranch ? null : v.scheduledTime,
         estimateMin: isBranch ? null : v.estimateMin,
         dueOn: isBranch ? null : v.dueOn,
@@ -529,13 +580,18 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
         useUiStore.getState().showToast({ message: "新增失敗——請再試一次" });
         return null;
       }
-      if (!isBranch) await attachQuickTags(row.id, v.tags);
+      if (!isBranch) {
+        if (v.repeatRule) await applyQuickRepeat(row.id, v.repeatRule);
+        await attachQuickTags(row.id, v.tags);
+      }
+      const effectiveScheduledOn =
+        !isBranch && v.repeatRule ? (currentDue(v.repeatRule, [], todayKey(dsh), dsh) ?? v.scheduledOn) : v.scheduledOn;
       const note = leaveNote(
         o.here,
         {
-          scheduledOn: isBranch ? null : v.scheduledOn,
-          scheduledEnd: isBranch ? null : v.scheduledEnd,
-          isMultiDay: isBranch ? false : v.isMultiDay,
+          scheduledOn: isBranch ? null : effectiveScheduledOn,
+          scheduledEnd: isBranch || v.repeatRule ? null : v.scheduledEnd,
+          isMultiDay: isBranch || v.repeatRule ? false : v.isMultiDay,
           target: t,
           routeId: v.dest.routeId,
         },
@@ -581,6 +637,7 @@ export function useQuickAdd(opts: UseQuickAddOptions): QuickAddApi {
     setSyncDueWithScheduled,
     setPriority,
     setTags,
+    setRepeatRule,
     canSubmit: !composing && !!(target.kind === "branch" ? values.name : values.effectiveName).trim(),
     submit,
     extra,

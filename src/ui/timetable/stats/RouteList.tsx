@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { KIND_LABEL } from "../../../domain";
-import { fmtDur } from "../../../domain/timetable";
+import { fmtDur, type TimeCategoryRow } from "../../../domain/timetable";
 import {
   ROUTE_GONE,
   ROUTE_NONE,
@@ -19,20 +19,38 @@ import {
   type StatsDailyAvgInfo,
   type StatsResult,
 } from "../../../domain/timetableStats";
-import { TT_TEXT } from "../../../store/timetableStore";
+import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { useTimetableStatsStore } from "../../../store/timetableStatsStore";
 import { useNodeStore } from "../../../store/nodeStore";
 import { RouteRoundel } from "../../common/RouteRoundel";
 import { KIND_GLYPH } from "../../outline/OutlineRow";
+import { catColor, useCatById } from "./format";
 import { Delta } from "./parts";
 import {
   STATS_ROUTE_FOCUS_EVENT,
   clearFocusedStatsRoute,
   jumpFromStatsToRouteNode,
+  loadStatsNodesMeta,
   peekFocusedStatsRoute,
+  type StatsResolvedNodeMeta,
 } from "./statsJumps";
 
-function TreeKindBadge({ node }: { node: RouteTreeNode }) {
+function TreeKindBadge({
+  node,
+  catById,
+}: {
+  node: RouteTreeNode;
+  catById: Record<string, TimeCategoryRow>;
+}) {
+  if (node.kind === "category") {
+    return (
+      <i
+        className="ns-tt-stats-dot"
+        style={{ "--c": catColor(catById[node.categoryId ?? ""]) } as CSSProperties}
+        aria-hidden="true"
+      />
+    );
+  }
   if (node.kind === "direct") {
     return (
       <span role="img" aria-label="直屬紀錄" className="ns-kind-badge is-dashed">
@@ -47,7 +65,7 @@ function TreeKindBadge({ node }: { node: RouteTreeNode }) {
       </span>
     );
   }
-  const kindKey = node.kind as Exclude<RouteTreeNodeKind, "direct" | "gone">;
+  const kindKey = node.kind as Exclude<RouteTreeNodeKind, "direct" | "gone" | "category">;
   const label = node.isTempTicket ? "臨時車票" : KIND_LABEL[kindKey];
   const glyph = node.isTempTicket ? "臨" : KIND_GLYPH[kindKey];
   return (
@@ -61,12 +79,60 @@ function TreeKindBadge({ node }: { node: RouteTreeNode }) {
   );
 }
 
+function collectUnresolvedNodeIds(nodes: readonly RouteTreeNode[], out: string[]): void {
+  for (const n of nodes) {
+    if (n.nodeId && !n.name) out.push(n.nodeId);
+    if (n.children.length > 0) collectUnresolvedNodeIds(n.children, out);
+  }
+}
+
+function hydrateNoRouteNodes(
+  nodes: readonly RouteTreeNode[],
+  resolved: Readonly<Record<string, StatsResolvedNodeMeta>>,
+  linkNames: Readonly<Record<string, { name?: string; deleted?: boolean } | undefined>>,
+  todayNames: Readonly<Record<string, { name: string; status: string } | undefined>>,
+): RouteTreeNode[] {
+  return nodes.map((tn) => {
+    const kids =
+      tn.children.length > 0 ? hydrateNoRouteNodes(tn.children, resolved, linkNames, todayNames) : tn.children;
+    if (!tn.nodeId || tn.name) {
+      return kids === tn.children ? tn : { ...tn, children: kids };
+    }
+    const meta = resolved[tn.nodeId];
+    if (meta) {
+      return {
+        ...tn,
+        name: meta.name,
+        kind: meta.deleted ? "gone" : meta.kind,
+        done: meta.done,
+        isTempTicket: meta.isTempTicket,
+        children: kids,
+      };
+    }
+    const td = todayNames[tn.nodeId];
+    if (td) {
+      return { ...tn, name: td.name, done: td.status === "done", children: kids };
+    }
+    const lk = linkNames[tn.nodeId];
+    if (lk?.name) {
+      return {
+        ...tn,
+        name: lk.name,
+        kind: lk.deleted ? "gone" : tn.kind,
+        children: kids,
+      };
+    }
+    return { ...tn, name: "臨時車票", children: kids };
+  });
+}
+
 function RouteTreeRows({
   nodes,
   depth,
   rec,
   desktop,
   dailyAvg,
+  catById,
   openNodes,
   onToggleNode,
 }: {
@@ -75,6 +141,7 @@ function RouteTreeRows({
   rec: number;
   desktop: boolean;
   dailyAvg: StatsDailyAvgInfo;
+  catById: Record<string, TimeCategoryRow>;
   openNodes: Record<string, boolean>;
   onToggleNode: (id: string) => void;
 }) {
@@ -88,7 +155,25 @@ function RouteTreeRows({
       {nodes.map((tn) => {
         const hasKids = tn.children.length > 0;
         const isOpen = !!openNodes[tn.id];
-        const canJump = tn.kind !== "gone";
+        const isNoRouteItem = tn.routeId === ROUTE_NOROUTE;
+        const canJump =
+          tn.kind !== "gone" &&
+          tn.kind !== "category" &&
+          (!isNoRouteItem || tn.nodeId !== null);
+        const displayName =
+          tn.kind === "category" && tn.categoryId
+            ? catById[tn.categoryId]?.name ?? tn.name
+            : tn.name;
+        const jumpLabel = isNoRouteItem
+          ? `前往定位「${displayName}」`
+          : tn.nodeId
+            ? `前往路線圖定位「${displayName}」`
+            : "打開所屬路線";
+        const jumpTitle = isNoRouteItem
+          ? "前往定位車票"
+          : tn.nodeId
+            ? "前往路線圖定位"
+            : "前往路線圖";
         return (
           <div key={tn.id} role="listitem" className="ns-tt-stats-rtree-item">
             <div
@@ -104,7 +189,7 @@ function RouteTreeRows({
                   type="button"
                   className="ns-tt-stats-exp"
                   aria-expanded={isOpen}
-                  aria-label={`${isOpen ? "收起" : "展開"}「${tn.name}」`}
+                  aria-label={`${isOpen ? "收起" : "展開"}「${displayName}」`}
                   onClick={() => onToggleNode(tn.id)}
                 >
                   <i>›</i>
@@ -119,13 +204,13 @@ function RouteTreeRows({
                   aria-expanded={isOpen}
                   onClick={() => onToggleNode(tn.id)}
                 >
-                  <TreeKindBadge node={tn} />
-                  <span>{tn.name}</span>
+                  <TreeKindBadge node={tn} catById={catById} />
+                  <span>{displayName}</span>
                 </button>
               ) : (
                 <span className="ns-tt-stats-rname is-static ns-tt-stats-rtname">
-                  <TreeKindBadge node={tn} />
-                  <span>{tn.name}</span>
+                  <TreeKindBadge node={tn} catById={catById} />
+                  <span>{displayName}</span>
                 </span>
               )}
               <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
@@ -145,8 +230,8 @@ function RouteTreeRows({
                 <button
                   type="button"
                   className="ns-iconbtn ns-tt-stats-rjump"
-                  aria-label={tn.nodeId ? `前往路線圖定位「${tn.name}」` : "打開所屬路線"}
-                  title={tn.nodeId ? "前往路線圖定位" : "前往路線圖"}
+                  aria-label={jumpLabel}
+                  title={jumpTitle}
                   onClick={() => void jumpFromStatsToRouteNode(tn.routeId, tn.nodeId, shell)}
                 >
                   <span aria-hidden="true">↗</span>
@@ -163,6 +248,7 @@ function RouteTreeRows({
                   rec={rec}
                   desktop={desktop}
                   dailyAvg={dailyAvg}
+                  catById={catById}
                   openNodes={openNodes}
                   onToggleNode={onToggleNode}
                 />
@@ -176,12 +262,16 @@ function RouteTreeRows({
 }
 
 export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) {
+  const catById = useCatById();
   const routeNames = useTimetableStatsStore((s) => s.routeNames);
   const sortBy = useTimetableStatsStore((s) => s.sortBy);
   const routes = useNodeStore((s) => s.routes);
+  const todayById = useNodeStore((s) => s.today.byId);
+  const linkInfo = useTimetableStore((s) => s.linkInfo);
   const rootRef = useRef<HTMLElement>(null);
   const [openRoutes, setOpenRoutes] = useState<Record<string, boolean>>({});
   const [openNodes, setOpenNodes] = useState<Record<string, boolean>>({});
+  const [resolvedNoRoute, setResolvedNoRoute] = useState<Record<string, StatsResolvedNodeMeta>>({});
   const [flashRouteId, setFlashRouteId] = useState<string | null>(null);
   const [focusTick, setFocusTick] = useState(0);
 
@@ -192,6 +282,30 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
   const denom = r.dailyAvg.elapsedDays;
 
   const sortedRoutes = useMemo(() => sortRouteShares(r.routes, sortBy), [r.routes, sortBy]);
+  const maxRouteMetric = useMemo(() => {
+    let m = 0;
+    for (const row of sortedRoutes) {
+      const v = sortBy === "count" ? row.count : row.ms;
+      if (v > m) m = v;
+    }
+    return m;
+  }, [sortedRoutes, sortBy]);
+
+  useEffect(() => {
+    const rawNoRoute = r.routeTrees[ROUTE_NOROUTE];
+    if (!rawNoRoute || rawNoRoute.length === 0) return;
+    const want: string[] = [];
+    collectUnresolvedNodeIds(rawNoRoute, want);
+    if (want.length === 0) return;
+    let alive = true;
+    void loadStatsNodesMeta(want).then((meta) => {
+      if (!alive || Object.keys(meta).length === 0) return;
+      setResolvedNoRoute((prev) => ({ ...prev, ...meta }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [r.routeTrees]);
 
   useEffect(() => {
     const onFocus = () => setFocusTick((n) => n + 1);
@@ -258,11 +372,34 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
             <RouteRoundel route={node} size={23} fallback="dot" gone={deleted && !node} />
           );
 
-          const rawTree = !special ? r.routeTrees[row.key] ?? [] : [];
-          const treeNodes = rawTree.length > 0 ? sortRouteTreeNodes(rawTree, sortBy) : [];
+          const rawTree = r.routeTrees[row.key] ?? [];
+          const hydratedTree =
+            row.key === ROUTE_NOROUTE && rawTree.length > 0
+              ? hydrateNoRouteNodes(rawTree, resolvedNoRoute, linkInfo, todayById)
+              : rawTree;
+          const treeNodes = hydratedTree.length > 0 ? sortRouteTreeNodes(hydratedTree, sortBy) : [];
           const hasTree = treeNodes.length > 0;
           const isOpen = !!openRoutes[row.key];
           const canJump = !special && !deleted;
+          const metricVal = sortBy === "count" ? row.count : row.ms;
+          const barRatio = maxRouteMetric > 0 ? Math.max(0, Math.min(1, metricVal / maxRouteMetric)) : 0;
+          const barColor =
+            !special && node?.color
+              ? node.color
+              : special
+                ? "color-mix(in srgb, var(--stamp-ink) 56%, transparent)"
+                : "var(--stamp-ink)";
+          const headInner = (
+            <>
+              <span className="ns-tt-stats-rlead">{lead}</span>
+              <span className="ns-tt-stats-rhead-main">
+                <span className="ns-tt-stats-rhead-title">{name}</span>
+                <span className="ns-tt-stats-rkbar rk-bar" aria-hidden="true">
+                  <i style={{ "--w": barRatio.toFixed(3), "--rk-c": barColor } as CSSProperties} />
+                </span>
+              </span>
+            </>
+          );
 
           return (
             <div
@@ -292,13 +429,11 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                     aria-expanded={isOpen}
                     onClick={() => toggleRoute(row.key)}
                   >
-                    <span className="ns-tt-stats-rlead">{lead}</span>
-                    <span>{name}</span>
+                    {headInner}
                   </button>
                 ) : (
                   <span className="ns-tt-stats-rname is-static ns-tt-stats-rhead-btn">
-                    <span className="ns-tt-stats-rlead">{lead}</span>
-                    <span>{name}</span>
+                    {headInner}
                   </span>
                 )}
                 <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
@@ -336,6 +471,7 @@ export function RouteList({ r, desktop }: { r: StatsResult; desktop: boolean }) 
                     rec={rec}
                     desktop={desktop}
                     dailyAvg={r.dailyAvg}
+                    catById={catById}
                     openNodes={openNodes}
                     onToggleNode={toggleNode}
                   />

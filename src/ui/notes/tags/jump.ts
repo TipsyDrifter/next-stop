@@ -60,7 +60,5 @@ export async function goNote(id: string): Promise<void> {
 
 export async function goDiary(id: string, day: string): Promise<void> {
   await notesFlush.fn?.();
-  const st = useNotesStore.getState();
-  st.openDiaryAt(day);
-  st.selectDiaryEntry(id);
+  await useNotesStore.getState().openDiaryAt(day, id);
 }

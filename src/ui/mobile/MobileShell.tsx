@@ -146,7 +146,6 @@ export default function MobileShell() {
         }
       />
       <SyncBanner shell="mobile" />
-      <SyncActivityStrip shell="mobile" />
       {/* 磨光① A2（契約 §2.2）：同桌機那列，同一個來源與文案；下一次成功載入自己清掉 */}
       {error && (
         <div className="m-error" role="alert">
@@ -156,6 +155,8 @@ export default function MobileShell() {
       {DEV_FLAGS.gallery ? <Suspense fallback={null}><Gallery /></Suspense> : <MobilePage tabKey={tabKey} />}
       <MoodStage background={!(tabKey === "today" && mobileSub === "today")} />
       <MobileTabBar />
+      {/* v1.47 D-1.47-1：零版面推擠（Zero-CLS）同步感知浮層紙條，fixed 定位於頂帶正下方，不佔 flex 高度 */}
+      <SyncActivityStrip shell="mobile" />
       {/* 手機殼班：完成卡浮在 tab bar 上方（D-主-73）；詳情全螢幕子頁蓋在整個殼上（D-主-75） */}
       <MobileCompleteCard />
       <MobileDetailHost />

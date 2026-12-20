@@ -62,6 +62,135 @@
 .ns-qa-chip.is-open { border-style: solid; border-color: var(--accent); color: var(--sel-fg); }
 .ns-qa-bang { font-family: var(--font-latin); font-weight: 600; font-size: var(--fs-xs); letter-spacing: -.04em; }
 .ns-qa-rd { flex: none; }
+/* 條件浮現的定期規則小籤（v1.48 D-1.47-4：僅有定期規則時才出現，不新增常駐鈕） */
+.ns-qa-repchip {
+  display: inline-flex; align-items: center;
+  height: var(--ctl-h-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-ctl);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-family: var(--font-body); font-size: var(--fs-sm); letter-spacing: .06em; line-height: 1; white-space: nowrap;
+  flex: none;
+}
+.ns-qa-repchip-main {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 100%; padding: 0 5px 0 7px;
+  border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit;
+  cursor: pointer;
+}
+.ns-qa-repchip-main .v { font-weight: 500; }
+.ns-qa-repchip-ico { font-size: 1.05em; line-height: 1; }
+.ns-qa-repchip-x {
+  display: inline-grid; place-items: center;
+  height: 100%; min-width: 20px; padding: 0 5px 0 3px;
+  border: 0; border-left: 1px dashed color-mix(in srgb, var(--accent) 32%, transparent);
+  background: transparent; color: inherit; font: inherit; line-height: 1;
+  opacity: .75; cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+.ns-qa-repchip-x:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ns-qa-repchip-main:focus-visible,
+.ns-qa-repchip-x:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* 乘車日挑選面板底部的預設收合「↻ 設為定期…」附屬列 */
+.ns-qa-repfoot { display: grid; gap: 7px; }
+.ns-qa-repfoot-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px;
+  border: 1px dashed var(--color-dash); border-radius: var(--radius-ctl); background: transparent;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .1em;
+  color: var(--color-ink-soft); cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+.ns-qa-repfoot-toggle:hover { border-color: var(--accent); color: var(--color-ink); background: var(--hover-bg); }
+.ns-qa-repfoot-toggle:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.ns-qa-repfoot-ico { font-size: 1.05em; line-height: 1; color: var(--sel-fg); }
+.ns-qa-repfoot-toggle .ns-qa-repfoot-ico { color: inherit; }
+.ns-qa-repfoot-chev { margin-left: auto; opacity: .65; }
+.ns-qa-repfoot-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.ns-qa-repfoot-title {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-xs); font-weight: 500; letter-spacing: .08em; color: var(--sel-fg);
+}
+.ns-qa-repfoot-acts { display: inline-flex; align-items: center; gap: 4px; }
+.ns-qa-repfoot-clear {
+  padding: 2px 6px; border: 0; border-radius: var(--radius-ctl); background: transparent;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .08em;
+  color: var(--color-ink-faint); cursor: pointer;
+}
+.ns-qa-repfoot-clear:hover { color: var(--color-ink); background: var(--hover-bg); }
+.ns-qa-repfoot-clear:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ns-qa-repfoot-done {
+  padding: 2px 8px; border: 1px solid var(--color-line); border-radius: var(--radius-ctl); background: transparent;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .08em;
+  color: var(--sel-fg); cursor: pointer;
+}
+.ns-qa-repfoot-done:hover { border-color: var(--accent); background: var(--sel-bg); }
+.ns-qa-repfoot-done:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ns-qa-repfoot-modes {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+}
+.ns-qa-repfoot-mode {
+  height: var(--ctl-h-sm); padding: 0 6px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-ctl); background: transparent;
+  font-family: var(--font-body); font-size: var(--fs-xs); letter-spacing: .08em;
+  color: var(--color-ink-soft); cursor: pointer; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+.ns-qa-repfoot-mode:hover { border-color: var(--accent); color: var(--color-ink); }
+.ns-qa-repfoot-mode.is-on { border-color: var(--accent); background: var(--sel-bg); color: var(--sel-fg); font-weight: 500; }
+.ns-qa-repfoot-mode:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ns-qa-repfoot-week {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+}
+.ns-qa-repfoot-dow {
+  width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center;
+  border: 1px solid var(--color-line); border-radius: 50%; background: transparent;
+  font-family: var(--font-body); font-size: var(--fs-xs); color: var(--color-ink-soft); cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft);
+}
+.ns-qa-repfoot-dow:hover { border-color: var(--accent); color: var(--color-ink); }
+.ns-qa-repfoot-dow.is-on { border-color: var(--accent); background: var(--sel-bg); color: var(--sel-fg); font-weight: 600; }
+.ns-qa-repfoot-dow:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ns-qa-repfoot-numrow {
+  display: flex; align-items: center; gap: 6px;
+  font-size: var(--fs-xs); letter-spacing: .06em; color: var(--color-ink-soft);
+}
+.ns-qa-repfoot-num {
+  width: 48px; height: var(--ctl-h-sm); padding: 0 6px; box-sizing: border-box; text-align: center;
+  border: 0; border-bottom: 1px solid var(--color-dash); border-radius: 0; background: transparent;
+  font-family: var(--font-latin); font-size: var(--fs-ui); font-variant-numeric: tabular-nums;
+  color: var(--color-ink); outline: none;
+}
+.ns-qa-repfoot-num:focus { border-bottom-color: var(--accent); }
+
+/* 手機端定期小籤與乘車日附屬列：觸控高度對齊 */
+[data-shell="mobile"] .ns-qa-mnew .ns-qa-repchip { height: 34px; font-size: var(--fs-sm); }
+[data-shell="mobile"] .ns-qa-mnew .ns-qa-repchip-main { padding: 0 7px 0 9px; }
+[data-shell="mobile"] .ns-qa-mnew .ns-qa-repchip-x { min-width: 28px; padding: 0 7px 0 5px; }
+.ns-qa-repfoot.is-mobile { gap: 10px; }
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-toggle {
+  min-height: 40px; padding: 0 12px; font-size: var(--fs-sm);
+  -webkit-tap-highlight-color: transparent;
+}
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-title,
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-clear,
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-done,
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-numrow { font-size: var(--fs-sm); }
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-clear,
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-done { min-height: 32px; padding: 0 10px; }
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-mode {
+  min-height: 38px; font-size: var(--fs-sm);
+  -webkit-tap-highlight-color: transparent;
+}
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-dow {
+  width: 36px; height: 36px; font-size: var(--fs-sm);
+  -webkit-tap-highlight-color: transparent;
+}
+.ns-qa-repfoot.is-mobile .ns-qa-repfoot-num { width: 56px; height: 36px; font-size: var(--fs-body); }
+
 /* 掛到路線時的「列車｜車票」小分段鈕 */
 .ns-qa-kind { display: inline-flex; }
 .ns-qa-kind .ns-seg { width: auto; }
@@ -271,6 +400,7 @@
 [data-shell="mobile"] .ns-qa-msub { font-size: var(--fs-xs); color: var(--color-ink-faint); }
 
 @media (prefers-reduced-motion: reduce) {
-  .ns-qa-chip, .ns-qa-launch, .ns-qa-donechip { transition: none; }
+  .ns-qa-chip, .ns-qa-launch, .ns-qa-donechip,
+  .ns-qa-repchip-x, .ns-qa-repfoot-toggle, .ns-qa-repfoot-mode, .ns-qa-repfoot-dow { transition: none; }
   .ns-qa-tok { animation: none; }
 }

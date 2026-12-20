@@ -15,7 +15,7 @@
  * 不然 z 序（sheet 45／dialog 47）與返回鍵的先後會跟呼叫端以為的不同。
  * UI 丙-7 T5：呼叫端全數補上 backId，舊殼（`.ns-mdatepick-veil > .ns-mdatepick`、自管 Esc）與它的 css 一起刪掉，backId 改成必填。
  */
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { formatDateRangeBadge } from "../../domain/dateRange";
 import { MSheet } from "./MSheet";
 import { Segmented } from "./Segmented";
@@ -72,6 +72,8 @@ export interface MobileDatePickerProps {
   onClear?(): void;
   /** 清除鈕的字（預設「清除」；票卡 ⋯ 的日期面板＝「清除乘車日」） */
   clearLabel?: string;
+  /** 選填底部附屬區插槽（例如建票列乘車日面板的「↻ 設為定期…」折疊列；不傳時對其他呼叫端零影響） */
+  footer?: ReactNode;
 }
 
 export function MobileDatePicker({
@@ -95,6 +97,7 @@ export function MobileDatePicker({
   backKind = "sheet",
   onClear,
   clearLabel = "清除",
+  footer,
 }: MobileDatePickerProps) {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const weekStart = useUiStore((s) => s.weekStart);
@@ -103,6 +106,13 @@ export function MobileDatePicker({
   const [mode, setMode] = useState<"single" | "range">(() => (allowRange && hasRangeVal && !isMultiDay ? "range" : "single"));
   const [pickingEnd, setPickingEnd] = useState(false);
   const [draftStart, setDraftStart] = useState<string | null>(null);
+  useEffect(() => {
+    if (!allowRange) {
+      setMode("single");
+      setPickingEnd(false);
+      setDraftStart(null);
+    }
+  }, [allowRange]);
   const effRangeQuick = allowRange
     ? (rangeQuick ?? dateRangeQuickSet(effToday, weekStart)).filter(
         (rq) => (!min || rq.to >= min) && (!max || rq.from <= max),
@@ -302,6 +312,7 @@ export function MobileDatePicker({
           </div>
         )}
         {grid}
+        {footer && <div className="ns-mdatepick-extra">{footer}</div>}
       </div>
     </MSheet>
   );

@@ -18,7 +18,7 @@ import { useUiStore } from "../../store/uiStore";
 import { todayKey } from "../../lib/date";
 import { monthOf, type EntryRow } from "../../domain/ticket";
 import { dayStep, isFilterActive, isInMonthFilterActive, statsCrumbs } from "../../domain/ticketView";
-import { defaultFocusDay, useCalFocus } from "./view/TicketCalendar";
+import { defaultFocusDay, openNewForCalendarDay, pickCalendarDay, useCalFocus } from "./view/TicketCalendar";
 import { switchView } from "./view/ViewSwitch";
 import { focusTicketSearch } from "./view/SearchBar";
 
@@ -83,9 +83,11 @@ export function useTicketKeyboard(ref: RefObject<HTMLElement | null>): void {
       switch (hit.id) {
         case "ticket.new":
           if (s.view === "calendar") {
-            // 月曆：新票日期預填焦點格（§5.4）
-            const d = useCalFocus.getState().day;
-            s.openNew(d ? { dayKey: d } : undefined);
+            // 月曆：新票日期預填目前開啟的一日側板日期或焦點格（並帶入篩選帳戶）
+            const cal = useCalFocus.getState();
+            const d = cal.openDay ?? cal.day ?? defaultFocusDay(s.month, todayKey(useUiStore.getState().dayStartHour), s.monthStartDay);
+            openNewForCalendarDay(d);
+            focusPanelAmount(el);
           } else s.openNew();
           break;
         /* ── 第②階段（②契約 §5.4） ── */
@@ -132,8 +134,8 @@ export function useTicketKeyboard(ref: RefObject<HTMLElement | null>): void {
         case "ticket.open":
           if (inPanel || onButton) return; // 聚焦中的按鈕自己被按（統計的條、月曆格）
           if (s.view === "calendar") {
-            const d = useCalFocus.getState().day;
-            if (d) void s.jumpToDay(d);
+            const d = useCalFocus.getState().day ?? defaultFocusDay(s.month, todayKey(useUiStore.getState().dayStartHour), s.monthStartDay);
+            if (d) void pickCalendarDay(d);
             break;
           }
           if (s.view !== "list") return;
@@ -167,20 +169,48 @@ export function useTicketKeyboard(ref: RefObject<HTMLElement | null>): void {
           // 小浮層（篩選 chips／詳情板的 .ns-tk-pop、日期）自己收：本監聽掛在頁根的原生事件，比 React 的 stopPropagation 早到
           if (target?.closest(".ns-tk-pop, .ns-datepick")) return;
           if (s.searchOpen && s.panel.kind !== "none" && s.view === "list") {
-            s.requestEscape();
-            list?.focus({ preventScroll: true });
+            s.requestEscape(() => {
+              (list ?? el).focus({ preventScroll: true });
+            });
             break;
           }
           if (s.searchOpen) {
             s.closeSearch();
             break;
           }
-          if (s.view === "accounts" && s.panel.kind === "account") {
-            // 帳戶頁開著帳戶側板：Esc 先收側板（焦點回剛才那張卡；卡不在了才回頁根），再一次才回清單
-            const id = s.panel.id;
-            s.requestEscape();
-            const card = el.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(id)}"] .ns-tk-ac-card`);
-            (card ?? el).focus({ preventScroll: true });
+          if (s.view !== "list" && s.panel.kind !== "none") {
+            // 月曆／統計／帳戶視圖開著右側 TicketPanel（單筆 entry、帳戶 account 或新票 new）：
+            // Esc 優先走 requestEscape 收起側板並歸還焦點，絕不繞過確認窗或直接踢回清單頁
+            const curView = s.view;
+            const prevPanel = s.panel;
+            s.requestEscape(() => {
+              if (curView === "calendar") {
+                el.focus({ preventScroll: true });
+                setTimeout(() => {
+                  const od = useCalFocus.getState().openDay;
+                  if (od !== null) {
+                    (el.querySelector<HTMLElement>(".ns-tk-panel.is-day-panel") ?? el).focus({ preventScroll: true });
+                  } else {
+                    const fd = useCalFocus.getState().day;
+                    const cell = fd ? el.querySelector<HTMLElement>(`.ns-tk-cal-grid [data-day="${fd}"] .ns-daycell-hit`) : null;
+                    (cell ?? el).focus({ preventScroll: true });
+                  }
+                }, 0);
+              } else if (curView === "accounts" && prevPanel.kind === "account") {
+                const card = el.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(prevPanel.id)}"] .ns-tk-ac-card`);
+                (card ?? el).focus({ preventScroll: true });
+              } else {
+                el.focus({ preventScroll: true });
+              }
+            });
+            break;
+          }
+          if (s.view === "calendar" && useCalFocus.getState().openDay !== null) {
+            // 月曆開著一日帳目側板：Esc 收起側板、留在月曆，焦點還給該日格
+            const closingDay = useCalFocus.getState().openDay;
+            useCalFocus.getState().closeOpenDay();
+            const cell = closingDay ? el.querySelector<HTMLElement>(`.ns-tk-cal-grid [data-day="${closingDay}"] .ns-daycell-hit`) : null;
+            (cell ?? el).focus({ preventScroll: true });
             break;
           }
           if (s.view === "stats" && s.statsRoot !== null) {
@@ -201,8 +231,9 @@ export function useTicketKeyboard(ref: RefObject<HTMLElement | null>): void {
             }
             return;
           }
-          s.requestEscape();
-          list?.focus({ preventScroll: true });
+          s.requestEscape(() => {
+            (list ?? el).focus({ preventScroll: true });
+          });
           break;
         default:
           return;

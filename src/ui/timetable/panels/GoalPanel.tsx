@@ -32,7 +32,7 @@ import { catColor, goalPeriodText, md, scopeText } from "../stats/format";
 import { Actions, Row, Sub, type PanelProps } from "./controls";
 import { Segmented } from "../../common/Segmented";
 import { DateChip } from "../../common/DateChip";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { TT_TAG_GOAL } from "../../../domain/timetableTags";
 import { useTagStore } from "../../../store/tagStore";
 import { EntityTagField } from "../../common/EntityTagField"; // 不經 ui/notes/desktop.ts（barrel 跟 lines/mounts 成圈；偏差記錄 10-20）
@@ -485,7 +485,7 @@ export function GoalPanel({ onDone }: PanelProps) {
         />
       </Row>
       <Row k={T.fHours} top>
-        <DurationPicker
+        <DurationField
           mode="goal"
           goalPeriod={f.kind === "repeat" ? f.rep : f.kind}
           value={f.h * 60 + f.m}

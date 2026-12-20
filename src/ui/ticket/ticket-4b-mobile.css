@@ -155,3 +155,431 @@
   font-family: var(--font-display); font-weight: 600; color: var(--color-ink-soft); font-variant-numeric: tabular-nums;
 }
 [data-shell="mobile"] .ns-tk-mst-meta .sub { font-size: var(--fs-micro); color: var(--color-ink-faint); }
+
+
+/* ═══ 六、《回饋專卷二》4B-1 / 4B-2 / 4B-3（D-1.47-7）手機端樣式 ═══ */
+
+/* ── 6.1 手機帳戶分頁卡：新走勢圖與對帳列對位 ── */
+[data-shell="mobile"] .ns-tk-mac-card {
+  grid-template-columns: minmax(0, 1fr) 126px;
+}
+[data-shell="mobile"] .ns-tk-mac-card .sp-wrap {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  min-width: 0;
+}
+[data-shell="mobile"] .ns-tk-mac-card .io {
+  grid-column: 1 / 3;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--color-line);
+}
+[data-shell="mobile"] .ns-tk-mac-card .io .ns-tk-ac-stmtstrip {
+  margin-top: 0;
+}
+
+/* ── 6.2 手機統計：雙視角切換、頂部讀數列、SVG Y 軸刻度、統一 6px 比例條與手風琴抽屜 ── */
+[data-shell="mobile"] .ns-tk-mst-lens {
+  width: 100%;
+  display: flex;
+}
+[data-shell="mobile"] .ns-tk-mst-lens > [role="radio"] {
+  flex: 1 1 0;
+}
+
+[data-shell="mobile"] .ns-tk-mst-trendwrap {
+  display: grid;
+  gap: 6px;
+}
+[data-shell="mobile"] .ns-tk-mst-tdet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 65%, transparent);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-lbl {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-jump {
+  min-height: 28px;
+  padding: 0 4px;
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--color-ink-soft);
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums em {
+  font-style: normal;
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums b {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums .is-inc b { color: var(--color-gold-ink); }
+[data-shell="mobile"] .ns-tk-mst-tdet .td-nums .is-net b { font-weight: 700; }
+
+[data-shell="mobile"] .ns-tk-mst-trend .tr-grid {
+  stroke: var(--color-line);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+[data-shell="mobile"] .ns-tk-mst-trend .tr-grid.is-base {
+  stroke: var(--color-dash);
+  stroke-dasharray: none;
+}
+[data-shell="mobile"] .ns-tk-mst-trend .tr-y {
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  fill: var(--color-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .ns-tk-mst-trend .g.is-sel:not(.is-cur) .hit {
+  fill: var(--hover-bg);
+}
+[data-shell="mobile"] .ns-tk-mst-trend .exp {
+  fill: color-mix(in srgb, var(--stamp-ink) 72%, transparent);
+}
+[data-shell="mobile"] .ns-tk-mst-trend .inc {
+  fill: var(--arc);
+}
+[data-shell="mobile"] .ns-tk-mst-trend .g.is-cur .exp,
+[data-shell="mobile"] .ns-tk-mst-trend .g.is-sel .exp {
+  fill: var(--stamp-ink);
+}
+[data-shell="mobile"] .ns-tk-mst-trend .g.is-cur .inc,
+[data-shell="mobile"] .ns-tk-mst-trend .g.is-sel .inc {
+  fill: var(--color-gold-ink);
+}
+
+/* 4B-3 手機橫向占比比例條大一統：一律 6px 高、--radius-ctl (2px)、底軌 ink 8% */
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows .bar,
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows .row.is-child .bar {
+  height: 6px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows .bar i,
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows .row.is-child .bar i {
+  border-radius: var(--radius-ctl);
+  background: var(--stamp-ink);
+}
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows .row.is-child .bar i {
+  background: color-mix(in srgb, var(--stamp-ink) 65%, transparent);
+}
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows.is-income .row .bar i {
+  background: var(--arc);
+}
+[data-shell="mobile"] .ns-tk-mstats .ns-tk-mst-rows.is-income .row.is-child .bar i {
+  background: color-mix(in srgb, var(--arc) 68%, transparent);
+}
+
+/* 4B-2 手機分類「進入 ›」獨立次動作鈕（壓過 .row > button 的 grid 規則） */
+[data-shell="mobile"] .ns-tk-mst-rows .row.has-enter {
+  position: relative;
+}
+[data-shell="mobile"] .ns-tk-mst-rows .row.has-enter > button.hit {
+  padding-right: 54px;
+}
+[data-shell="mobile"] .ns-tk-mst-rows .row.has-enter > button.ns-tk-mst-enterbtn {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: auto;
+  min-height: 40px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  border-bottom: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--accent);
+}
+[data-shell="mobile"] .ns-tk-mst-rows .row.has-enter > button.ns-tk-mst-enterbtn:active {
+  background: var(--hover-bg);
+}
+
+[data-shell="mobile"] .ns-tk-mst-rtdetail.is-child-detail {
+  padding-left: 28px;
+  background: color-mix(in srgb, var(--color-paper-used) 30%, transparent);
+}
+[data-shell="mobile"] .ns-tk-mst-rtitem .amt.is-inc {
+  color: var(--color-gold-ink);
+}
+[data-shell="mobile"] .ns-tk-mst-rtitem .nt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+[data-shell="mobile"] .ns-tk-mst-rtitem .nt-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mst-rtfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+}
+[data-shell="mobile"] .ns-tk-mst-rtfoot .ns-btn {
+  min-height: var(--ctl-h);
+}
+[data-shell="mobile"] .ns-tk-mst-rtfoot .ns-tk-mst-booklink {
+  margin-left: auto;
+}
+[data-shell="mobile"] .ns-tk-mst-drempty {
+  margin: 0;
+  padding: 8px 4px;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+
+/* ── 6.3 手機「資產與淨值變化」視角 (.ns-tk-mnw-*) ── */
+[data-shell="mobile"] .ns-tk-mnw-over {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 8px;
+}
+[data-shell="mobile"] .ns-tk-mnw-over .num:nth-child(3) {
+  border-left: 0;
+}
+[data-shell="mobile"] .ns-tk-mst-legend .sw.nw-net {
+  width: 10px;
+  height: 2.5px;
+  border-radius: var(--radius-ctl);
+  background: var(--accent);
+}
+[data-shell="mobile"] .ns-tk-mst-legend .sw.nw-asset {
+  margin-left: 6px;
+  width: 10px;
+  height: 2px;
+  border-radius: var(--radius-ctl);
+  background: var(--arc);
+}
+[data-shell="mobile"] .ns-tk-mst-legend .sw.nw-lia {
+  margin-left: 6px;
+  width: 10px;
+  height: 2px;
+  border-radius: var(--radius-ctl);
+  background: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-area {
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  pointer-events: none;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-line.is-net {
+  stroke: var(--accent);
+  stroke-width: 1.9;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-line.is-net.is-masked {
+  stroke: var(--color-ink-faint);
+  stroke-dasharray: 4 3;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-line.is-asset {
+  stroke: var(--arc);
+  stroke-width: 1.3;
+  stroke-dasharray: 4 3;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-line.is-lia {
+  stroke: var(--color-ink-faint);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 3;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-guide {
+  stroke: var(--color-dash);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  pointer-events: none;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-dot {
+  fill: var(--color-paper-high);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-dot.is-cur,
+[data-shell="mobile"] .ns-tk-mnw-svg .nw-dot.is-sel {
+  fill: var(--accent);
+  stroke: var(--color-paper-high);
+}
+
+[data-shell="mobile"] .ns-tk-mnw-sub {
+  font-size: var(--fs-micro);
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-groups {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--color-line);
+  padding-top: 6px;
+}
+[data-shell="mobile"] .ns-tk-mnw-grphd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-micro);
+  letter-spacing: .18em;
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-grphd .lia {
+  margin-left: 6px;
+  font-style: normal;
+  padding: 0 4px;
+  border: 1px solid var(--color-line);
+}
+[data-shell="mobile"] .ns-tk-mnw-grphd .s {
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  letter-spacing: .02em;
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .ns-tk-mnw-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+[data-shell="mobile"] .ns-tk-mnw-item {
+  border-bottom: 1px dashed var(--color-line);
+}
+[data-shell="mobile"] .ns-tk-mnw-item:last-child {
+  border-bottom: 0;
+}
+[data-shell="mobile"] .ns-tk-mnw-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-shell="mobile"] .ns-tk-mnw-row:active:not([disabled]) {
+  background: var(--hover-bg);
+}
+[data-shell="mobile"] .ns-tk-mnw-item.is-open > .ns-tk-mnw-row {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .r1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+[data-shell="mobile"] .ns-tk-mnw-row .c {
+  width: 12px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .c svg { transition: transform var(--dur) var(--ease); }
+[data-shell="mobile"] .ns-tk-mnw-item.is-open .ns-tk-mnw-row .c svg { transform: rotate(90deg); }
+[data-shell="mobile"] .ns-tk-mnw-row .nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-ui);
+  font-weight: 500;
+}
+[data-shell="mobile"] .ns-tk-mnw-row .cur {
+  margin-left: 4px;
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .bal-pair {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mnw-row .open {
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .arr {
+  font-size: var(--fs-micro);
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .close {
+  font-family: var(--font-display);
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .r2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding-left: 18px;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .r2 .flow {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mnw-row .r2 .flow.is-in {
+  color: var(--color-gold-ink);
+}
+[data-shell="mobile"] .ns-tk-mnw-row .r2 .delta {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 5%, transparent);
+  font-family: var(--font-display);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+}
+[data-shell="mobile"] .ns-tk-mnw-item > .ns-tk-mst-drawer {
+  padding: var(--sp-1) var(--sp-2) var(--sp-2) 18px;
+  background: color-mix(in srgb, var(--color-paper-used) 45%, transparent);
+}

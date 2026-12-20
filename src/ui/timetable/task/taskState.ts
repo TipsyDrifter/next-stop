@@ -19,11 +19,16 @@ export const TODAY_DEPART_HOTKEY = "timetable.today.depart";
 
 export function isTaskSettled(ns: NodeState, nodeId: string): boolean {
   const row = ns.today.byId[nodeId];
-  if (row) return row.occurrence !== null || row.status === "done";
   const node = ns.tree.byId[nodeId] ?? ns.calendar.nodes[nodeId];
+  const routeId = row?.route_id ?? node?.route_id ?? null;
+  if (routeId && ns.routes.some((r) => r.id === routeId && r.arrived_on !== null)) {
+    return true;
+  }
+  if (row) return row.occurrence !== null || row.status === "done" || row.status === "paused";
   if (!node) return false;
+  if (node.status === "paused" || node.status === "done") return true;
   if (parseRule(node.repeat_rule)) return ns.currentOccurrences[nodeId] !== undefined;
-  return node.status === "done";
+  return false;
 }
 
 /** 時間列的時長：取整後是 0 分 ⇒「—」；其餘 `45m`／`2h`／`1h20m`（＝fmtDur，分鐘四捨五入） */

@@ -479,11 +479,7 @@
   .ns-notes-entry.is-sel::before {
     left: -12px;
   }
-  .ns-notes-iticket .ns-notes-destrow,
-  .ns-notes-iticket .ns-notes-pop {
-    margin-left: 16px;
-  }
-  .ns-notes-iticket .ns-notes-dest .ns-notes-pop.float {
+  .ns-notes-iitem > .ns-notes-pop.float {
     left: 16px;
   }
   .ns-notes-body:has(.ns-notes-fpcol) {

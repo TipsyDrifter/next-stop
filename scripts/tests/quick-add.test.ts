@@ -7,6 +7,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { parseQuickAdd, stripTokens, type QuickAddCtx } from "../../src/domain/quickAdd.ts";
+import { parseRule, serializeRule } from "../../src/domain/repeat.ts";
 
 const ctx: QuickAddCtx = {
   today: "2026-11-02",
@@ -382,9 +383,205 @@ describe("組合句", () => {
   });
   test("沒寫的欄位不出現", () => {
     const p = parseQuickAdd("買牛奶", ctx);
-    for (const k of ["scheduledOn", "scheduledTime", "estimateMin", "dueOn", "priority", "dest"] as const) {
+    for (const k of ["scheduledOn", "scheduledTime", "estimateMin", "dueOn", "priority", "dest", "repeatRule"] as const) {
       assert.equal(k in p, false, k);
     }
+  });
+});
+
+describe("定期重複語法（v1.48 D-1.47-4）", () => {
+  test("每日／每 N 天", () => {
+    for (const [text, interval] of [
+      ["喝水 每天", 1],
+      ["喝水 每日", 1],
+      ["換毛巾 每2天", 2],
+      ["澆花 每3天", 3],
+      ["澆花 每3日", 3],
+      ["換毛巾 每２天", 2],
+    ] as const) {
+      const p = parseQuickAdd(text, ctx);
+      assert.equal(p.name, text.split(" ")[0], text);
+      assert.equal(p.scheduledOn, "2026-11-02", text);
+      assert.deepEqual(p.repeatRule, {
+        v: 1,
+        mode: "fixed",
+        freq: "daily",
+        interval,
+        byweekday: null,
+        bymonthday: null,
+        start: "2026-11-02",
+        until: null,
+        count: null,
+      });
+      assert.deepEqual(p.tokens.map((t) => t.kind), ["repeat"]);
+      assert.ok(parseRule(serializeRule(p.repeatRule!)) !== null);
+    }
+  });
+
+  test("每週指定星期、平日、每週末與首班自動對齊", () => {
+    // 基準日 2026-11-02（週一）
+    const pTueFri = parseQuickAdd("倒垃圾 每週二五", ctx);
+    assert.equal(pTueFri.name, "倒垃圾");
+    assert.equal(pTueFri.scheduledOn, "2026-11-03"); // 對齊明天週二
+    assert.equal(pTueFri.repeatRule?.mode, "fixed");
+    assert.equal(pTueFri.repeatRule?.mode === "fixed" ? pTueFri.repeatRule.freq : null, "weekly");
+    assert.deepEqual(pTueFri.repeatRule?.mode === "fixed" ? pTueFri.repeatRule.byweekday : null, [2, 5]);
+    assert.equal(pTueFri.repeatRule?.start, "2026-11-03");
+
+    const pMonWedFri = parseQuickAdd("重訓 每週一三五", ctx);
+    assert.equal(pMonWedFri.scheduledOn, "2026-11-02"); // 今天就是週一
+    assert.deepEqual(pMonWedFri.repeatRule?.mode === "fixed" ? pMonWedFri.repeatRule.byweekday : null, [1, 3, 5]);
+
+    const pSep = parseQuickAdd("上課 每週二、五", ctx);
+    assert.deepEqual(pSep.repeatRule?.mode === "fixed" ? pSep.repeatRule.byweekday : null, [2, 5]);
+
+    const pSatSun = parseQuickAdd("打掃 每週六日", ctx);
+    assert.equal(pSatSun.scheduledOn, "2026-11-07"); // 週六
+    assert.deepEqual(pSatSun.repeatRule?.mode === "fixed" ? pSatSun.repeatRule.byweekday : null, [0, 6]);
+
+    const pWeekdays = parseQuickAdd("背單字 平日", ctx);
+    assert.equal(pWeekdays.scheduledOn, "2026-11-02");
+    assert.deepEqual(pWeekdays.repeatRule?.mode === "fixed" ? pWeekdays.repeatRule.byweekday : null, [1, 2, 3, 4, 5]);
+
+    const pEveryWeekday = parseQuickAdd("晨跑 每個平日", ctx);
+    assert.deepEqual(pEveryWeekday.repeatRule?.mode === "fixed" ? pEveryWeekday.repeatRule.byweekday : null, [1, 2, 3, 4, 5]);
+
+    const pWeekend = parseQuickAdd("整理房間 每週末", ctx);
+    assert.equal(pWeekend.scheduledOn, "2026-11-07");
+    assert.deepEqual(pWeekend.repeatRule?.mode === "fixed" ? pWeekend.repeatRule.byweekday : null, [0, 6]);
+
+    // 未寫星期：依今日或明確指定乘車日／基準日
+    const pBare = parseQuickAdd("週報 每週", ctx);
+    assert.equal(pBare.scheduledOn, "2026-11-02");
+    assert.deepEqual(pBare.repeatRule?.mode === "fixed" ? pBare.repeatRule.byweekday : null, [1]);
+
+    const pWithDate = parseQuickAdd("週報 11/05 每周", ctx);
+    assert.equal(pWithDate.scheduledOn, "2026-11-05"); // 週四
+    assert.deepEqual(pWithDate.repeatRule?.mode === "fixed" ? pWithDate.repeatRule.byweekday : null, [4]);
+
+    const pWithAnchor = parseQuickAdd("週報 每週", { ...ctx, repeatAnchor: "2026-11-04" });
+    assert.equal(pWithAnchor.scheduledOn, "2026-11-04"); // 週三
+    assert.deepEqual(pWithAnchor.repeatRule?.mode === "fixed" ? pWithAnchor.repeatRule.byweekday : null, [3]);
+
+    // 每 2 週三：即使今天週四（11/05），首班仍對齊下週三（11/11）
+    const pBiweekly = parseQuickAdd("例會 每2週三", { ...ctx, today: "2026-11-05" });
+    assert.equal(pBiweekly.scheduledOn, "2026-11-11");
+    assert.equal(pBiweekly.repeatRule?.mode === "fixed" ? pBiweekly.repeatRule.interval : null, 2);
+    assert.deepEqual(pBiweekly.repeatRule?.mode === "fixed" ? pBiweekly.repeatRule.byweekday : null, [3]);
+    assert.equal(pBiweekly.repeatRule?.start, "2026-11-11");
+  });
+
+  test("每月／每月幾號／每 N 個月幾號", () => {
+    const p5 = parseQuickAdd("繳房租 每月5號", ctx);
+    assert.equal(p5.name, "繳房租");
+    assert.equal(p5.scheduledOn, "2026-11-05");
+    assert.equal(p5.repeatRule?.mode === "fixed" ? p5.repeatRule.freq : null, "monthly");
+    assert.deepEqual(p5.repeatRule?.mode === "fixed" ? p5.repeatRule.bymonthday : null, [5]);
+
+    const p15 = parseQuickAdd("對帳 每月15日", ctx);
+    assert.equal(p15.scheduledOn, "2026-11-15");
+    assert.deepEqual(p15.repeatRule?.mode === "fixed" ? p15.repeatRule.bymonthday : null, [15]);
+
+    // 1 號已過（今天 11/02）→ 對齊下個月 12/01
+    const p2m1 = parseQuickAdd("水電費 每2個月1號", ctx);
+    assert.equal(p2m1.scheduledOn, "2026-12-01");
+    assert.equal(p2m1.repeatRule?.mode === "fixed" ? p2m1.repeatRule.interval : null, 2);
+    assert.deepEqual(p2m1.repeatRule?.mode === "fixed" ? p2m1.repeatRule.bymonthday : null, [1]);
+
+    // 未寫幾號：跟乘車日或今日
+    const pBare = parseQuickAdd("檢視預算 每月", ctx);
+    assert.equal(pBare.scheduledOn, "2026-11-02");
+    assert.deepEqual(pBare.repeatRule?.mode === "fixed" ? pBare.repeatRule.bymonthday : null, [2]);
+
+    const pWithDate = parseQuickAdd("檢視預算 每月 11/20", ctx);
+    assert.equal(pWithDate.scheduledOn, "2026-11-20");
+    assert.deepEqual(pWithDate.repeatRule?.mode === "fixed" ? pWithDate.repeatRule.bymonthday : null, [20]);
+  });
+
+  test("完成後間隔：完成後3天／完成後1週／完成後7天", () => {
+    const p3 = parseQuickAdd("換濾心 完成後3天", ctx);
+    assert.equal(p3.name, "換濾心");
+    assert.equal(p3.scheduledOn, "2026-11-02");
+    assert.deepEqual(p3.repeatRule, {
+      v: 1,
+      mode: "after",
+      days: 3,
+      start: "2026-11-02",
+      until: null,
+      count: null,
+    });
+    assert.ok(parseRule(serializeRule(p3.repeatRule!)) !== null);
+
+    const p1w = parseQuickAdd("剪指甲 完成後1週", ctx);
+    assert.equal(p1w.repeatRule?.mode, "after");
+    assert.equal(p1w.repeatRule?.mode === "after" ? p1w.repeatRule.days : null, 7);
+
+    const p7 = parseQuickAdd("洗床單 完成後7天 明天", ctx);
+    assert.equal(p7.scheduledOn, "2026-11-03");
+    assert.equal(p7.repeatRule?.start, "2026-11-03");
+    assert.equal(p7.repeatRule?.mode === "after" ? p7.repeatRule.days : null, 7);
+  });
+
+  test("防誤吃一般標題連字與非法數字", () => {
+    for (const t of [
+      "每天進步一點",
+      "我每天跑步",
+      "每週會議記錄",
+      "平日午餐約會",
+      "每月帳單檢視",
+      "完成後檢查一下",
+      "x 每0天",
+      "x 每400天",
+      "x 每0週",
+      "x 每53週",
+      "x 每月0號",
+      "x 每月32號",
+      "x 每0個月",
+      "x 每13個月",
+      "x 每2月1日",
+      "x 完成後0天",
+      "x 完成後400天",
+    ]) {
+      const p = parseQuickAdd(t, ctx);
+      assert.equal(p.repeatRule, undefined, t);
+      assert.equal(p.name, t, t);
+      assert.deepEqual(p.tokens, [], t);
+    }
+    // #每天 是荷札，不是定期規則
+    const tagP = parseQuickAdd("日記 #每天", ctx);
+    assert.equal(tagP.repeatRule, undefined);
+    assert.deepEqual(tagP.tags, [{ name: "每天", key: "每天" }]);
+  });
+
+  test("定期券收斂期間訖日、多段覆寫與全語法混打", () => {
+    const pRange = parseQuickAdd("看書 11/05~11/08 每天", ctx);
+    assert.equal(pRange.scheduledOn, "2026-11-05");
+    assert.equal(pRange.scheduledEnd, undefined);
+    assert.equal(pRange.repeatRule?.start, "2026-11-05");
+
+    const pDup = parseQuickAdd("喝水 每天 每週二", ctx);
+    assert.equal(pDup.name, "喝水");
+    assert.equal(pDup.tokens.filter((t) => t.kind === "repeat").length, 2);
+    assert.equal(pDup.repeatRule?.mode === "fixed" ? pDup.repeatRule.freq : null, "weekly");
+
+    const combo = "倒垃圾 每週二五 20:00 30分 !高 #家務 @生活";
+    const p = parseQuickAdd(combo, ctx);
+    assert.equal(p.name, "倒垃圾");
+    assert.equal(p.scheduledOn, "2026-11-03");
+    assert.equal(p.scheduledTime, "20:00");
+    assert.equal(p.estimateMin, 30);
+    assert.equal(p.priority, "high");
+    assert.deepEqual(p.tags, [{ name: "家務", key: "家務" }]);
+    assert.deepEqual(p.dest, { routeId: "r1", nodeId: null });
+    assert.deepEqual(p.repeatRule?.mode === "fixed" ? p.repeatRule.byweekday : null, [2, 5]);
+    assert.deepEqual(p.tokens.map((t) => t.kind), ["repeat", "time", "length", "priority", "tag", "dest"]);
+    for (const tok of p.tokens) assert.equal(combo.slice(tok.start, tok.end), tok.raw);
+  });
+
+  test("stripTokens 支援 repeat 且不誤傷其他片段", () => {
+    assert.equal(stripTokens("倒垃圾 明天 每週二五 20:00", "repeat", ctx), "倒垃圾 明天 20:00");
+    assert.equal(stripTokens("倒垃圾 明天 每週二五 20:00", "date", ctx), "倒垃圾 每週二五 20:00");
+    assert.equal(stripTokens("每天 喝水 每週二", "repeat", ctx), "喝水");
   });
 });
 

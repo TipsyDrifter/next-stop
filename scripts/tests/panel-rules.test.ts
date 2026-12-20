@@ -428,3 +428,84 @@ test("v1.40 D-1.40-1 / D-1.40-2 雙端結構契約：唯讀角標、廢除分裂
   assert.ok(!outlineSrc.includes("function addMenuItems"), "Outline 內頁已移除跨路線 addMenuItems");
   assert.ok(!outlineSrc.includes("新增路線到「"), "Outline 內頁新增選單不再出現『新增路線到…』");
 });
+
+test("v1.48 D-1.47-3（2A-3）：parentProgressViewOf 僅有子項之列車／車廂顯示彙總進度，無子項一律回 null", () => {
+  assert.equal(P.parentProgressViewOf("train", 0, 0, false), null);
+  assert.equal(P.parentProgressViewOf("car", 0, 0, true), null);
+  assert.equal(P.parentProgressViewOf("ticket", 0, 0, false), null);
+  assert.equal(P.parentProgressViewOf("ticket", 3, 1, true), null);
+  assert.equal(P.parentProgressViewOf("branch", 4, 2, true), null);
+  assert.equal(P.parentProgressViewOf("station", 2, 1, false), null);
+
+  assert.deepEqual(P.parentProgressViewOf("train", 3, 2, true), {
+    carsWord: "車票",
+    doneCount: 2,
+    total: 3,
+    percent: 67,
+  });
+  assert.deepEqual(P.parentProgressViewOf("car", 4, 1, false), {
+    carsWord: "子項",
+    doneCount: 1,
+    total: 4,
+    percent: 25,
+  });
+});
+
+test("v1.48 D-1.47-3（2A-1 / 2A-2 / 2A-3）雙端結構契約：拆幽靈按鈕牆、⋯ 選單去詳情與入座且 ≤6 項、移除手動百分比進度", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const readClean = (rel: string) => stripComments(readFileSync(path.join(root, rel), "utf8"));
+
+  const todayRowSrc = readClean("src/ui/today/TodayRow.tsx");
+  const outlineRowSrc = readClean("src/ui/outline/OutlineRow.tsx");
+  const dayRowSrc = readClean("src/ui/calendar/DayRow.tsx");
+  const todayCtrlSrc = readClean("src/ui/today/useTodayController.ts");
+  const outlineCtrlSrc = readClean("src/ui/outline/useOutlineController.ts");
+  const schedActSrc = readClean("src/ui/schedule/scheduleActions.ts");
+  const boardMenuSrc = readClean("src/ui/board/boardMenu.ts");
+  const mobileSheetSrc = readClean("src/ui/mobile/MobileTicketSheet.tsx");
+  const taskFieldsSrc = readClean("src/ui/panel/TaskFields.tsx");
+  const mobileStateSrc = readClean("src/ui/mobile/detail/MobileStateRows.tsx");
+
+  // 2A-1：移除空值 hover 幽靈按鈕牆與圓牌／票種攔截點擊
+  for (const [name, src] of [
+    ["TodayRow.tsx", todayRowSrc],
+    ["OutlineRow.tsx", outlineRowSrc],
+    ["DayRow.tsx", dayRowSrc],
+  ] as const) {
+    assert.ok(!src.includes("＋乘車日"), `${name} 不得有空值 hover ＋乘車日`);
+    assert.ok(!src.includes("＋締切"), `${name} 不得有空值 hover ＋締切`);
+    assert.ok(!src.includes("✎ 本班內容"), `${name} 不得有空值 hover ✎ 本班內容`);
+    assert.ok(!src.includes("＋排乘車日"), `${name} 不得有空值 ＋排乘車日`);
+    assert.ok(!src.includes("useReattach"), `${name} 路線圓牌不得攔截開 ReattachPicker`);
+    assert.ok(!src.includes("stub-move"), `${name} 票根不得包 stub-move 改掛鈕`);
+    assert.ok(!src.includes("ns-reattach-btn"), `${name} 圓牌不得包 ns-reattach-btn`);
+  }
+  assert.ok(!/<button[^>]*className="fare-class"/.test(todayRowSrc), "TodayRow 票種角標應為純唯讀 span");
+  assert.ok(!/<button[^>]*className="fare-class"/.test(outlineRowSrc), "OutlineRow 票種角標應為純唯讀 span");
+  assert.ok(!/<button[^>]*className="ch-kind"/.test(outlineRowSrc), "OutlineRow 支線角標應為純唯讀 span");
+  assert.ok(!dayRowSrc.includes("DetailButton"), "DayRow / DueRow 不得顯示 hover 詳情小字鈕");
+
+  // 2A-2：全站 ⋯ 更多選單移除「詳情」「配對待辦入座…」「釋出預留席」並守 ≤6 項上限
+  for (const [name, src] of [
+    ["useTodayController.ts", todayCtrlSrc],
+    ["useOutlineController.ts", outlineCtrlSrc],
+    ["scheduleActions.ts", schedActSrc],
+    ["boardMenu.ts", boardMenuSrc],
+  ] as const) {
+    assert.ok(!src.includes('label: "詳情"'), `${name} ⋯ 選單已移除重複的「詳情」`);
+    assert.ok(!src.includes("配對待辦入座…"), `${name} ⋯ 選單已移除低頻「配對待辦入座…」`);
+    assert.ok(!src.includes("釋出預留席"), `${name} ⋯ 選單已移除低頻「釋出預留席」`);
+    assert.ok(src.includes("rowsOf(items).length > 6"), `${name} ⋯ 選單嚴格守頂層 ≤6 項上限`);
+  }
+  assert.ok(mobileSheetSrc.includes("detail = false"), "MobileTicketSheet 預設不顯示重複的「詳情…」");
+  assert.ok(!mobileSheetSrc.includes("配對待辦入座…"), "MobileTicketSheet 已移除「配對待辦入座…」");
+  assert.ok(!mobileSheetSrc.includes("釋出預留席"), "MobileTicketSheet 已移除「釋出預留席」");
+
+  // 2A-3：桌機與手機詳情面板徹底移除無子項任務的手動 0–100% 進度輸入
+  assert.ok(!taskFieldsSrc.includes("進度（%）"), "桌機 TaskFields 已移除無子項手動 0–100% 進度輸入");
+  assert.ok(!mobileStateSrc.includes("進度（%）"), "手機 MobileStateRows 已移除無子項手動 0–100% 進度輸入");
+});

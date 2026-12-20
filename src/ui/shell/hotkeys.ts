@@ -209,6 +209,15 @@ export const HOTKEYS: Hotkey[] = [
     wired: true,
   },
   {
+    // v1.47 D-1.47-2：跨模組輕量復原（僅導航態觸發；輸入框與 IME 組字中 100% 放行給原生文字復原；不放寬 Shift/Alt 以免吃掉 Ctrl+Shift+Z）
+    id: "global.undo",
+    scope: "global",
+    chords: [{ key: "z", ctrl: true }],
+    label: "復原上一步修改",
+    note: "非打字時",
+    wired: true,
+  },
+  {
     id: "global.guide",
     scope: "global",
     // `?` 只在導航模式攔（非輸入框、沒有別的疊層開著）；`Ctrl+/` 是 IME 備援，連輸入框裡都吃。
@@ -1034,7 +1043,8 @@ export function capsOfHotkey(id: string, isMac: boolean = IS_MAC): string {
 export function isEditableTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   const tag = t.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable) return true;
+  return Boolean(t.closest?.('[contenteditable]:not([contenteditable="false"])'));
 }
 
 /**

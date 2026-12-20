@@ -7,7 +7,7 @@
  * 資料進出一律複製（跟 SQLite 每次 select 都是新物件一樣），UI 拿到的 row 改了也不會污染內部狀態。
  */
 import { nowUtcIso, uuid } from "../lib/db";
-import { addDays, dayWindow, todayKey } from "../lib/date";
+import { DEFAULT_DAY_START_HOUR, addDays, dayWindow, todayKey } from "../lib/date";
 import {
   TIME_OVERRIDE_INHERIT_HHMM,
   TIME_REPEAT_ONLY_MSG,
@@ -844,7 +844,7 @@ export class MemoryNodeRepository implements NodeRepository {
         }
       }
     }
-    this.refreshOverrides(id);
+    this.refreshOverrides(id, dayStartHour);
     this.syncNode(id, dateKey, dayStartHour);
   }
 
@@ -1062,7 +1062,7 @@ export class MemoryNodeRepository implements NodeRepository {
         updated_at: now,
       });
     }
-    this.refreshOverrides(id);
+    this.refreshOverrides(id, set?.dayStartHour ?? DEFAULT_DAY_START_HOUR);
   }
 
   async getTimeOverrideRef(id: string): Promise<{ nodeId: string; dueOn: string } | null> {
@@ -1086,11 +1086,11 @@ export class MemoryNodeRepository implements NodeRepository {
   }
 
   /** 列一變就把 NodeRow.time_overrides 重摺一次（推導快取；摺法與守門同 SQLite 版的讀取面） */
-  private refreshOverrides(nodeId: string): void {
+  private refreshOverrides(nodeId: string, dayStartHour = DEFAULT_DAY_START_HOUR): void {
     const node = this.nodes.get(nodeId);
     if (!node) return;
     const rows = [...this.ovr.values()].filter((r) => r.node_id === nodeId);
-    const [folded] = attachTimeOverrides([{ ...node }], rows, todayKey(3));
+    const [folded] = attachTimeOverrides([{ ...node }], rows, todayKey(dayStartHour));
     this.nodes.set(nodeId, { ...node, time_overrides: folded.time_overrides });
   }
 
@@ -1152,7 +1152,7 @@ export class MemoryNodeRepository implements NodeRepository {
       ...(revive ? { status: "todo" as const, completed_at: null } : {}),
       updated_at: now,
     }));
-    this.refreshOverrides(id);
+    this.refreshOverrides(id, dayStartHour);
     // 回到運行：最後一班的子項接著下一班（同蓋完一班；D-主-298；與 SQLite 版同）。最後一班是運休的不動子項
     if (revive && finalRule) {
       const last = [...occs].sort((x, y) => y.due_on.localeCompare(x.due_on))[0];
@@ -1515,7 +1515,7 @@ export class MemoryNodeRepository implements NodeRepository {
     }
 
     this.mutate(id, (n) => ({ ...n, ...(picked as Partial<NodeRow>), updated_at: this.now() }));
-    if (clearStale) this.refreshOverrides(id);
+    if (clearStale) this.refreshOverrides(id, dayStartHour);
 
     // 入鋏：首次進 doing 才記一枚
     if (patch.status === "doing" && !this.hasEvent(id, "punched")) this.event(id, "punched", this.now());

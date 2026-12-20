@@ -16,6 +16,7 @@ import { tagRepo } from "../../../data/tagRepo";
 import type { NodeRow } from "../../../domain";
 import { moveTargetRule } from "../../../domain/moveTo";
 import type { AttachTarget } from "../../../domain/notes";
+import { parseRule, serializeRule } from "../../../domain/repeat";
 import { useNodeStore } from "../../../store/nodeStore";
 import { useSelectionStore } from "../../../store/selectionStore";
 import { useTagStore } from "../../../store/tagStore";
@@ -89,6 +90,7 @@ export function InlineTicketEditor({
       dueOn: node.due_on,
       priority: node.priority,
       tags: initialTags,
+      repeatRule: parseRule(node.repeat_rule),
       noDateLabel: false,
     }),
     [
@@ -102,6 +104,7 @@ export function InlineTicketEditor({
       node.estimate_min,
       node.due_on,
       node.priority,
+      node.repeat_rule,
       initialTags,
     ],
   );
@@ -192,18 +195,30 @@ export function InlineTicketEditor({
       // 掛到（v1.31）：膠囊改過、而且真的換了地方才搬（moveNodeTo 自己出 toast＋復原）；先搬再寫欄位，避免換路線時洗掉剛選的新車站
       const needMove = canMove && v.on.has("dest") && !sameDest(v.dest, here);
       const moved = needMove ? await reattachTo(n, v.dest.routeId ? { routeId: v.dest.routeId, nodeId: v.dest.nodeId } : null) : true;
-      await useNodeStore.getState().updateNode(n.id, {
+      const hadRepeat = parseRule(n.repeat_rule) !== null;
+      const clearingRepeat = v.repeatTouched && hadRepeat && v.repeatRule === null;
+      const skipSchedulePatch = hadRepeat && !clearingRepeat;
+      const res = await useNodeStore.getState().updateNode(n.id, {
         name,
         ...(promotePlaceholder ? { is_placeholder: null } : {}),
         station_id: needMove && !moved ? n.station_id : v.stationId,
-        scheduled_on: v.scheduledOn,
-        scheduled_end: v.scheduledEnd,
-        is_multi_day: v.scheduledEnd && v.isMultiDay ? 1 : null,
+        ...(skipSchedulePatch
+          ? {}
+          : {
+              scheduled_on: v.scheduledOn,
+              scheduled_end: v.repeatRule ? null : v.scheduledEnd,
+              is_multi_day: v.repeatRule ? null : (v.scheduledEnd && v.isMultiDay ? 1 : null),
+            }),
+        ...(v.repeatTouched ? { repeat_rule: v.repeatRule ? serializeRule(v.repeatRule) : null } : {}),
         scheduled_time: v.scheduledTime,
         estimate_min: v.estimateMin,
         due_on: v.dueOn,
         priority: v.priority ?? undefined,
       });
+      if (!res.ok && res.reason) {
+        const { useUiStore } = await import("../../../store/uiStore");
+        useUiStore.getState().showToast({ message: res.reason }, 4000);
+      }
       if (v.on.has("tags")) {
         await tagRepo.setTags("node", n.id, v.tags);
         await useTagStore.getState().loadIndex();

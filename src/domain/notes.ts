@@ -304,6 +304,7 @@ export function stripMdLine(s: string): string {
       return cap ? `📷 ${cap}` : "📷 相片";
     })
     .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
+    .replace(/@"([^"\r\n]+)"/g, "@$1")
     .replace(/\*\*/g, "")
     .replace(/\*(\S[^*]*?)\*/g, "$1")
     .replace(/`([^`]*)`/g, "$1")
@@ -789,6 +790,389 @@ export function weekdayZh(day: string): string {
 export function fmtShortDay(day: string): string {
   const [, m, d] = partsOf(day);
   return m + "/" + d;
+}
+
+/** 「10月5日」（時間流日付標頭與補記按鈕緊湊顯示用） */
+export function fmtCompactMonthDay(day: string): string {
+  const [, m, d] = partsOf(day);
+  return m + "月" + d + "日";
+}
+
+function shiftDayKey(key: string, offsetDays: number): string {
+  const [y, m, d] = partsOf(key);
+  const dt = new Date(y, m - 1, d + offsetDays);
+  return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate());
+}
+
+/* ═══ v1.49（3A）：連續時間流手札（Chronological Journal Stream）純函式 ═══ */
+
+/** 時間流標準排序：跨日由新到舊（entry_date DESC），同日多篇由早到晚（noted_at ASC, created_at ASC） */
+export function compareDiaryStreamEntries(
+  a: Pick<NoteRow, "entry_date" | "noted_at" | "created_at">,
+  b: Pick<NoteRow, "entry_date" | "noted_at" | "created_at">,
+): number {
+  const da = a.entry_date ?? "";
+  const db = b.entry_date ?? "";
+  if (da !== db) return db.localeCompare(da);
+  return a.noted_at.localeCompare(b.noted_at) || a.created_at.localeCompare(b.created_at);
+}
+
+export interface DiaryDayHeading {
+  /** 「12月15日」 */
+  dateText: string;
+  /** 「週二」 */
+  weekdayText: string;
+  /** 相對日輕巧標記 */
+  relBadge: "今天" | "昨天" | "前天" | null;
+  /** 跨年時補「2025年」，同年為 null */
+  yearText: string | null;
+}
+
+/** 時間流每個日期區段頂部「日付標頭列」的顯示結構 */
+export function diaryDayHeading(day: string, today: string): DiaryDayHeading {
+  const relBadge: DiaryDayHeading["relBadge"] =
+    day === today
+      ? "今天"
+      : day === shiftDayKey(today, -1)
+        ? "昨天"
+        : day === shiftDayKey(today, -2)
+          ? "前天"
+          : null;
+  const year = day.slice(0, 4);
+  const todayYear = today.slice(0, 4);
+  return {
+    dateText: fmtCompactMonthDay(day),
+    weekdayText: "週" + weekdayZh(day),
+    relBadge,
+    yearText: year && todayYear && year !== todayYear ? year + "年" : null,
+  };
+}
+
+/** 時間流內展開草稿卡的眉標：「今天的日記」／「補記 10月2日」（同日已有篇目時補「· 再記一篇」） */
+export function diaryStreamDraftLabel(day: string, today: string, existingCount = 0): string {
+  const base = day === today ? "今天的日記" : "補記 " + fmtCompactMonthDay(day);
+  return existingCount > 0 ? base + " · 再記一篇" : base;
+}
+
+export interface DiaryStreamSection<T extends Pick<NoteRow, "id" | "entry_date"> = NoteRow> {
+  day: string;
+  isToday: boolean;
+  entries: T[];
+  hasDraft: boolean;
+  /** 過去空日（例如以頁首 ‹/› 翻到這一天且未開草稿）：顯示輕巧「這一天沒有留下日記 ＋ ✎ 補記 M月D日」引導卡 */
+  isEmptyBackfillPrompt: boolean;
+}
+
+export interface DiaryStreamView<T extends Pick<NoteRow, "id" | "entry_date"> = NoteRow> {
+  /** 全庫連一篇歷史日記都沒有、未開草稿且聚焦於今天 ⇒ 顯示完整 EmptyState（tone="first"） */
+  isFirstEmpty: boolean;
+  /** 今天尚無日記且未開今日草稿，但下方有歷史日記（或過去日補記區段） ⇒ 頂端渲染輕盈安靜的「今日書寫引導信箋列」 */
+  showTodayCompactPrompt: boolean;
+  /** 依日期 DESC 排列的日期區段（沒寫日記的非焦點過去日完全略過，零空白頁焦慮） */
+  sections: DiaryStreamSection<T>[];
+}
+
+/**
+ * 組裝連續時間流手札的渲染結構：
+ * - 頂端固定為今天（today）：有日記或今日草稿時為第一段；無日記但有歷史手札時退為輕盈引導列（showTodayCompactPrompt）。
+ * - 下方按日期由新到舊（DESC）鋪開所有有寫過日記的日子，並依日期順序織入當前補記草稿日（draftDay < today）或明確選中日（diaryDay < today）；
+ *   其餘未寫日記的日子完全略過。
+ */
+export function buildDiaryStreamView<T extends Pick<NoteRow, "id" | "entry_date">>(opts: {
+  entries: readonly T[];
+  today: string;
+  diaryDay: string;
+  draftOpen: boolean;
+  draftDay: string;
+  hasMore: boolean;
+}): DiaryStreamView<T> {
+  const byDay = new Map<string, T[]>();
+  for (const item of opts.entries) {
+    const d = item.entry_date;
+    if (!d) continue;
+    const bucket = byDay.get(d);
+    if (bucket) bucket.push(item);
+    else byDay.set(d, [item]);
+  }
+
+  const todayEntries = byDay.get(opts.today) ?? [];
+  const todayHasDraft = opts.draftOpen && opts.draftDay === opts.today;
+
+  const otherDaysSet = new Set<string>();
+  for (const d of byDay.keys()) {
+    if (d !== opts.today) otherDaysSet.add(d);
+  }
+  if (opts.draftOpen && opts.draftDay && opts.draftDay < opts.today) {
+    otherDaysSet.add(opts.draftDay);
+  }
+  if (opts.diaryDay && opts.diaryDay < opts.today) {
+    otherDaysSet.add(opts.diaryDay);
+  }
+
+  const otherDays = [...otherDaysSet].sort((a, b) => b.localeCompare(a));
+  const otherSections: DiaryStreamSection<T>[] = otherDays.map((d) => {
+    const dayEntries = byDay.get(d) ?? [];
+    const hasDraft = opts.draftOpen && opts.draftDay === d;
+    return {
+      day: d,
+      isToday: false,
+      entries: dayEntries,
+      hasDraft,
+      isEmptyBackfillPrompt: dayEntries.length === 0 && !hasDraft,
+    };
+  });
+
+  if (todayEntries.length > 0 || todayHasDraft) {
+    const todaySection: DiaryStreamSection<T> = {
+      day: opts.today,
+      isToday: true,
+      entries: todayEntries,
+      hasDraft: todayHasDraft,
+      isEmptyBackfillPrompt: false,
+    };
+    const futureSections = otherSections.filter((s) => s.day > opts.today);
+    const pastSections = otherSections.filter((s) => s.day < opts.today);
+    return {
+      isFirstEmpty: false,
+      showTodayCompactPrompt: false,
+      sections: [...futureSections, todaySection, ...pastSections],
+    };
+  }
+
+  const hasPastOrMore = otherSections.length > 0 || opts.hasMore;
+  if (!hasPastOrMore) {
+    return {
+      isFirstEmpty: true,
+      showTodayCompactPrompt: false,
+      sections: [],
+    };
+  }
+
+  return {
+    isFirstEmpty: false,
+    showTodayCompactPrompt: true,
+    sections: otherSections,
+  };
+}
+
+/* ═══ v1.49（3A-6 · D-1.47-9）：桌機書封兩層「目次・手札」＆ 近 12 週方格居中連動純函式 ═══ */
+
+export interface DiaryTocItem {
+  id: string;
+  entry_date: string;
+  title: string | null;
+  excerpt: string;
+  noted_at: string;
+  created_at: string;
+}
+
+export interface DiaryTocMonthGroup {
+  /** "YYYY-MM" */
+  month: string;
+  /** "2026年 12月" */
+  label: string;
+  /** 該月存活日記篇數 */
+  count: number;
+  /** 該月內按 entry_date DESC, noted_at ASC, created_at ASC 排列之篇目 */
+  items: DiaryTocItem[];
+}
+
+/** 與 SQLite `substr(body, 1, 240)` 對齊的字元前綴截取（以 Unicode 字元計，不切破代理對） */
+export function diaryTocBodyHead(body: string, limit = 240): string {
+  return Array.from(String(body || "")).slice(0, limit).join("");
+}
+
+/**
+ * 將日記前綴 `body_head` 清理為單行溫和首句微摘要（供無標題日記於書封手札目次顯示）：
+ * 剝除內嵌相片 `![...](ns-att://...)`（含 240 字截斷尾端殘片）、標題 `#`、核取 `- [ ]`、條列、引用、粗斜體星號與反引號等語法雜訊。
+ */
+export function diaryTocExcerpt(bodyHead: string, maxLen = 60): string {
+  const lines: string[] = [];
+  let inFence = false;
+  for (const raw of String(bodyHead || "").replace(/\r\n?/g, "\n").split("\n")) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (RE_MD_FENCE.test(raw)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && (RE_MD_HR.test(trimmed) || /^<\/?details(?:\s+open)?\s*>$/i.test(trimmed))) {
+      continue;
+    }
+    let line = raw.replace(/^[ \t　]+/, "");
+    if (!inFence) {
+      line = line
+        .replace(/^<summary>([\s\S]*?)<\/summary>$/i, "$1")
+        .replace(/<\/?(?:summary|details)[^>]*>/gi, "")
+        // 剝除完整與被 substr 截斷的 Markdown 圖片語法（含 ns-att:// 相片）
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+        .replace(/!\[[^\]]*\]\([^)]*$/g, " ")
+        .replace(/!\[[^\]]*$/g, " ")
+        .replace(RE_HASH_HEAD, "")
+        .replace(/^>[ \t　]*/g, "")
+        .replace(RE_BULLET_SPACED, "")
+        .replace(RE_BULLET_GLYPH, "")
+        .replace(RE_BULLET_NUM, "")
+        .replace(/^\[[ xX]\](?:[ \t　]+|$)/, "")
+        // Markdown 連結（含尾端截斷保護）保留顯示文字
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]*$/g, "$1")
+        // 行內 @"含空白路線" 展開為乾淨 @含空白路線
+        .replace(/@"([^"]+)"/g, "@$1")
+        .replace(/\*\*|__|~~/g, "")
+        .replace(/\*(\S[^*]*?)\*/g, "$1")
+        .replace(/`([^`]*)`/g, "$1")
+        .replace(/^[*`]+|[*`]+$/g, "");
+    }
+    const clean = line.replace(/\s+/g, " ").trim();
+    if (clean) lines.push(clean);
+  }
+  const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+  if (!joined) return "";
+  const chars = Array.from(joined);
+  return chars.length > maxLen ? chars.slice(0, maxLen).join("") + "…" : joined;
+}
+
+/** 書封目次單列顯示文案：優先取標題，無標題取單行微摘要 `excerpt`，皆空則回傳 `（無題手札）` */
+export function diaryTocLabel(item: Pick<DiaryTocItem, "title" | "excerpt">): string {
+  const t = (item.title ?? "").trim();
+  if (t) return t;
+  const ex = (item.excerpt ?? "").trim();
+  if (ex) return ex;
+  return "（無題手札）";
+}
+
+/** 書封目次第一層月份標籤：「2026年 12月」／「2026年 5月」 */
+export function fmtDiaryTocMonth(monthOrDay: string): string {
+  const [y, m] = monthOrDay.slice(0, 7).split("-");
+  return `${y}年 ${Number(m)}月`;
+}
+
+/**
+ * 將手札目次扁平清單依月份（`YYYY-MM` DESC）聚為兩層結構（月份 ▸ 篇目）：
+ * - 空白月份與空白日完全不列；
+ * - 月內篇目嚴格維持 `entry_date DESC, noted_at ASC, created_at ASC`（與右側時間流由上而下一致）。
+ */
+export function groupDiaryTocByMonth(items: readonly DiaryTocItem[]): DiaryTocMonthGroup[] {
+  const valid = items.filter((it) => typeof it.entry_date === "string" && it.entry_date.length >= 10);
+  if (valid.length === 0) return [];
+  const sorted = [...valid].sort(compareDiaryStreamEntries);
+  const byMonth = new Map<string, DiaryTocItem[]>();
+  for (const item of sorted) {
+    const m = item.entry_date.slice(0, 7);
+    const list = byMonth.get(m);
+    if (list) list.push(item);
+    else byMonth.set(m, [item]);
+  }
+  const months = [...byMonth.keys()].sort((a, b) => b.localeCompare(a));
+  return months.map((m) => {
+    const list = byMonth.get(m)!;
+    return {
+      month: m,
+      label: fmtDiaryTocMonth(m),
+      count: list.length,
+      items: list,
+    };
+  });
+}
+
+/** 以 `weekStart`（0＝週日、1＝週一）對齊的「某日所在週之週末日」 */
+function weekEndDayKey(day: string, weekStart: number): string {
+  const [y, m, d] = partsOf(day);
+  const dow = new Date(y, m - 1, d).getDay();
+  return shiftDayKey(day, 6 - ((dow - weekStart + 7) % 7));
+}
+
+/** 近期 12 週方格預設區間：本週末日往回 83 天（共 84 天＝12 欄） */
+export function diaryWeekGridRange(today: string, weekStart: number): [string, string] {
+  const end = weekEndDayKey(today, weekStart);
+  return [shiftDayKey(end, -83), end];
+}
+
+/** 展開 12 週視窗 `[start, end]` 為連續 84 個日期 key */
+export function diaryWeekGridDays(range: readonly [string, string]): string[] {
+  return Array.from({ length: 84 }, (_, i) => shiftDayKey(range[0], i));
+}
+
+/**
+ * 書封 12 週方格上方小標「翻日・{caption}」：
+ * - 近期視窗固定為「近 12 週」；
+ * - 歷史視窗取首欄中位日與末欄中位日所屬月份（消除首尾單日跨月殘角）：
+ *   同年同當年為「4月–6月」，同年跨過往年份為「2025年 4月–6月」，跨兩年為「'25 11月–'26 1月」。
+ */
+export function fmtDiaryWeekGridCaption(
+  range: readonly [string, string],
+  recentRange: readonly [string, string],
+  today: string,
+): string {
+  if (range[0] === recentRange[0] && range[1] === recentRange[1]) {
+    return "近 12 週";
+  }
+  const firstMid = shiftDayKey(range[0], 3);
+  const lastMid = shiftDayKey(range[1], -3);
+  const [y1, m1] = firstMid.slice(0, 7).split("-");
+  const [y2, m2] = lastMid.slice(0, 7).split("-");
+  const todayYear = today.slice(0, 4);
+  if (y1 === y2) {
+    const span = m1 === m2 ? `${Number(m1)}月` : `${Number(m1)}月–${Number(m2)}月`;
+    return y1 === todayYear ? span : `${y1}年 ${span}`;
+  }
+  return `'${y1.slice(2)} ${Number(m1)}月–'${y2.slice(2)} ${Number(m2)}月`;
+}
+
+export interface DiaryWeekGridWindowInput {
+  today: string;
+  weekStart: number;
+  targetDay: string;
+  currentRange?: readonly [string, string] | null;
+}
+
+export interface DiaryWeekGridWindow {
+  start: string;
+  end: string;
+  range: [string, string];
+  recentRange: [string, string];
+  isRecent: boolean;
+  caption: string;
+}
+
+/**
+ * 計算書封 12 週方格的顯示視窗（`D-1.47-9` 居中對齊 × 格內不晃動 × 遇今夾頂）：
+ * - 規則 1（近期穩定）：預設 `recentRange = diaryWeekGridRange(today, weekStart)`。
+ * - 規則 2（已在格內絕不重排晃動）：若 `currentRange` 存在且 `targetDay` 落在 `[currentRange[0], currentRange[1]]`，原封不動保留 `currentRange`。
+ * - 規則 3（跳出格外時以所選月份居中對齊，遇今天夾頂不畫未來）：
+ *   - 若 `targetDay >= recentRange[0]`，直接回到 `recentRange`；
+ *   - 若 `targetDay < recentRange[0]`，取 `${targetDay.slice(0, 7)}-15` 所在週之週末日 `midWeekEnd` 往後加 6 週（+42 天）作為 `end`（不逾 `recentRange[1]`），並往回取 83 天共 84 天。
+ */
+export function computeDiaryWeekGridWindow(input: DiaryWeekGridWindowInput): DiaryWeekGridWindow {
+  const recentRange = diaryWeekGridRange(input.today, input.weekStart);
+  const target =
+    input.targetDay && input.targetDay.length >= 10 ? clampDay(input.targetDay, input.today) : input.today;
+  const cur = input.currentRange;
+
+  let range: [string, string];
+  if (cur && cur[0] && cur[1] && target >= cur[0] && target <= cur[1]) {
+    range = [cur[0], cur[1]];
+  } else if (target >= recentRange[0]) {
+    range = [recentRange[0], recentRange[1]];
+  } else {
+    const midDay = `${target.slice(0, 7)}-15`;
+    const midWeekEnd = weekEndDayKey(midDay, input.weekStart);
+    const rawEnd = shiftDayKey(midWeekEnd, 42);
+    const end = rawEnd > recentRange[1] ? recentRange[1] : rawEnd;
+    const start = shiftDayKey(end, -83);
+    range = [start, end];
+  }
+
+  const isRecent = range[0] === recentRange[0] && range[1] === recentRange[1];
+  return {
+    start: range[0],
+    end: range[1],
+    range,
+    recentRange,
+    isRecent,
+    caption: fmtDiaryWeekGridCaption(range, recentRange, input.today),
+  };
 }
 
 /* ═══ 車次④・筆記掛樹（契約 §4.3；Stage 0 定稿、之後只加不改） ═══ */

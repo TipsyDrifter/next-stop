@@ -27,6 +27,7 @@ import { MobileDatePicker } from "../MobileDatePicker";
 import { Segmented } from "../Segmented";
 import { clockBounds, clockSeed, clockToMs, msToClock } from "../../panel/clockValue";
 import { QuickChips, QuickField } from "./QuickAddParts";
+import { QuickRepeatFooter } from "./QuickRepeatFooter";
 import { NO_DEST, PRIORITY_TEXT, type QuickChipKey, type QuickDefaults, type QuickHere, type RouteKind } from "./quickAddModel";
 import { useQuickAdd, type QuickAddApi } from "./useQuickAdd";
 import "./quickadd.css";
@@ -223,11 +224,17 @@ export function MobileQuickAdd({ defaults, here, routeKind, hideRouteKind, place
       )}
       {(open === "date" || open === "due") && (
         <MobileDatePicker
-          title={open === "date" ? "乘車日" : "締切日"}
+          title={
+            open === "date"
+              ? api.values.repeatRule && api.target.kind !== "branch"
+                ? "乘車日（定期起算）"
+                : "乘車日"
+              : "締切日"
+          }
           value={open === "date" ? api.values.scheduledOn : api.values.dueOn}
-          endValue={open === "date" ? api.values.scheduledEnd : null}
-          isMultiDay={open === "date" ? api.values.isMultiDay : false}
-          allowRange={open === "date"}
+          endValue={open === "date" && !api.values.repeatRule ? api.values.scheduledEnd : null}
+          isMultiDay={open === "date" && !api.values.repeatRule ? api.values.isMultiDay : false}
+          allowRange={open === "date" && !api.values.repeatRule}
           min={open === "date" ? api.today : undefined}
           today={api.today}
           quick={
@@ -261,6 +268,17 @@ export function MobileQuickAdd({ defaults, here, routeKind, hideRouteKind, place
               : undefined
           }
           clearLabel={open === "date" ? "無日期" : "清除"}
+          footer={
+            open === "date" && api.target.kind !== "branch" ? (
+              <QuickRepeatFooter
+                variant="mobile"
+                value={api.values.repeatRule}
+                anchorDay={api.values.scheduledOn ?? api.today}
+                onChange={api.setRepeatRule}
+                onDone={picked}
+              />
+            ) : undefined
+          }
           onClose={close}
         />
       )}

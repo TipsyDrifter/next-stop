@@ -281,27 +281,54 @@ export function splitHourMinuteSlots(min: number | null): { hText: string; mText
 /**
  * 處理「時」格輸入變動（支援連敲四碼如 `0010` → `00` 自動跳格把 `10` 送進「分」格，或一次貼上 `0130`／`130`）：
  * - 輸入分隔符（`:`、`：`、`.`、`h`、`時`、空白）且已有數字時：立即跳至「分」格
- * - 輸入達 2 位數（如 `00`、`01`、`12`）：保留 2 位數並回傳 `jumpToMin: true` 自動跳至「分」格
- * - 一次貼上 ≥3 位數（如 `0010`、`0130`、`130`）：末 2 位拆入 `spillMin`，前段留於 `hText` 並跳至「分」格
+ * - `maxHourDigits === 2`（預設，一般時長 ≤24h）：輸入達 2 位數（如 `00`、`01`、`12`）即自動跳至「分」格；一次貼上 ≥3 位數則將末 2 位拆入 `spillMin`
+ * - `maxHourDigits > 2`（目標大尺度時數如週／月 100h）：前導零兩位（`00`、`01`..`09`）仍自動跳格支援 `0010`／`0130` 連敲，非前導零則允許續敲至 `maxHourDigits` 位（如 `100` 小時）
  */
-export function applyHourSlotTyping(raw: string): {
+export function applyHourSlotTyping(
+  raw: string,
+  opts?: { maxHourDigits?: number },
+): {
   hText: string;
   spillMin: string | null;
   jumpToMin: boolean;
 } {
+  const maxHourDigits = Math.max(2, opts?.maxHourDigits ?? 2);
   const norm = normalizeDurationText(raw);
   const hasSep = /[:.h時\s]/.test(norm);
   const digits = normalizeDigitsOnly(raw);
 
-  if (digits.length >= 3) {
-    const clipped = digits.slice(0, 6);
+  if (maxHourDigits === 2) {
+    if (digits.length >= 3) {
+      const clipped = digits.slice(0, 6);
+      return {
+        hText: clipped.slice(0, -2),
+        spillMin: clipped.slice(-2),
+        jumpToMin: true,
+      };
+    }
+    if (digits.length === 2) {
+      return {
+        hText: digits,
+        spillMin: null,
+        jumpToMin: true,
+      };
+    }
+    return {
+      hText: digits,
+      spillMin: null,
+      jumpToMin: hasSep && digits.length > 0,
+    };
+  }
+
+  if (digits.length > maxHourDigits) {
+    const clipped = digits.slice(0, maxHourDigits + 2);
     return {
       hText: clipped.slice(0, -2),
       spillMin: clipped.slice(-2),
       jumpToMin: true,
     };
   }
-  if (digits.length === 2) {
+  if (digits.length === 2 && digits.startsWith("0")) {
     return {
       hText: digits,
       spillMin: null,

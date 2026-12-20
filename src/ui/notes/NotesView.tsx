@@ -295,7 +295,7 @@ export function NotesView() {
     setPop(null);
     void flushThen(fn);
   };
-  /** 刪一篇：選取交給下一篇（沒有就上一篇），焦點回頁根 */
+  /** 刪一篇：選取交給時間流下一篇（沒有就上一篇），並安靜跟隨其日期，焦點回頁根 */
   const deleteDiary = (id: string) => {
     const list = useNotesStore.getState().diaryEntries;
     const idx = list.findIndex((n) => n.id === id);
@@ -304,6 +304,7 @@ export function NotesView() {
     void flushThen(() => {
       const st = useNotesStore.getState();
       st.selectDiaryEntry(next ? next.id : null);
+      if (next?.entry_date) st.focusDiaryDayQuiet(next.entry_date);
       focusList("diary");
       void st.deleteDiaryEntry(id);
     });
@@ -320,11 +321,30 @@ export function NotesView() {
         }
         if (st.section === "diary") {
           if (diaryApiRef.current?.moveInHits(delta)) return;
-          const list = st.diaryEntries.filter((n) => n.entry_date === st.diaryDay);
+          const list = st.diaryEntries;
           if (!list.length) return;
           let i = list.findIndex((n) => n.id === st.diarySelectedId);
-          i = i < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + delta));
-          st.selectDiaryEntry(list[i].id);
+          if (i < 0) {
+            if (delta > 0) {
+              const firstOnDay = list.findIndex((n) => n.entry_date === st.diaryDay);
+              i = firstOnDay >= 0 ? firstOnDay : 0;
+            } else {
+              let lastOnDay = -1;
+              for (let k = list.length - 1; k >= 0; k--) {
+                if (list[k].entry_date === st.diaryDay) {
+                  lastOnDay = k;
+                  break;
+                }
+              }
+              i = lastOnDay >= 0 ? lastOnDay : list.length - 1;
+            }
+          } else {
+            i = Math.min(list.length - 1, Math.max(0, i + delta));
+          }
+          const target = list[i];
+          if (!target) return;
+          st.selectDiaryEntry(target.id);
+          if (target.entry_date) st.focusDiaryDayQuiet(target.entry_date);
           return;
         }
         if (st.section === "inbox") {
@@ -349,10 +369,16 @@ export function NotesView() {
         }
         if (st.section === "diary") {
           const sel = st.diarySelectedId;
-          if (sel && st.diaryEntries.some((n) => n.id === sel)) st.setDiaryEditing(sel);
-          else {
-            const first = st.diaryEntries.find((n) => n.entry_date === st.diaryDay);
-            if (first) st.selectDiaryEntry(first.id);
+          const selEntry = sel ? st.diaryEntries.find((n) => n.id === sel) : undefined;
+          if (selEntry) {
+            if (selEntry.entry_date) st.focusDiaryDayQuiet(selEntry.entry_date);
+            st.setDiaryEditing(selEntry.id);
+          } else {
+            const first = st.diaryEntries.find((n) => n.entry_date === st.diaryDay) ?? st.diaryEntries[0];
+            if (first) {
+              st.selectDiaryEntry(first.id);
+              if (first.entry_date) st.focusDiaryDayQuiet(first.entry_date);
+            }
           }
           return;
         }

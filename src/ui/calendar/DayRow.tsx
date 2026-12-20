@@ -47,15 +47,12 @@ import { useNodeStore } from "../../store/nodeStore";
 import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { useUiStore } from "../../store/uiStore";
 import { RouteRoundel } from "../common/RouteRoundel";
-import { PopMenu, hotkeyCaps, rowsOf, type PopMenuItem } from "../common/PopMenu";
+import { PopMenu, hotkeyCaps, type PopMenuItem } from "../common/PopMenu";
 import {
   DesktopSeatPicker,
-  canActAsSeatSlot,
   formatRunOriginText,
   formatSeatBadgeText,
-  releaseSeatedFlow,
 } from "../common/seating";
-import { toggleStopoverFlow } from "../outline/nodeFlows";
 import { IconDots } from "../common/icons";
 import { NodeCrumb } from "../common/NodeCrumb";
 import { EntityTagPills } from "../common/TagPills";
@@ -67,7 +64,6 @@ import { armOpenOnClick } from "../common/selection/openOnClick";
 import { PriorityMark } from "../common/PriorityMark";
 import { InlineTicketEditor } from "../common/quickadd";
 import type { QuickChipKey } from "../common/quickadd/quickAddModel";
-import { useReattach } from "../common/quickadd/reattach";
 import { QuickExecChip, QuickPriorityChip } from "../common/quickadd/QuickPriorityChip";
 
 const cx = (...parts: Array<string | false | undefined>) => parts.filter(Boolean).join(" ");
@@ -421,9 +417,7 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
   const runComposing = useRef(false);
   const [seatAnchor, setSeatAnchor] = useState<HTMLElement | null>(null);
   const [seatOpen, setSeatOpen] = useState(false);
-  /** 圓牌改掛（v1.31 D-1.31-5）：收起後焦點回這一列（浮層／串流鍵盤流的落點） */
   const rowRef = useRef<HTMLDivElement>(null);
-  const reattach = useReattach(row.node, () => rowRef.current?.focus({ preventScroll: true }));
   const name = row.node?.name ?? "";
   const customTitle = row.entry.custom_title ?? null;
   const seatedInto = row.entry.seated_into ?? null;
@@ -454,7 +448,6 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
   const settled = row.done || row.skipped || paused;
   const doing = row.node?.status === "doing" && (!row.isRepeat || row.node.scheduled_on === row.entry.date);
   const past = time !== null && now !== undefined && !settled && !doing && isClockPast(row.entry.date, time, now);
-  const canSlot = row.node ? canActAsSeatSlot(row.node, settled || row.isHistory) : false;
 
   const commitRunFill = () => {
     if (!row.node) return;
@@ -483,87 +476,6 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
           : row.isRepeat && (row.ahead || row.isFuture)
             ? `這班要到 ${mmdd(row.entry.date)} 才能蓋——済只蓋目前班次`
             : "過去的班次不能改——只能處理目前的班次";
-
-  const effectiveMenu = menu
-    ? (anchor: HTMLElement | null): PopMenuItem[] => {
-        const node = row.node;
-        const base = menu(anchor).map((it) =>
-          it.key === "panel" && node
-            ? {
-                ...it,
-                onSelect: () => {
-                  const ui = useUiStore.getState();
-                  ui.select(node.id, rowRunDate);
-                  ui.setPanelOpen(true);
-                },
-              }
-            : it,
-        );
-        if (!node || node.kind === "branch" || row.isHistory || row.done || row.skipped) {
-          return base;
-        }
-        const extras: PopMenuItem[] = [];
-        if (isPh) {
-          extras.push({
-            key: "fill-ph",
-            label: "填入具體內容…",
-            onSelect: () => setInlineEdit({ picker: null }),
-          });
-        }
-        if (row.isRepeat && (row.isCurrent || row.isFuture)) {
-          extras.push({
-            key: "run-title",
-            label: customTitle ? "修改本班內容…" : "填入本班內容…",
-            onSelect: () => {
-              setRunFillText(customTitle ?? "");
-              setRunFillOpen(true);
-            },
-          });
-          if (customTitle) {
-            extras.push({
-              key: "reset-run-title",
-              label: "還原本班原名",
-              onSelect: () => void useNodeStore.getState().setRunCustomTitle(node.id, row.entry.date, null),
-            });
-          }
-        }
-        if (canSlot && !seatedInto) {
-          extras.push({
-            key: "seat-pick",
-            label: "配對待辦入座…",
-            onSelect: () => {
-              setSeatAnchor(anchor ?? rowRef.current);
-              setSeatOpen(true);
-            },
-          });
-        }
-        if (seatedInto) {
-          extras.push({
-            key: "seat-release",
-            label: "釋出預留席",
-            onSelect: () => void releaseSeatedFlow(seatedInto.slotNodeId, seatedInto.dueOn, node.id),
-          });
-        }
-        if (
-          (!row.isRepeat || row.isCurrent) &&
-          !base.some((it) => it.key === "stopover" || it.key === "status:paused")
-        ) {
-          extras.push({
-            key: "stopover",
-            label: node.status === "paused" ? "解除途中下車" : "途中下車",
-            onSelect: () => void toggleStopoverFlow(node.id),
-          });
-        }
-        if (!extras.length) return base;
-        const delIdx = base.findIndex((it) => it.danger);
-        const next = delIdx >= 0 ? [...base.slice(0, delIdx), ...extras, ...base.slice(delIdx)] : [...base, ...extras];
-        if (rowsOf(next).length > 7) {
-          const deferGroup = next.find((it) => it.group === "改期" || it.group === "排程")?.group ?? "編排";
-          for (const ex of extras) ex.group = deferGroup;
-        }
-        return next;
-      }
-    : undefined;
 
   const stampInner = (
     <>
@@ -614,34 +526,13 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
         setInlineEdit({ picker: null });
       }}
       onContextMenu={
-        effectiveMenu
-          ? rowContextMenu(() => ({ overline: { zh: "這張車票", latin: "Ticket" }, label: `${name} 的動作`, items: effectiveMenu(null) }))
+        menu
+          ? rowContextMenu(() => ({ overline: { zh: "這張車票", latin: "Ticket" }, label: `${name} 的動作`, items: menu(rowRef.current) }))
           : undefined
       }
     >
-      {/* v1.31 D-1.31-5 ＋ v1.41 RouteRoundel：圓牌＝改掛入口（同今日列票根；歷史班次唯讀不給） */}
-      {reattach.can && !row.isHistory ? (
-        <button
-          type="button"
-          tabIndex={-1}
-          data-pop-toggle
-          className="roundel-s ns-reattach-btn"
-          style={{ background: "transparent" }}
-          aria-haspopup="dialog"
-          aria-expanded={reattach.isOpen}
-          aria-label={`改掛路線或列車（目前：${row.route?.name ?? "無路線"}）`}
-          title={`改掛到別的路線／列車（目前：${row.route?.name ?? "無路線"}）`}
-          onClick={(e: MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            reattach.open(e.currentTarget);
-          }}
-        >
-          <RouteRoundel route={row.route ?? null} size={19} emptyMode="temp" />
-        </button>
-      ) : (
-        <RouteRoundel route={row.route ?? null} size={19} emptyMode="temp" />
-      )}
-      {reattach.picker}
+      {/* D-1.47-3：路線圓牌純作路線識別（點擊由列本體接手開側板，改掛統一由 ⋯「移動到…」與詳情頂部「掛在」承載） */}
+      <RouteRoundel route={row.route ?? null} size={19} emptyMode="temp" />
       {seatOpen && row.node && (
         <DesktopSeatPicker
           slotId={row.node.id}
@@ -734,7 +625,26 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
                 <PriorityMark priority={row.node?.priority} />
               )}
               {displayTitle}
-              {customTitle && <span className="ns-run-origin">（{formatRunOriginText(name, effEst)}）</span>}
+              {customTitle && (
+                <span
+                  className="ns-run-origin"
+                  role={!settled && !row.isHistory ? "button" : undefined}
+                  tabIndex={-1}
+                  style={!settled && !row.isHistory ? { cursor: "pointer" } : undefined}
+                  title={!settled && !row.isHistory ? "點擊修改本班內容（清空即恢復母定期名）" : undefined}
+                  onClick={
+                    !settled && !row.isHistory
+                      ? (e) => {
+                          e.stopPropagation();
+                          setRunFillText(customTitle);
+                          setRunFillOpen(true);
+                        }
+                      : undefined
+                  }
+                >
+                  （{formatRunOriginText(name, effEst)}）
+                </span>
+              )}
             </span>
             {row.node && <EntityTagPills entityType="node" entityId={row.node.id} max={3} compact />}
           </div>
@@ -743,9 +653,25 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
               {formatSeatBadgeText(seatedInto)}
             </span>
           ) : isPh && !settled ? (
-            <span className="ns-ph-tag" title="預留席">
-              預留席
-            </span>
+            !row.isHistory && row.node ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                className="ns-ph-tag ns-seat-dropbtn"
+                title="點擊配對待辦入座預留席"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSeatAnchor(e.currentTarget);
+                  setSeatOpen(true);
+                }}
+              >
+                ⇄ 待辦入座
+              </button>
+            ) : (
+              <span className="ns-ph-tag" title="預留席">
+                預留席
+              </span>
+            )
           ) : multiDayBadge ? (
             <span className="ns-ph-tag is-multiday" title={multiDayBadge.title}>
               {multiDayBadge.text}
@@ -757,12 +683,9 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
           ) : null}
         </>
       )}
-      {!menu && <DetailButton nodeId={row.node?.id} runDate={rowRunDate} />}
 
-      {row.isRepeat ? (
-        // 定期券：原型的 rep 圖示（:1075）。目前**與未來**班次那一列點得動＝叫出小卡定期券版
-        // （本班運休／取消運休＋編輯規則）——未來那顆就是拍板點名的「滑鼠提前請假」入口。
-        row.isCurrent || row.isFuture ? (
+      {row.isRepeat &&
+        (row.isCurrent || row.isFuture ? (
           <button
             type="button"
             tabIndex={-1}
@@ -784,23 +707,9 @@ export function DayRow({ row, selected, fresh, onFreshEnd, onSelect, onStamp, on
           <span className="rep" aria-label="重複班次" role="img" title="定期券自動排的班次">
             <RepIcon />
           </span>
-        )
-      ) : (
-        <button
-          type="button"
-          tabIndex={-1}
-          className="defer"
-          title={`推遲：乘車日延後一天，過期票改到明天（${hotkeyCaps("daylist.schedule.today")} 排今天／${hotkeyCaps("daylist.schedule.tomorrow")} 排明天）`}
-          onClick={(e: MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            onDefer(e.currentTarget);
-          }}
-        >
-          推遲
-        </button>
-      )}
+        ))}
 
-      {effectiveMenu && <RowMore name={name} menu={effectiveMenu} />}
+      {menu && <RowMore name={name} menu={menu} />}
 
       {canStamp ? (
         <button
@@ -873,36 +782,8 @@ function RowMore({ name, menu }: { name: string; menu: (anchor: HTMLElement | nu
 }
 
 /**
- * 「詳情」小字鈕（10-20 磨光②；daylist.panel 的滑鼠入口）：選中那張票＋開詳情側板——今日列「票種小字」同一條路
- * （select＋setPanelOpen，與 scheduleActions.openPanel 同義）。月曆浮層與串流共用，締切列也有。
- * 浮層自己會在「側板 關→開」那一刻收起（DayPopover 的 panelOpen 監看），這裡不必通知它。
- * 長相＝票種小字那一階的淡字（不加框，免得跟「推遲」兩顆框並排）；列 hover／鍵盤聚焦才現身（CSS），平時不添雜訊。
- */
-function DetailButton({ nodeId, runDate = null }: { nodeId: string | undefined; runDate?: string | null }) {
-  if (!nodeId) return null;
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      className="detail"
-      aria-label="打開詳情側板"
-      title={`詳情（${hotkeyCaps("daylist.panel")}）`}
-      onClick={(e: MouseEvent<HTMLButtonElement>) => {
-        e.stopPropagation();
-        const ui = useUiStore.getState();
-        ui.select(nodeId, runDate);
-        ui.setPanelOpen(true);
-      }}
-    >
-      詳情
-    </button>
-  );
-}
-
-/**
- * 單擊票面＝選中＋開詳情側板（回饋甲 D-主-132）：當日清單與串流的列、締切列共用——跟「詳情」小字鈕同一條路
- * （select＋setPanelOpen）。Ctrl／⌘／Shift＋點是多選，不開；
- * 點在推遲、rep、⋯、章、詳情這些鈕上不開；拖曳不開（openOnClick）。
+ * 單擊票面＝選中＋開詳情側板（回饋甲 D-主-132）：當日清單與串流的列、締切列共用。
+ * Ctrl／⌘／Shift＋點是多選，不開；點在 rep、⋯、章這些鈕上不開；拖曳不開（openOnClick）。
  */
 function armOpenDetail(e: MouseEvent<HTMLDivElement>, nodeId: string | undefined, runDate: string | null = null): void {
   if (!nodeId || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -940,12 +821,10 @@ export interface DueRowProps {
   onSelect(): void;
 }
 
-/** 締切列（原型 :1088-1094）：〆＋圓牌（v1.31 點擊改掛路線／列車）＋標題＋「詳情」＋「執行 M/D」或「未排乘車日」（單發票點擊直排乘車日） */
+/** 締切列（D-1.47-3）：〆＋圓牌（純路線識別）＋標題＋已排「執行 M/D」（單發票點擊原地改期）或唯讀「未排乘車日」 */
 export function DueRow({ due, node, route, selected, onSelect }: DueRowProps) {
   const name = node?.name ?? "";
   const exec = node?.scheduled_on ?? null;
-  const lineName = route?.name ?? "無路線";
-  const reattach = useReattach(node);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const today = todayKey(dayStartHour);
   const isRepeat = node ? parseRule(node.repeat_rule) !== null : false;
@@ -965,28 +844,7 @@ export function DueRow({ due, node, route, selected, onSelect }: DueRowProps) {
       <span className="sime-g" aria-hidden>
         〆
       </span>
-      {reattach.can ? (
-        <button
-          type="button"
-          tabIndex={-1}
-          data-pop-toggle
-          className="roundel-s ns-reattach-btn"
-          style={{ background: "transparent" }}
-          aria-haspopup="dialog"
-          aria-expanded={reattach.isOpen}
-          aria-label={`改掛路線或列車（目前：${lineName}）`}
-          title={`改掛到別的路線／列車（目前：${lineName}）`}
-          onClick={(e: MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            reattach.open(e.currentTarget);
-          }}
-        >
-          <RouteRoundel route={route ?? null} size={19} emptyMode="temp" />
-        </button>
-      ) : (
-        <RouteRoundel route={route ?? null} size={19} emptyMode="temp" />
-      )}
-      {reattach.picker}
+      <RouteRoundel route={route ?? null} size={19} emptyMode="temp" />
       <div className="prow-main">
         <NodeCrumb parentId={node?.parent_id} compact />
         <span className="t" title={name}>
@@ -994,19 +852,16 @@ export function DueRow({ due, node, route, selected, onSelect }: DueRowProps) {
         </span>
         {node && <EntityTagPills entityType="node" entityId={node.id} max={3} compact />}
       </div>
-      <DetailButton nodeId={node?.id} />
-      {node && !isRepeat ? (
+      {node && !isRepeat && exec ? (
         <QuickExecChip
           nodeId={node.id}
           scheduledOn={exec}
           scheduledEnd={node.scheduled_end}
           today={today}
-          className={cx(exec ? "due-tag" : "noexec", "ns-due-exec-btn")}
-          title={exec ? "點擊修改乘車日／區間" : "點擊排定乘車日／區間"}
+          className="due-tag ns-due-exec-btn"
+          title="點擊修改乘車日／區間"
         >
-          {exec
-            ? `執行 ${hasDateSpan(node) ? formatDateRangeBadge(exec, node.scheduled_end) : mmdd(exec)}`
-            : "＋排乘車日"}
+          執行 {hasDateSpan(node) ? formatDateRangeBadge(exec, node.scheduled_end) : mmdd(exec)}
         </QuickExecChip>
       ) : exec ? (
         <span className="due-tag">執行 {mmdd(exec)}</span>

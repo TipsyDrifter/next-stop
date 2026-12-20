@@ -19,8 +19,6 @@ import { moveNodeTo } from "../../common/moveTo";
 import { MSheet, MSheetItem } from "../../common/MSheet";
 import { useUiStore } from "../../../store/uiStore";
 import { makeScheduleActions } from "../../schedule/scheduleActions";
-import { useMobileDetailStore } from "../detail/mobileDetailStore";
-import { pressSelect } from "../mobileSelect";
 import { MobileTicketSheet } from "../MobileTicketSheet";
 import { cardFromTreeNode } from "../routemap/routeMapActions";
 import { logTicket, renameTicket } from "../useMobileToday";
@@ -35,17 +33,13 @@ export interface MobileBoardCardSheetProps {
   onClose(): void;
 }
 
-export function MobileBoardCardSheet({ node, today, parked, order, backId, onClose }: MobileBoardCardSheetProps) {
+export function MobileBoardCardSheet({ node, today, parked, backId, onClose }: MobileBoardCardSheetProps) {
   const occ = useNodeStore((s) => s.currentOccurrences[node.id]);
   // 有子項的列車不是卡，不掛車站
   const hasStations = useNodeStore((s) => !node.has_kids && !!node.route_id && routeStations(s.stations, node.route_id).length > 0);
   const [stationOpen, setStationOpen] = useState(false);
   const actions = useMemo(() => makeScheduleActions("mobile"), []);
 
-  const openDetail = () => {
-    onClose();
-    useMobileDetailStore.getState().open(node.id);
-  };
   const remove = () => {
     onClose();
     void confirmAndDeleteNode(node.id);
@@ -55,7 +49,6 @@ export function MobileBoardCardSheet({ node, today, parked, order, backId, onClo
     return (
       <MSheet list title={node.name} backId={backId} onClose={onClose}>
         <p className="m-tks-note">已收進車庫——要改先回到運行</p>
-        <MSheetItem onClick={openDetail}>詳情…</MSheetItem>
         <MSheetItem danger cut onClick={remove}>
           刪除
         </MSheetItem>
@@ -103,19 +96,7 @@ export function MobileBoardCardSheet({ node, today, parked, order, backId, onClo
       ))}
     </div>
   );
-  const below = (
-    <div className={hasStations ? "m-tks-pair" : undefined}>
-      {hasStations && <MSheetItem onClick={() => setStationOpen(true)}>車站…</MSheetItem>}
-      <MSheetItem
-        onClick={() => {
-          onClose();
-          pressSelect("board", node.id, order);
-        }}
-      >
-        選取
-      </MSheetItem>
-    </div>
-  );
+  const below = hasStations ? <MSheetItem onClick={() => setStationOpen(true)}>車站…</MSheetItem> : undefined;
 
   return (
     <MobileTicketSheet

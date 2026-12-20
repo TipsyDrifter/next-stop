@@ -213,19 +213,20 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
 
 /* ═══════════ 五、收件匣卡片 ═══════════ */
 
-[data-shell="mobile"] .ns-notes-milist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+[data-shell="mobile"] .ns-notes-milist { --ns-minbox-stamp-w: 64px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 [data-shell="mobile"] .ns-notes-mitem { list-style: none; position: relative; }
 
-/* 共用：meta 小字行 */
+/* 共用：meta 小字行與 #荷札上距（3A-4：統一便條與臨時車票之字級、色階、行距與荷札節奏） */
 [data-shell="mobile"] .ns-notes-mmeta {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px;
   margin-top: 6px;
-  font-size: var(--fs-micro); line-height: 1.6; letter-spacing: .05em; color: var(--color-ink-soft);
+  font-size: var(--fs-xs); line-height: 1.5; letter-spacing: .04em; color: var(--color-ink-faint);
 }
-[data-shell="mobile"] .ns-notes-mmeta .sep { color: var(--color-ink-faint); }
-[data-shell="mobile"] .ns-notes-mkind { font-size: 9px; letter-spacing: .3em; color: var(--ink-mid); } /* 票券尺寸：照原型 */
+[data-shell="mobile"] .ns-notes-mmeta .sep { color: var(--color-ink-faint); opacity: .72; }
+[data-shell="mobile"] .ns-notes-mkind { font-size: var(--fs-xs); font-weight: 500; letter-spacing: .08em; color: var(--color-ink-soft); }
+[data-shell="mobile"] .ns-notes-milist .ns-notes-mitags { display: flex; margin-top: 7px; }
 
-/* 5-1 紙片（未整理的筆記）：便條本撕下來的一張——上緣一排撕孔（遮罩在 ::before 的紙面上，陰影留在外層） */
+/* 5-1 紙片（未整理的筆記）：便條本撕下來的一張——上緣一排撕孔（遮罩在 ::before 的紙面上，陰影留在外層）；右側受付章欄與臨時車票同寬 64px */
 [data-shell="mobile"] .ns-notes-mslip {
   position: relative;
   border-radius: var(--radius-card);
@@ -235,38 +236,51 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
   content: ""; position: absolute; inset: 0; z-index: 0;
   border-radius: var(--radius-card);
   background: var(--color-paper-high);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-hi);
   -webkit-mask: radial-gradient(circle 2.6px at 50% 0, transparent 96%, currentColor 100%) 0 0 / 13px 100% repeat-x;
   mask: radial-gradient(circle 2.6px at 50% 0, transparent 96%, currentColor 100%) 0 0 / 13px 100% repeat-x;
-  transition: border-color var(--dur-fast);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
-[data-shell="mobile"] .ns-notes-mitem.is-sel .ns-notes-mslip::before { border-color: var(--sel-fg); } /* 選中＝作用中色（粉彩靛、銀河金；UI 丙-1） */
+[data-shell="mobile"] .ns-notes-mitem.is-sel .ns-notes-mslip::before {
+  border-color: var(--sel-fg);
+  box-shadow: var(--glass-hi), inset 0 0 0 1px var(--sel-fg);
+}
 [data-shell="mobile"] .ns-notes-mslip > * { position: relative; z-index: 1; }
 
 [data-shell="mobile"] .ns-notes-mslip-body {
-  display: block; width: 100%; min-height: 72px;
-  padding: 15px 66px 12px 16px; /* 右側讓出 42px 受付章（D-筆-31）＋留白 */
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--ns-minbox-stamp-w); align-items: stretch;
+  width: 100%; min-height: 76px; padding: 0;
   background: transparent; border: 0; border-radius: var(--radius-card);
   font-family: inherit; text-align: left; color: var(--color-ink);
   cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 [data-shell="mobile"] .ns-notes-mslip-body:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-[data-shell="mobile"] .ns-notes-mslip-body .ns-notes-uke { position: absolute; top: 12px; right: 14px; }
+[data-shell="mobile"] .ns-notes-mslip-main {
+  display: flex; flex-direction: column; justify-content: center;
+  min-width: 0; padding: 14px 8px 12px 15px;
+}
+[data-shell="mobile"] .ns-notes-mslip-stamp {
+  display: grid; place-items: center;
+}
 [data-shell="mobile"] .ns-notes-mslip-text {
-  font-size: var(--fs-body); line-height: 1.75; letter-spacing: .03em; white-space: pre-line; overflow-wrap: anywhere;
+  font-size: var(--fs-body); line-height: 1.65; letter-spacing: .03em; white-space: pre-line; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
-/* 5-2 臨時券（沒日期、沒路線的車票）：票根色帶「臨」／票面兩行／受付章欄 */
+/* 5-2 臨時券（沒日期、沒路線的車票）：票根色帶「臨」／票面／受付章欄（與便條共享 64px 右欄中心軸線） */
 [data-shell="mobile"] .ns-notes-mtk {
   border-radius: var(--radius-card);
   background: var(--color-paper-high);
-  border: 1px solid var(--color-line);
-  box-shadow: var(--shadow-card);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-hi), var(--shadow-card);
   overflow: hidden;
-  transition: border-color var(--dur-fast);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
-[data-shell="mobile"] .ns-notes-mitem.is-sel .ns-notes-mtk { border-color: var(--sel-fg); }
+[data-shell="mobile"] .ns-notes-mitem.is-sel .ns-notes-mtk {
+  border-color: var(--sel-fg);
+  box-shadow: var(--glass-hi), inset 0 0 0 1px var(--sel-fg), var(--shadow-card);
+}
 /* 操作 9（D-FB-4）：手機收件匣多選（勾選圈＋選中底＋頂列選取鈕） */
 [data-shell="mobile"] .ns-notes-mselbtn {
   margin-left: 8px; padding: 2px 8px; min-height: 28px;
@@ -278,26 +292,27 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
   border-color: var(--accent); background: var(--sel-bg); color: var(--sel-fg);
 }
 [data-shell="mobile"] .ns-notes-mitem.is-selecting .ns-notes-mslip-body {
-  padding-left: 44px;
+  grid-template-columns: 38px minmax(0, 1fr) var(--ns-minbox-stamp-w);
 }
-[data-shell="mobile"] .ns-notes-mitem.is-selecting .ns-notes-mslip-body > .m-sel-check {
-  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+[data-shell="mobile"] .ns-notes-mitem.is-selecting .ns-notes-mslip-main {
+  padding-left: 6px;
 }
 [data-shell="mobile"] .ns-notes-mitem.is-selecting .ns-notes-mtk-face {
-  grid-template-columns: 38px 36px minmax(0, 1fr) 60px;
+  grid-template-columns: 38px 38px minmax(0, 1fr) var(--ns-minbox-stamp-w);
 }
 [data-shell="mobile"] .ns-notes-mitem.is-picked .ns-notes-mslip::before {
   border-color: var(--accent);
+  box-shadow: var(--glass-hi), inset 0 0 0 1px var(--accent);
   background: linear-gradient(var(--sel-bg), var(--sel-bg)), var(--color-paper-high);
 }
 [data-shell="mobile"] .ns-notes-mitem.is-picked .ns-notes-mtk {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-card);
+  box-shadow: var(--glass-hi), inset 0 0 0 1px var(--accent), var(--shadow-card);
   background: linear-gradient(var(--sel-bg), var(--sel-bg)), var(--color-paper-high);
 }
 [data-shell="mobile"] .ns-notes-mtk-face {
-  display: grid; grid-template-columns: 40px minmax(0, 1fr) 60px; align-items: stretch;
-  width: 100%; min-height: 66px; padding: 0;
+  display: grid; grid-template-columns: 42px minmax(0, 1fr) var(--ns-minbox-stamp-w); align-items: stretch;
+  width: 100%; min-height: 76px; padding: 0;
   background: transparent; border: 0;
   font-family: inherit; text-align: left; color: var(--color-ink);
   cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -315,10 +330,13 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
   border: 1.4px dashed currentColor;
   font-family: var(--font-display); font-weight: 600; font-size: 11px; /* 票券尺寸：照原型 */
 }
-[data-shell="mobile"] .ns-notes-mtk-body { display: block; min-width: 0; padding: 10px 8px 10px 12px; }
+[data-shell="mobile"] .ns-notes-mtk-body {
+  display: flex; flex-direction: column; justify-content: center;
+  min-width: 0; padding: 12px 8px 12px 13px;
+}
 [data-shell="mobile"] .ns-notes-mtk-body .fare { display: block; font-size: 9px; letter-spacing: .3em; color: var(--ink-mid); } /* 票券尺寸：照原型 */
 [data-shell="mobile"] .ns-notes-mtk-title {
-  display: block; margin-top: 3px;
+  display: block; margin-top: 2px;
   font-size: var(--fs-ticket); font-weight: 500; line-height: 1.45; letter-spacing: .03em;
   overflow-wrap: anywhere;
 }
@@ -327,12 +345,18 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
   border-left: 1px dashed var(--color-dash);
 }
 
-/* 5-3 去處列（選中才出現；按鈕 ≥44px、三欄可兩排） */
+/* 5-3 去處列（3A-4：平滑 grid-template-rows: 0fr -> 1fr ＋ opacity 展開收合，切換卡片柔和推移不彈跳；按鈕 ≥44px） */
+[data-shell="mobile"] .ns-notes-mdest-wrap {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows var(--dur) var(--ease), opacity var(--dur-fast) var(--ease-soft);
+}
+[data-shell="mobile"] .ns-notes-mdest-clip { overflow: hidden; min-height: 0; }
+[data-shell="mobile"] .ns-notes-mitem.is-sel .ns-notes-mdest-wrap { grid-template-rows: 1fr; opacity: 1; }
 [data-shell="mobile"] .ns-notes-mdest {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-  padding: 12px;
+  padding: 10px 12px 11px;
   border-top: 1px dashed var(--color-dash);
-  animation: nsNotesMFade var(--dur) var(--ease-soft);
+  background: color-mix(in srgb, var(--color-ink) 2%, transparent);
 }
 [data-shell="mobile"] .ns-notes-mact {
   min-height: 44px; padding: 4px 6px;
@@ -351,11 +375,16 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
    （不在 .ns-btn 家族、丙-2 手機收斂時再併），這裡只把危險色接上同一組 token，class 用全 App 統一的 .ns-btn-danger */
 [data-shell="mobile"] .ns-notes-mact.ns-btn-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
 [data-shell="mobile"] .ns-notes-mact.ns-btn-danger:active { border-color: var(--danger); color: var(--danger); background: var(--danger-bg); }
-/* 筆記紙片的去處四顆（變待辦／留作筆記／記成日記／刪除）：一排四格；窄機（≤360）兩排兩格 */
+/* 筆記紙片與臨時車票的去處四顆：一排四格；窄機（≤360）兩排兩格 */
 [data-shell="mobile"] .ns-notes-mdest.is-four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 [data-shell="mobile"] .ns-notes-mdest.is-four .ns-notes-mact { padding: 4px 2px; letter-spacing: .04em; }
 @media (max-width: 360px) {
   [data-shell="mobile"] .ns-notes-mdest.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-shell="mobile"] .ns-notes-mdest-wrap,
+  [data-shell="mobile"] .ns-notes-mslip::before,
+  [data-shell="mobile"] .ns-notes-mtk { transition: none; }
 }
 
 /* ═══════════ 六、筆記列表 ═══════════ */
@@ -1499,7 +1528,8 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
 [data-shell="mobile"] .ns-notes-mtoolbtn::after {
   content: ""; position: absolute; inset: -3px 0;
 }
-[data-shell="mobile"] .ns-notes-mtoolbtn.is-hash {
+[data-shell="mobile"] .ns-notes-mtoolbtn.is-hash,
+[data-shell="mobile"] .ns-notes-mtoolbtn.is-at {
   border-style: solid; border-color: var(--color-line);
   background: color-mix(in srgb, var(--color-paper-high) 70%, transparent);
   color: var(--color-ink);
@@ -2429,4 +2459,44 @@ html[data-shell="mobile"][data-m-layer] .ns-notes-fab,
   content: "";
   position: absolute;
   inset: -8px -4px;
+}
+
+/* 14-6 v1.49 手機 `@路線`／`@日期` 即時補完建議列與閱讀態行內小牌（D-1.47-9） */
+[data-shell="mobile"] .ns-notes-msugrow.is-cut {
+  margin-top: 2px;
+  border-top: 1px dashed var(--color-line);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+[data-shell="mobile"] .ns-notes-msugrow .ns-notes-mdateico {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-used) 65%, transparent);
+  color: var(--color-ink-soft);
+}
+[data-shell="mobile"] .ns-notes-msugrow .n {
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+}
+[data-shell="mobile"] .ns-notes-mmd .ns-md-mention {
+  -webkit-tap-highlight-color: transparent;
+}
+/* 視覺維持緊湊行內膠囊不撐開段落行距，觸控熱區上下外擴至 >= 44px */
+[data-shell="mobile"] .ns-notes-mmd .ns-md-mention::after {
+  content: "";
+  position: absolute;
+  inset: -8px -2px;
+}
+[data-shell="mobile"] .ns-notes-mmd .ns-md-mention:active {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+[data-shell="mobile"] .ns-notes-mmd .ns-md-mention:active .ns-md-mention-ico {
+  color: var(--sel-fg);
 }

@@ -15,7 +15,8 @@
 import { KIND_LABEL, canHaveChildren, isTaskKind, parseRule, type NodeKind, type NodeRow, type NodeStatus } from "../../domain";
 import { REPEAT_ONLY_MSG, nodeRepo, type CurrentOccurrence } from "../../data";
 import { effectiveTime, isTimeOverridden } from "../../domain/scheduledTime";
-import { isSettling, openDescendantCount, useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, isSettling, openDescendantCount, pushNodeCompositeUndo, useNodeStore } from "../../store/nodeStore";
+import { runWithoutEditUndo } from "../../store/editUndoStore";
 import { useUiStore } from "../../store/uiStore";
 import { kidCountOf, teikiState } from "../panel/panelRules";
 import { timeReceipt } from "../mobile/MobileTimeSheet";
@@ -38,7 +39,7 @@ export async function resetRunTimeFlow(id: string, day: string): Promise<{ ok: b
   const r = await ns().clearRunTime(id, day);
   if (r.ok) {
     const message = timeReceipt("reset", null);
-    ui().showToast(undoable ? { message, actionLabel: "復原", onAction: () => void ns().setRunTime(id, day, prev) } : { message });
+    ui().showToast(undoable ? { message, actionLabel: "復原", onAction: bindNodeToastUndo(() => ns().setRunTime(id, day, prev)) } : { message });
   }
   return r;
 }
@@ -265,22 +266,35 @@ export async function toggleStopoverFlow(id: string): Promise<void> {
       ui().showToast({
         message: "已解除途中下車",
         actionLabel: "復原",
-        onAction: () => void ns().updateNode(id, { status: "paused" }),
+        onAction: bindNodeToastUndo(() => ns().updateNode(id, { status: "paused" })),
       });
     }
     return;
   }
   const prev = node.status;
-  if (prev === "done") await ns().setCompleted(id, false);
+  if (prev === "done") {
+    const r = await runWithoutEditUndo(async () => {
+      await ns().setCompleted(id, false);
+      return ns().updateNode(id, { status: "paused" });
+    });
+    if (r.ok) {
+      const compositeToken = pushNodeCompositeUndo("途中下車", id, async () => {
+        await ns().setCompleted(id, true);
+      });
+      ui().showToast({
+        message: "已蓋途中下車印記",
+        actionLabel: "復原",
+        onAction: bindNodeToastUndo(() => ns().setCompleted(id, true), compositeToken),
+      });
+    }
+    return;
+  }
   const r = await ns().updateNode(id, { status: "paused" });
   if (r.ok) {
     ui().showToast({
       message: "已蓋途中下車印記",
       actionLabel: "復原",
-      onAction: () => {
-        if (prev === "done") void ns().setCompleted(id, true);
-        else void ns().updateNode(id, { status: prev });
-      },
+      onAction: bindNodeToastUndo(() => ns().updateNode(id, { status: prev })),
     });
   }
 }

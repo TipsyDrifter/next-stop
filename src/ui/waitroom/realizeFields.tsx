@@ -10,7 +10,7 @@
 import type { CompositionEvent, KeyboardEvent, ReactNode } from "react";
 import { DateChip } from "../common/DateChip";
 import { ClockInput } from "../common/ClockInput";
-import { DurationPicker } from "../common/DurationPicker";
+import { DurationField } from "../common/DurationPicker";
 import { Select } from "../common/Select";
 import { groupRoutesByLine } from "../notes/useAttachOptions";
 import { BLOCKED_TEXT, REALIZE_TEXT, type RealizeDraft } from "./waitroomParts";
@@ -171,7 +171,7 @@ export function RealizeFields({ d, shell, ime }: { d: RealizeDraft; shell: "desk
                 label: "時長",
                 top: true,
                 children: (
-                  <DurationPicker
+                  <DurationField
                     value={d.durationMin}
                     onChange={(min) => {
                       if (min !== null) d.setDurationMin(min);

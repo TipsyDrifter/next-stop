@@ -28,13 +28,6 @@
 .ns-outline .stub button.badge:hover { color: var(--accent); }
 .ns-outline .stub button.badge:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
-/* ═══ 票種小字當按鈕（點擊開詳情側板；hover 轉作用中色） ═══ */
-.ns-outline button.fare-class {
-  padding: 0; background: transparent; border: 0; cursor: pointer; line-height: inherit;
-  transition: color .15s;
-}
-.ns-outline button.fare-class:hover { color: var(--accent); }
-
 /* ═══ .title 位置的輸入框（新增草稿／改名）：同款字、透明無邊 ═══ */
 .ns-outline .ticket input.title {
   display: block; width: 100%; min-width: 160px;
@@ -67,11 +60,12 @@
 .ns-outline .meta .date:hover { color: var(--accent); }
 .ns-outline .meta .date.chip:hover { color: var(--accent); border-color: var(--accent); }
 .ns-outline .meta .fold-note { color: var(--color-ink-faint); }
-/* 原型沒有的控件：空日期入口（＋執行日／＋締切）hover／選中才現身 */
+/* D-1.47-3：滑過／選中票面最多只浮現單一顆「▶ 発車」（TodayRowDepart 借 .meta-hover；大綱不顯示今日頁專屬 N 鍵帽） */
 .ns-outline .meta .meta-hover { display: inline-flex; align-items: center; gap: 8px; opacity: 0; transition: opacity .15s; }
 .ns-outline .ticket:hover .meta-hover,
 .ns-outline .ticket.selected .meta-hover,
 .ns-outline .meta-hover:focus-within { opacity: 1; }
+.ns-outline .ns-tt-todaydep .ns-tt-kbd { display: none; }
 /* 列的 ⋯ 鈕（10-20 磨光②；outline.add.*／indent／outdent／reorder／rename／delete 的滑鼠入口）：票右下角，與右上角票種小字對稱。
    常駐淡態（UI 丙-3 B3，視覺規範 §3.1 #1）：平常 --dim，列被 hover／選中（＝鍵盤聚焦那一列）或選單開著時轉實；
    長相對齊今日列 .stamp-zone .row-more（法則 06 同一件事同一個樣子；規範 §1.7 ⋯＝共用 SVG 三點）：

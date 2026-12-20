@@ -94,11 +94,21 @@ import {
 } from "../../../domain/timetable";
 import type { AttachmentDraft } from "../../../domain/attachments";
 import { linkLabelOf, linkOfRow, taskEstimateOf } from "../../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../../domain/timetableScheduledEnd";
 import { fillContinuation } from "../../../domain/timetableFillCont";
-import { clockDateLabel, clockRangeLabel, longBlockAsk } from "../../../domain/timetableClockInput";
+import {
+  clockCalendarDaysInRange,
+  clockDateLabel,
+  clockRangeLabel,
+  liveStartLowerBound,
+  longBlockAsk,
+  pickSpanEndDay,
+  pickSpanStartDay,
+  shiftClockToCalendarDay,
+} from "../../../domain/timetableClockInput";
 import { TT_TEXT, blockMarker, useTimetableStore } from "../../../store/timetableStore";
 import { useUiStore } from "../../../store/uiStore";
-import { dayWindow } from "../../../lib/date";
+import { dayWindow, toDateKey } from "../../../lib/date";
 import { CategoryGrid } from "../parts/CategoryGrid";
 import { LinkPicker, LinkRow } from "../parts/LinkPicker";
 import { TT_TAG_BLOCK } from "../../../domain/timetableTags";
@@ -112,6 +122,7 @@ import { useBackLayer } from "../../mobile/backStack";
 import { FixedTagChips, MobileTagDraft, draftKeys, fixedTagsOf, tagNameOf, useTimetableTagMaps } from "../parts/TimetableTagChips";
 import {
   Actions,
+  BlockDateButton,
   Expand,
   Opt,
   Row,
@@ -204,6 +215,8 @@ export function BlockPanel({ onDone }: PanelProps) {
     return { start: now - MIN, end: now, cat: null as string | null };
   })();
   const [start, setStart] = useState(init.start);
+  const [pinnedStartDay, setPinnedStartDay] = useState<string | null>(null);
+  const [pinnedEndDay, setPinnedEndDay] = useState<string | null>(null);
   // 磨光⑤ 甲′：兩格共用的參考日（到着初值常在隔天，不能各自算）
   const refDay = usePanelRefDay(init.start);
   // 長塊確認行：按了「補上／改好了」沒確認 ⇒ 抖一下、焦點放到確定鈕
@@ -411,13 +424,45 @@ export function BlockPanel({ onDone }: PanelProps) {
     );
   }
 
-  // 磨光⑦：運行中＝舊 RestartPanel 的範圍（剛発車不到一分鐘時以實際開始為上限；往前最多一天，再早就該用補記）
+  // 2B-2（D-1.47-5）：運行中改出發時間放寬至往前 14 天（若原出發更早則保留原出發；> 12h 走既有 longBlockAsk 二次確認）
   const startHi = live ? Math.max(init.start, now - MIN) : end - MIN;
-  const startLo = live ? Math.min(init.start, startHi) - 24 * 60 * MIN : 0;
+  const startLo = live ? liveStartLowerBound(init.start, startHi) : 0;
   // 剛到站：別台按到着的時刻可能晚於面板打開那一刻的「現在」
   const endHi = arrived && block?.ended_at ? Math.max(now, msOf(block.ended_at)) : now;
-  const setStartClamped = (v: number): void => setStart(clamp(v, startLo, startHi));
-  const setEndClamped = (v: number): void => setEnd(clamp(v, start + MIN, endHi));
+  const todayCalKey = toDateKey(new Date(endHi));
+  const setStartClamped = (v: number): void => {
+    const next = clamp(v, startLo, startHi);
+    setStart(next);
+    if (pinnedStartDay && toDateKey(new Date(next)) !== pinnedStartDay) setPinnedStartDay(null);
+  };
+  const setEndClamped = (v: number): void => {
+    const next = clamp(v, start + MIN, endHi);
+    setEnd(next);
+    if (pinnedEndDay && toDateKey(new Date(next)) !== pinnedEndDay) setPinnedEndDay(null);
+  };
+  // 保留跨午夜相鄰 2 天的單鍵切換體驗（超過 2 天改由日期鈕開月曆自由挑選，版面清爽不膨脹）
+  const startDays = live
+    ? clockCalendarDaysInRange(Math.min(init.start, startHi - 24 * 60 * MIN), startHi)
+    : clockCalendarDaysInRange(Math.min(init.start, start), startHi);
+  const endDays = !live ? clockCalendarDaysInRange(start + MIN, endHi) : [];
+  const pickStartDay = (dk: string): void => {
+    if (live) {
+      const next = shiftClockToCalendarDay(start, dk, startLo, startHi);
+      setStart(next);
+      setPinnedStartDay(toDateKey(new Date(next)));
+      return;
+    }
+    const next = pickSpanStartDay(start, end, dk, startLo, endHi);
+    setStart(next.start);
+    setEnd(next.end);
+    setPinnedStartDay(toDateKey(new Date(next.start)));
+    if (next.end !== end) setPinnedEndDay(toDateKey(new Date(next.end)));
+  };
+  const pickEndDay = (dk: string): void => {
+    const next = pickSpanEndDay(start, end, dk, endHi);
+    setEnd(next);
+    setPinnedEndDay(toDateKey(new Date(next)));
+  };
 
   const submit = (e: MouseEvent<HTMLButtonElement>, longOk = false): void => {
     if (!clockDraftsOk(e.currentTarget)) return;
@@ -448,9 +493,10 @@ export function BlockPanel({ onDone }: PanelProps) {
     const note = noteEdit();
     const loc = locationEdit();
     if (mode === "fill" && sheet?.kind === "fill") {
-      // 連續補（1-4）：先算幾何、不等寫完
+      // 連續補（1-4）：先算幾何、不等寫完；若起訖改選到完全脫離原本空白段（跨多日回補別天）則直接關面板
       const piece = { start: sheet.start, end: toNow ? now : sheet.end };
-      const c = fillContinuation(piece, { start, end }, sheet.cont?.rest ?? [], now);
+      const overlapsPiece = end > piece.start && start < piece.end;
+      const c = overlapsPiece ? fillContinuation(piece, { start, end }, sheet.cont?.rest ?? [], now) : { next: null, rest: [] };
       if (c.next) openSheet({ kind: "fill", start: c.next.start, end: c.next.end, cont: { rest: c.rest, toNow: toNow && c.next.end >= now } });
       else onDone();
       void fill(cat, start, end, link, tagDraft ?? [], offNames, ackLong, note, loc, photoDrafts.length ? photoDrafts : undefined);
@@ -567,10 +613,14 @@ export function BlockPanel({ onDone }: PanelProps) {
   };
   const snapPrev = prevEnd;
   const snapNext = nextStart;
-  // 己：待確認（D-時-170）與「沒預估時用什麼當門檻」（舊預估面板的那一句）都只看運行中那班
-  const liveMarker = live && block ? blockMarker(block, catById, longRunMaxMin, now, linkInfo) : null;
+  // 己＋2B-1：待確認（D-時-170）與「沒預估時用什麼當門檻」都只看運行中那班
+  const liveMarker = live && block ? blockMarker(block, catById, longRunMaxMin, now, linkInfo, dayStartHour) : null;
   const livePending = !!liveMarker && liveMarker.kind !== "none" && liveMarker.pending;
-  const fallback = live && block && estValue === null ? thresholdOf(null, catById[block.category_id] ?? null, longRunMaxMin, taskEstimateOf(block, linkInfo)) : null;
+  const liveSched = live && block && estValue === null ? resolveBlockSchedule(block, linkInfo, dayStartHour) : null;
+  const fallback =
+    live && block && estValue === null
+      ? thresholdOf(null, catById[block.category_id] ?? null, longRunMaxMin, liveSched ? liveSched.durationMin : taskEstimateOf(block, linkInfo))
+      : null;
 
   /* 合併列（改一塊才有；運行中的塊不會開這個面板，repository 仍會擋） */
   const mergeRow =
@@ -727,11 +777,23 @@ export function BlockPanel({ onDone }: PanelProps) {
           hi={startHi}
           onChange={setStartClamped}
           refDay={refDay}
+          calendarDay={pinnedStartDay ?? undefined}
+          dateLabel="other"
           label="発車時刻"
           handleRef={startClock}
           onEnter={() => (live ? undefined : endClock.current?.focus())}
           enterKeyHint={live ? "done" : "next"}
           autoFocus={desk && ((mode === "fill" && !cont) || focusStart)}
+        />
+        <BlockDateButton
+          valueMs={start}
+          refDay={refDay}
+          min={live ? toDateKey(new Date(startLo)) : undefined}
+          max={toDateKey(new Date(live ? startHi : endHi))}
+          today={todayCalKey}
+          label="発車日期"
+          quickDays={startDays}
+          onPickDay={pickStartDay}
         />
         {snapPrev !== null && (
           <Opt solid dropDraft on={start === snapPrev} onClick={() => setStartClamped(snapPrev)}>
@@ -752,9 +814,21 @@ export function BlockPanel({ onDone }: PanelProps) {
               hi={endHi}
               onChange={setEndClamped}
               refDay={refDay}
+              calendarDay={pinnedEndDay ?? undefined}
+              dateLabel="other"
               label="到着時刻"
               handleRef={endClock}
               autoFocus={desk && !!cont}
+            />
+            <BlockDateButton
+              valueMs={end}
+              refDay={refDay}
+              min={toDateKey(new Date(start))}
+              max={todayCalKey}
+              today={todayCalKey}
+              label="到着日期"
+              quickDays={endDays}
+              onPickDay={pickEndDay}
             />
             {snapNext !== null && (
               <Opt solid dropDraft on={end === snapNext} onClick={() => setEndClamped(snapNext)}>
@@ -774,6 +848,8 @@ export function BlockPanel({ onDone }: PanelProps) {
                 );
                 setStart(next.startMs);
                 setEnd(next.endMs);
+                if (pinnedStartDay && toDateKey(new Date(next.startMs)) !== pinnedStartDay) setPinnedStartDay(null);
+                if (pinnedEndDay && toDateKey(new Date(next.endMs)) !== pinnedEndDay) setPinnedEndDay(null);
               }}
               allowNull={false}
               compact

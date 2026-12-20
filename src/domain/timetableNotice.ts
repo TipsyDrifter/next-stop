@@ -249,6 +249,7 @@ export function buildNoticeState(input: {
   globalMaxMin: number;
   linkLabel?: string | null;
   taskEstimateMin?: number | null;
+  scheduledEndMs?: number | null;
 }): NoticeState {
   let running: NoticeRunning | null = null;
   const r = input.running;
@@ -258,13 +259,20 @@ export function buildNoticeState(input: {
     const th: Threshold | null = thresholdOf(r.estimate_min, cat, input.globalMaxMin, input.taskEstimateMin ?? null);
     const startedAt = msOf(r.started_at);
     const startedLabel = fmtClock(startedAt) + TT_NOTICE_TEXT.startedSuffix;
+    const hasOwnEst = r.estimate_min !== null && r.estimate_min > 0;
+    const effSchedEnd =
+      !hasOwnEst && th?.source === "task" && input.scheduledEndMs !== undefined && input.scheduledEndMs !== null && Number.isFinite(input.scheduledEndMs)
+        ? input.scheduledEndMs
+        : null;
+    const effFireAt = th ? Math.max(effSchedEnd ?? -Infinity, startedAt + th.min * MIN) : null;
+    const effThresholdMin = th && effFireAt !== null ? Math.max(th.min, Math.ceil((effFireAt - startedAt) / MIN)) : null;
     running = {
       categoryId: r.category_id,
       name,
       glyph: cat ? glyphOf(cat) : "？",
       ...paletteOf(cat ? cat.color_idx : 1),
-      thresholdMin: th ? th.min : null,
-      reminderTitle: th ? TT_NOTICE_TEXT.reminderTitle(name, th.min) : null,
+      thresholdMin: effThresholdMin,
+      reminderTitle: effThresholdMin !== null ? TT_NOTICE_TEXT.reminderTitle(name, effThresholdMin) : null,
       id: r.id,
       startedAt,
       startedLabel,
@@ -337,6 +345,8 @@ export function sortPending(actions: readonly PendingAction[]): PendingAction[] 
 /**
  * 下一次「跑太久」提醒（Android／桌機共用）：running 存在、longRunEnabled、未確認（long_run_ack !== 1）、
  * 門檻非 null、提醒時刻 > now + 60 秒 才回；其餘 null（＝取消）。
+ * 2B-1（D-1.47-5）：若無單班手動覆寫預估、門檻來自任務（`source === "task"`）且有表定結束時刻 `scheduledEndMs`，
+ * 提醒觸發時刻獨立取 `Math.max(scheduledEndMs, startMs + th.min * MIN)`，防晚發車誤擾、早發車不提前擾。
  */
 export function reminderOf(
   running: TimeBlockRow | null,
@@ -344,11 +354,19 @@ export function reminderOf(
   name: string,
   longRunEnabled: boolean,
   now: number,
+  scheduledEndMs: number | null = null,
 ): { blockId: string; fireAt: number; title: string } | null {
   if (!running || !longRunEnabled || running.long_run_ack === 1 || th === null) return null;
-  const fireAt = msOf(running.started_at) + th.min * MIN;
+  const startMs = msOf(running.started_at);
+  const durFireAt = startMs + th.min * MIN;
+  const hasOwnEst = running.estimate_min !== null && running.estimate_min > 0;
+  const fireAt =
+    !hasOwnEst && th.source === "task" && scheduledEndMs !== null && Number.isFinite(scheduledEndMs)
+      ? Math.max(scheduledEndMs, durFireAt)
+      : durFireAt;
   if (!(fireAt > now + 60_000)) return null;
-  return { blockId: running.id, fireAt, title: TT_NOTICE_TEXT.reminderTitle(name, th.min) };
+  const durMin = Math.max(1, Math.round((fireAt - startMs) / MIN));
+  return { blockId: running.id, fireAt, title: TT_NOTICE_TEXT.reminderTitle(name, durMin) };
 }
 
 /** 一則提醒的簽章（去重／比對「已經排好的是不是同一個」用） */
@@ -369,10 +387,11 @@ export function reminderToKeep(
   longRunEnabled: boolean,
   now: number,
   scheduledSig: string | null,
+  scheduledEndMs: number | null = null,
 ): { blockId: string; fireAt: number; title: string } | null {
-  const rem = reminderOf(running, th, name, longRunEnabled, now);
+  const rem = reminderOf(running, th, name, longRunEnabled, now, scheduledEndMs);
   if (rem) return rem;
-  const keep = reminderOf(running, th, name, longRunEnabled, Number.NEGATIVE_INFINITY);
+  const keep = reminderOf(running, th, name, longRunEnabled, Number.NEGATIVE_INFINITY, scheduledEndMs);
   if (!keep || !(keep.fireAt > now)) return null;
   return scheduledSig === null || scheduledSig === reminderSig(keep) ? keep : null;
 }

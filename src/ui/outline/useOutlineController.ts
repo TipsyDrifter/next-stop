@@ -24,24 +24,23 @@ import {
 } from "../../store/nodeStore";
 import { completeNodeFlow, convertKindFlow, moveRunFlow, suspendNodeFlow, toggleStopoverFlow } from "./nodeFlows";
 import { DESKTOP_GUARD_WORDS, leafKindFor, rowGuards } from "./rowGuards";
-import type { PopMenuItem } from "../common/PopMenu";
+import { rowsOf, type PopMenuItem } from "../common/PopMenu";
 import { requestMoveTo } from "../common/moveTo";
 import { moveTargetRule } from "../../domain/moveTo";
 import { matchesStationFilter } from "../../domain/stationTrack";
 import { PARKED_ADD_WHY } from "../../domain/depot";
-import { stationItems } from "../board/boardMenu";
 import { routeStations } from "../board/useRouteBoard";
 import { resolveActiveStationFilter, setRouteStationFilter, useRouteStationFilter } from "./StationTrackBar";
 import { useUiStore } from "../../store/uiStore";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
 import { addDays, todayKey } from "../../lib/date";
+import { lineTodayHotkey } from "../../lines/runtime";
 import type { CommitVia } from "../common/InlineInput";
 import type { QuickExtra } from "../common/quickadd/useQuickAdd";
 import type { OutlineKeyActions } from "./useOutlineKeyboard";
 import { useSelectionStore } from "../../store/selectionStore";
 import { clearIfAny, extendBy, pickClick, selectAll } from "../common/selection/desktopSelection";
 import { armOpenOnClick } from "../common/selection/openOnClick";
-import { copyTicketLink } from "../external/externalBridge";
 
 export type VisibleRow = { type: "node"; id: string; depth: number } | { type: "draft"; depth: number };
 
@@ -829,7 +828,6 @@ export function useOutlineController(containerRef: RefObject<HTMLDivElement | nu
     const g = rowGuards(t, rid, z?.id ?? null, id, { siblingsOf, adaptKind }, DESKTOP_GUARD_WORDS);
     if (!n || !g) return [];
     const { indentWhy, outdentWhy, ticketWhy } = g;
-    /** 先選中、焦點回大綱容器，再做（新增類會開草稿列、草稿自己拿焦點） */
     const run = (fn: () => void) => () => {
       ui().select(id);
       focusContainer();
@@ -853,124 +851,102 @@ export function useOutlineController(containerRef: RefObject<HTMLDivElement | nu
       danger,
       onSelect: run(fn),
     });
-    // 分組（虛線隔開）：新增｜這一列本身（改名…）｜編排 ▾（移動到…、降層｜升層、上移｜下移）｜刪除（赭、最後；視覺規範 §2.4）。
-    // UI 丙-3 B3（E14／E15）補「改名」「刪除」＝F2／Delete 的滑鼠入口（雙擊標題是加速，不算可點的入口）。
-    // 回饋乙：排序與層級收進可展開的「編排 ▾」（PopMenu group；跟手機票卡 sheet 同一種結構），頂層回到 §2.4 的 ≤7。
-    //   有了拖曳之後它們仍是可點的入口（拖曳和快捷鍵都是加速），所以收起來不砍掉。右鍵選單＝這一份（contextMenu.tsx）。
-    const arrange = (it: PopMenuItem): PopMenuItem => ({ ...it, group: "編排" });
-    // 回饋甲 D-主-134（入口體檢 G）：補「詳情」「排今天／排明天」（定期券＝這一班改到今天／明天）「運休／取消運休」（定期券才出）——手機路線圖 ⋯ 本來就有。
-    //   頂層要守 ≤7：新增兩項收進「新增 ▾」（頁首「＋ 新增 ▾」與清單尾常駐列才是主入口，這裡是順手的替代）、排程兩項（定期券多運休）收進「排程 ▾」。
-    //   頂層＝新增 ▾｜詳情・改名・選取｜排程 ▾｜編排 ▾｜刪除。
+    // D-1.47-3：大綱 ⋯ 選單收斂 ≤6 項一步調度：発車｜改期 ▾｜途中下車／本班運休｜移動到…｜新增・編排 ▾｜刪除
+    const editGroup = (it: PopMenuItem): PopMenuItem => ({ ...it, group: "新增・編排" });
+    const isBranch = n.kind === "branch";
     const teiki = parseRule(n.repeat_rule) !== null;
     const occ = ns().currentOccurrences[id];
-    // 定期券的「這一班」＝目前班次（scheduled_on）；退役或沒有班次就淡掉
+    const skipped = occ?.status === "skipped";
+    const settled = occ ? occ.status === "done" || skipped : n.status === "done" || n.status === "paused";
     const parkedWhy = parked ? PARKED_ADD_WHY : null;
     const runWhy = n.status === "done" || !n.scheduled_on ? "這張定期券沒有下一班" : null;
-    return [
-      { ...item("sibling", `同層新增${KIND_LABEL[n.kind]}`, "outline.add.sibling", parkedWhy, keys.addSibling), group: "新增" },
-      {
-        ...item(
+    const depart = lineTodayHotkey("timetable.today.depart");
+
+    const items: PopMenuItem[] = [];
+    if (depart && !isBranch && !parked && !settled) {
+      items.push({
+        key: "depart",
+        label: "発車",
+        onSelect: run(() => depart(id)),
+      });
+    }
+    if (!isBranch && !parked && !settled) {
+      if (teiki) {
+        items.push(
+          { ...item("sched-today", "這一班改到今天", "outline.schedule.today", runWhy, () => keys.scheduleSelected(0)), group: "改期" },
+          { ...item("sched-tomorrow", "這一班改到明天", "outline.schedule.tomorrow", runWhy, () => keys.scheduleSelected(1)), group: "改期" },
+        );
+      } else {
+        items.push(
+          { ...item("sched-today", "排今天", "outline.schedule.today", null, () => keys.scheduleSelected(0)), group: "改期" },
+          { ...item("sched-tomorrow", "排明天", "outline.schedule.tomorrow", null, () => keys.scheduleSelected(1)), group: "改期" },
+          ...(n.scheduled_on !== null
+            ? [{ key: "clear-date", label: "清除乘車日", group: "改期", onSelect: run(() => void ns().reschedule(id, null)) } satisfies PopMenuItem]
+            : []),
+        );
+      }
+    }
+    if (!isBranch) {
+      if (teiki) {
+        items.push(
+          item(
+            "suspend",
+            skipped ? "取消運休" : "本班運休",
+            "outline.suspend",
+            parkedWhy,
+            keys.suspendSelected,
+          ),
+        );
+        if (n.status === "paused" || (!depart && !skipped && n.status !== "done")) {
+          items.push({
+            key: "stopover",
+            label: n.status === "paused" ? "解除途中下車" : "途中下車",
+            disabled: parked,
+            why: parkedWhy ?? undefined,
+            onSelect: run(() => void toggleStopoverFlow(id)),
+          });
+        }
+      } else if (n.status !== "done") {
+        items.push({
+          key: "stopover",
+          label: n.status === "paused" ? "解除途中下車" : "途中下車",
+          disabled: parked,
+          why: parkedWhy ?? undefined,
+          onSelect: run(() => void toggleStopoverFlow(id)),
+        });
+      }
+    }
+    if (moveTargetRule(n.kind)) {
+      items.push({
+        key: "move",
+        label: "移動到…",
+        disabled: parked,
+        why: parkedWhy ?? undefined,
+        onSelect: () => requestMoveTo(id),
+      });
+    }
+    items.push(
+      editGroup(item("sibling", `同層新增${KIND_LABEL[n.kind]}`, "outline.add.sibling", parkedWhy, keys.addSibling, items.length > 0)),
+      editGroup(
+        item(
           "ticket",
           n.kind === "ticket" ? "＋子車票（展開為列車／車廂）" : "新增車票",
           "outline.add.ticket",
           parkedWhy ?? ticketWhy,
           keys.addTicket,
         ),
-        group: "新增",
-      },
-      // 丁 D-主-249：新增支線（主題）——列車、車廂裡放不下，會接到它所在的那一層（keys.addBranch 往上找）；車庫裡的路線淡掉（O-3）
-      ...(n.kind === "branch"
+      ),
+      ...(isBranch
         ? []
-        : [{ key: "branch", label: "新增支線（主題）", group: "新增", disabled: parked, why: parkedWhy ?? undefined, onSelect: run(keys.addBranch) } as PopMenuItem]),
-      // 鏡射「.」：選中＋開側板（單擊票面也會開；這裡是 ⋯ 的可點入口）
-      { key: "panel", label: "詳情", hotkeyId: "outline.panel", cut: true, onSelect: () => row.openPanel(id) },
-      item("rename", "改名", "outline.rename", parkedWhy, keys.renameSelected),
-      // 回饋乙：多選的可點入口（Ctrl／Shift＋點是加速）；車庫裡的路線唯讀（體檢 1）
-      {
-        key: "pick",
-        label: "選取",
-        disabled: parked,
-        why: parkedWhy ?? undefined,
-        onSelect: () => {
-          const sel = useSelectionStore.getState();
-          if (sel.scope === "outline" && sel.ids.length) {
-            if (!sel.ids.includes(id)) sel.toggle("outline", id, visibleIds());
-          } else sel.start("outline", id);
-          ui().select(id);
-          focusContainer();
-        },
-      },
-      // 第三梯 Bug 3：該路線有車站時，支線、列車、車廂、車票皆提供「車站 ▾」快選（含繼承自父層顯示）
-      ...(rid && routeStations(ns().stations, rid).length > 0
-        ? stationItems([n], rid, "車站", t.byId).map((it, idx) => ({
-            ...it,
-            cut: idx === 0,
-            disabled: parked,
-            why: parkedWhy ?? undefined,
-          }))
-        : []),
-      // 排程（鏡射 T／Shift+T＝keys.scheduleSelected）：定期券＝這一班改到今天／明天（⑥ D-主-295），加運休（鏡射 U＝keys.suspendSelected）
-      // 丁 D-主-247：支線是主題，沒有日期 ⇒ 不出排程
-      ...(n.kind === "branch"
-        ? []
-        : teiki
-        ? [
-            {
-              ...item(
-                "suspend",
-                occ?.status === "skipped" ? "取消運休" : "運休",
-                "outline.suspend",
-                parkedWhy,
-                keys.suspendSelected,
-                true,
-              ),
-              group: "排程",
-            },
-            { ...item("sched-today", "這一班改到今天", "outline.schedule.today", parkedWhy ?? runWhy, () => keys.scheduleSelected(0)), group: "排程" },
-            { ...item("sched-tomorrow", "這一班改到明天", "outline.schedule.tomorrow", parkedWhy ?? runWhy, () => keys.scheduleSelected(1)), group: "排程" },
-            {
-              key: "stopover",
-              label: n.status === "paused" ? "解除途中下車" : "途中下車",
-              group: "排程",
-              disabled: parked,
-              why: parkedWhy ?? undefined,
-              onSelect: run(() => void toggleStopoverFlow(id)),
-            },
-          ]
-        : [
-            { ...item("sched-today", "排今天", "outline.schedule.today", parkedWhy, () => keys.scheduleSelected(0), true), group: "排程" },
-            { ...item("sched-tomorrow", "排明天", "outline.schedule.tomorrow", parkedWhy, () => keys.scheduleSelected(1)), group: "排程" },
-            {
-              key: "stopover",
-              label: n.status === "paused" ? "解除途中下車" : "途中下車",
-              group: "排程",
-              disabled: parked,
-              why: parkedWhy ?? undefined,
-              onSelect: run(() => void toggleStopoverFlow(id)),
-            },
-          ]),
-      // 磨光⑤ B1（D-主-55）：跨路線搬遷。沒有快捷鍵（不給 hotkeyId）；挑選器開在側板（requestMoveTo＝選中＋開側板＋請它打開）
-      // 種類搬不了（moveTargetRule 回 null）就不出——側板那顆鈕同一條規則，兩個入口不會一個有一個沒有
-      ...(moveTargetRule(n.kind)
-        ? [
-            arrange({
-              key: "move",
-              label: "移動到…",
-              cut: true,
-              disabled: parked,
-              why: parkedWhy ?? undefined,
-              onSelect: () => requestMoveTo(id),
-            }),
-          ]
-        : []),
-      arrange(item("indent", "降層", "outline.indent", parkedWhy ?? indentWhy, keys.indentSelected, !moveTargetRule(n.kind))),
-      arrange(item("outdent", "升層", "outline.outdent", parkedWhy ?? outdentWhy, keys.outdentSelected)),
-      arrange(item("up", "上移", "outline.reorder.up", parkedWhy ?? g.upWhy, () => keys.reorderSelected(-1))),
-      arrange(item("down", "下移", "outline.reorder.down", parkedWhy ?? g.downWhy, () => keys.reorderSelected(1))),
-      // 操作 2：掛有路線的車票可轉為支線；底下無子項的空支線可轉為車票
+        : [editGroup({ key: "branch", label: "新增支線（主題）", disabled: parked, why: parkedWhy ?? undefined, onSelect: run(keys.addBranch) })]),
+      editGroup(item("indent", "降層", "outline.indent", parkedWhy ?? indentWhy, keys.indentSelected)),
+      editGroup(item("outdent", "升層", "outline.outdent", parkedWhy ?? outdentWhy, keys.outdentSelected)),
+      editGroup(item("up", "上移", "outline.reorder.up", parkedWhy ?? g.upWhy, () => keys.reorderSelected(-1))),
+      editGroup(item("down", "下移", "outline.reorder.down", parkedWhy ?? g.downWhy, () => keys.reorderSelected(1))),
+      editGroup(item("rename", "改名", "outline.rename", parkedWhy, keys.renameSelected)),
       ...(n.kind === "ticket" && n.route_id !== null
         ? [
-            arrange({
+            editGroup({
               key: "to-branch",
               label: "轉為支線",
               disabled: !!(
@@ -988,9 +964,9 @@ export function useOutlineController(containerRef: RefObject<HTMLDivElement | nu
             }),
           ]
         : []),
-      ...(n.kind === "branch" && (t.childrenOf[id]?.length ?? 0) === 0
+      ...(isBranch && (t.childrenOf[id]?.length ?? 0) === 0
         ? [
-            arrange({
+            editGroup({
               key: "to-ticket",
               label: "轉為車票",
               disabled: !!parkedWhy,
@@ -999,10 +975,13 @@ export function useOutlineController(containerRef: RefObject<HTMLDivElement | nu
             }),
           ]
         : []),
-      // ⑬ 外部入口：這張票的連結。頂層已經 ≤7 滿了，放進「編排 ▾」；支線是主題，不算票（同上面不出排程）
-      ...(n.kind === "branch" ? [] : [arrange({ key: "copy-link", label: "複製連結", onSelect: () => void copyTicketLink(id) })]),
       item("delete", "刪除", "outline.delete", null, keys.deleteSelected, true, true),
-    ];
+    );
+    if (rowsOf(items).length > 6) {
+      const moveItem = items.find((it) => it.key === "move");
+      if (moveItem) moveItem.group = "新增・編排";
+    }
+    return items;
   };
 
   /* ───────── 行內編輯回呼（依目前 edit 綁定） ───────── */

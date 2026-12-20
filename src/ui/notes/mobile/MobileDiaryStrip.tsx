@@ -27,6 +27,8 @@ export interface MobileDiaryStripProps {
   diaryMarks: Readonly<Record<string, number>>;
   footprintDays: readonly string[];
   onPick(day: string): void;
+  /** 點擊兩端「‹ 上月／下月 ›」換月：省略時退回 onPick */
+  onStepMonth?(day: string): void;
 }
 
 function getDay(key: string): number {
@@ -34,7 +36,15 @@ function getDay(key: string): number {
   return new Date(y, m - 1, d).getDay();
 }
 
-export function MobileDiaryStrip({ month, day, today, diaryMarks, footprintDays, onPick }: MobileDiaryStripProps) {
+export function MobileDiaryStrip({
+  month,
+  day,
+  today,
+  diaryMarks,
+  footprintDays,
+  onPick,
+  onStepMonth,
+}: MobileDiaryStripProps) {
   const weekStart = useUiStore((s) => s.weekStart);
   const ref = useRef<HTMLDivElement>(null);
   const first = useRef(true);
@@ -66,7 +76,7 @@ export function MobileDiaryStrip({ month, day, today, diaryMarks, footprintDays,
         type="button"
         className="ns-notes-mday is-nav"
         aria-label={`上個月（跳到 ${monthNo(prevMonth)} 月底）`}
-        onClick={() => onPick(addDays(month + "-01", -1))}
+        onClick={() => (onStepMonth ?? onPick)(addDays(month + "-01", -1))}
       >
         <span className="w" aria-hidden>
           ‹
@@ -112,7 +122,7 @@ export function MobileDiaryStrip({ month, day, today, diaryMarks, footprintDays,
           type="button"
           className="ns-notes-mday is-nav"
           aria-label={`下個月（跳到 ${monthNo(nextMonth)} 月 1 日）`}
-          onClick={() => onPick(nextMonth + "-01")}
+          onClick={() => (onStepMonth ?? onPick)(nextMonth + "-01")}
         >
           <span className="w" aria-hidden>
             ›

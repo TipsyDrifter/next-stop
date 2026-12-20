@@ -12,6 +12,7 @@ import { allowedChildKinds, KIND_LABEL, type NodeKind, type Priority } from "../
 import { formatDateRangeBadge, isRangeCoveringDay, normalizeDateRange } from "../../../domain/dateRange.ts";
 import type { AttachTarget } from "../../../domain/notes.ts";
 import { placeholderTicketTitle, type QuickAddParse, type QuickTokenKind } from "../../../domain/quickAdd.ts";
+import { describeRule, type RepeatRule } from "../../../domain/repeat.ts";
 
 /** 掛到哪（＝AttachPicker 的值，討論 5 擴充支援掛到 ticket）；routeId null＝無路線 */
 export type QuickDest = Omit<AttachTarget, "nodeKind"> & { nodeKind: AttachTarget["nodeKind"] | "ticket" };
@@ -49,6 +50,8 @@ export interface QuickChips {
   syncDueWithScheduled?: boolean;
   priority?: Priority | null;
   tags?: readonly string[];
+  /** 定期規則（v1.48 D-1.47-4；由乘車日面板附屬列設定或取消） */
+  repeatRule?: RepeatRule | null;
 }
 
 /** 呼叫端給的預設（今日＝無路線＋今天；路線圖＝這條路線＋無日期；串流＝那一天；行內編輯＝既有欄位值） */
@@ -65,6 +68,7 @@ export interface QuickDefaults {
   syncDueWithScheduled?: boolean;
   priority?: Priority | null;
   tags?: readonly string[];
+  repeatRule?: RepeatRule | null;
   /** 乘車日空著時 chip 寫「無日期」（今日 Shift+Enter、手機今日）；false＝空著就是空著（路線圖：列車本來就不一定排日子） */
   noDateLabel?: boolean;
 }
@@ -89,6 +93,10 @@ export interface QuickValues {
   syncDueWithScheduled: boolean;
   priority: Priority | null;
   tags: string[];
+  /** 定期規則（v1.48 D-1.47-4；null＝一般單次車票） */
+  repeatRule: RepeatRule | null;
+  /** 是否由使用者主動設定／取消定期規則（文字語法或乘車日面板） */
+  repeatTouched: boolean;
   /** 「設過」的格（從文字認出來或點 chip 改過）＝chip 亮起 */
   on: ReadonlySet<QuickChipKey>;
 }
@@ -128,29 +136,62 @@ export function mergeQuick(
   const typedTime = parse.scheduledTime;
   const timeOn = chips.scheduledTime !== undefined || chips.estimateMin !== undefined;
 
+  // 定期規則（v1.48 D-1.47-4）：面板手動覆寫 ＞ 文字語法 ＞ 預設
+  let resolvedRepeat: RepeatRule | null;
+  let repeatTouched = false;
+  if (chips.repeatRule !== undefined) {
+    resolvedRepeat = chips.repeatRule;
+    repeatTouched = true;
+  } else if (parse.repeatRule !== undefined) {
+    resolvedRepeat = parse.repeatRule;
+    repeatTouched = true;
+  } else {
+    resolvedRepeat = defaults.repeatRule ?? null;
+  }
+
   // 乘車日與期間區間：chip ＞ 文字語法 ＞ 預設，統一經 normalizeDateRange 正規化
   let resolvedScheduled: string | null;
   let resolvedScheduledEnd: string | null;
   let resolvedMultiDay = false;
   const dateChipTouched =
     chips.scheduledOn !== undefined || chips.scheduledEnd !== undefined || chips.isMultiDay !== undefined;
+  const hasExplicitDateToken = parse.tokens.some((t) => t.kind === "date");
   if (dateChipTouched) {
     const norm = normalizeDateRange(chips.scheduledOn ?? null, chips.scheduledEnd ?? null);
     resolvedScheduled = norm.scheduledOn;
-    resolvedScheduledEnd = norm.scheduledEnd;
-    resolvedMultiDay = Boolean(norm.scheduledEnd && chips.isMultiDay);
+    resolvedScheduledEnd = resolvedRepeat ? null : norm.scheduledEnd;
+    resolvedMultiDay = Boolean(resolvedScheduledEnd && chips.isMultiDay);
     on.add("date");
   } else if (parse.scheduledOn !== undefined) {
     const norm = normalizeDateRange(parse.scheduledOn, parse.scheduledEnd ?? null);
     resolvedScheduled = norm.scheduledOn;
-    resolvedScheduledEnd = norm.scheduledEnd;
+    resolvedScheduledEnd = resolvedRepeat ? null : norm.scheduledEnd;
     resolvedMultiDay = false;
-    on.add("date");
+    if (hasExplicitDateToken || resolvedScheduled !== defaults.scheduledOn) {
+      on.add("date");
+    }
   } else {
     const norm = normalizeDateRange(defaults.scheduledOn, defaults.scheduledEnd ?? null);
     resolvedScheduled = norm.scheduledOn;
-    resolvedScheduledEnd = norm.scheduledEnd;
-    resolvedMultiDay = Boolean(norm.scheduledEnd && defaults.isMultiDay);
+    resolvedScheduledEnd = resolvedRepeat ? null : norm.scheduledEnd;
+    resolvedMultiDay = Boolean(resolvedScheduledEnd && defaults.isMultiDay);
+  }
+
+  // 定期券不可為無日期或多日／期間自由券：同步 start 並清掉訖日
+  if (resolvedRepeat) {
+    if (!resolvedScheduled) {
+      if (dateChipTouched && chips.scheduledOn === null) {
+        resolvedRepeat = null;
+      } else {
+        resolvedScheduled = resolvedRepeat.start;
+      }
+    } else if (resolvedRepeat.start !== resolvedScheduled) {
+      resolvedRepeat = { ...resolvedRepeat, start: resolvedScheduled };
+    }
+    if (resolvedRepeat) {
+      resolvedScheduledEnd = null;
+      resolvedMultiDay = false;
+    }
   }
 
   // 締切與同乘車日：chip 明確指定 ＞ 文字語法（`=`／`〆=` vs `〆日期`）＞ 預設（區間票同乘車日對齊訖日或起日）
@@ -226,6 +267,7 @@ export function mergeQuick(
   const trimmedName = parse.name.trim();
   const hasExplicitScheduleOrTime =
     Boolean(parse.isPlaceholder) ||
+    Boolean(resolvedRepeat) ||
     dateChipTouched ||
     parse.scheduledOn !== undefined ||
     parse.scheduledEnd !== undefined ||
@@ -262,6 +304,8 @@ export function mergeQuick(
     syncDueWithScheduled: syncDue,
     priority: pick("priority", chips.priority, parse.priority, defaults.priority ?? null),
     tags: resolvedTags,
+    repeatRule: resolvedRepeat,
+    repeatTouched,
     on,
   };
   if (timeOn || typedTime !== undefined || parse.estimateMin !== undefined) {
@@ -316,27 +360,44 @@ export interface QuickStubLook {
 
 const BADGE: Partial<Record<NodeKind, string>> = { train: "列", car: "廂", ticket: "票", branch: "支" };
 
-export function stubLook(t: Pick<QuickTarget, "kind" | "parentId" | "routeTagId">, isPlaceholder = false): QuickStubLook {
+export function stubLook(
+  t: Pick<QuickTarget, "kind" | "parentId" | "routeTagId">,
+  isPlaceholder = false,
+  hasRepeat = false,
+): QuickStubLook {
   if (t.kind === "branch") {
     return { badge: "支", dashed: true, lineName: "支線", fare: "支線" };
   }
   if (isPlaceholder) {
-    return { badge: "預", dashed: true, lineName: "預留席", fare: "預留席" };
+    return { badge: "預", dashed: true, lineName: "預留席", fare: hasRepeat ? "定期券" : "預留席" };
   }
   if (t.kind === "ticket" && !t.parentId && !t.routeTagId) {
-    return { badge: "臨", dashed: true, lineName: "無路線", fare: "臨時券" };
+    return { badge: "臨", dashed: true, lineName: "無路線", fare: hasRepeat ? "定期券" : "臨時券" };
   }
   // 掛路線標籤的臨時車票（沒有父節點）：票根與右上角說同一件事，都是「臨」
   if (t.kind === "ticket" && !t.parentId) {
-    return { badge: "臨", dashed: true, lineName: "臨時車票", fare: "臨時券" };
+    return { badge: "臨", dashed: true, lineName: "臨時車票", fare: hasRepeat ? "定期券" : "臨時券" };
   }
   return {
     badge: BADGE[t.kind] ?? KIND_LABEL[t.kind].slice(0, 1),
     // 同大綱票根（OutlineRow badgeClass）：列車／車廂／支線＝虛線圈、車票＝實線圈
     dashed: t.kind !== "ticket",
     lineName: KIND_LABEL[t.kind],
-    fare: t.parentId ? "乘車券" : "臨時券",
+    fare: hasRepeat ? "定期券" : t.parentId ? "乘車券" : "臨時券",
   };
+}
+
+/** 定期規則的精巧短標（建票列 `↻ <短標>` 膠囊用） */
+export function repeatChipText(rule: RepeatRule): string {
+  if (rule.mode === "fixed" && rule.interval === 1) {
+    if (rule.freq === "daily") return "每天";
+    if (rule.freq === "weekly" && rule.byweekday) {
+      const key = [...rule.byweekday].sort((a, b) => a - b).join(",");
+      if (key === "1,2,3,4,5") return "平日";
+      if (key === "0,6") return "每週末";
+    }
+  }
+  return describeRule(rule);
 }
 
 /** 優先順序的字（chip、挑選器） */

@@ -15,11 +15,15 @@ import { nowUtcIso, uuid } from "../lib/db";
 import { dayKeyOf, dayWindow, toDateKey, todayKey } from "../lib/date";
 import type { NodeRow, Occurrence, WorkLog } from "../domain";
 import {
+  compareDiaryStreamEntries,
+  diaryTocBodyHead,
+  diaryTocExcerpt,
   footprintDayKeys,
   footprintLogs,
   footprintSeals,
   groupFootprints,
   matchesQuery,
+  type DiaryTocItem,
   type FootprintDay,
   type NoteKind,
   type NoteRow,
@@ -28,6 +32,8 @@ import type { NodeRepository } from "./nodeRepository";
 import type {
   CreateNoteInput,
   DiarySearchQuery,
+  DiaryStreamPage,
+  DiaryStreamQuery,
   NoteListItem,
   NotePatch,
   NoteRepository,
@@ -309,6 +315,54 @@ export class MemoryNoteRepository implements NoteRepository {
     return this.toItems(rows);
   }
 
+  async listDiaryStream(q: DiaryStreamQuery = {}): Promise<DiaryStreamPage> {
+    await this.ensureSeed();
+    const limitDays = Math.max(1, Math.floor(q.limitDays ?? 20));
+    const beforeDay = q.beforeDay?.trim() || undefined;
+    const throughDay = q.throughDay?.trim() || undefined;
+
+    const candidates = this.alive().filter(
+      (n) => n.kind === "diary" && Boolean(n.entry_date) && (!beforeDay || (n.entry_date as string) < beforeDay),
+    );
+    const distinctDays = Array.from(new Set(candidates.map((n) => n.entry_date as string))).sort((a, b) =>
+      b.localeCompare(a),
+    );
+    if (distinctDays.length === 0) {
+      return { items: [], hasMore: false };
+    }
+
+    const initialHasMore = distinctDays.length > limitDays;
+    const pageDays = initialHasMore ? distinctDays.slice(0, limitDays) : distinctDays;
+    const oldestPageDay = pageDays[pageDays.length - 1]!;
+
+    let cutoffDay = oldestPageDay;
+    let hasMore = initialHasMore;
+    if (throughDay && (!beforeDay || throughDay < beforeDay) && throughDay < oldestPageDay) {
+      cutoffDay = throughDay;
+      hasMore = distinctDays.some((d) => d < cutoffDay);
+    }
+
+    const rows = candidates
+      .filter((n) => (n.entry_date as string) >= cutoffDay)
+      .sort(compareDiaryStreamEntries);
+    return { items: await this.toItems(rows), hasMore };
+  }
+
+  async listDiaryToc(): Promise<DiaryTocItem[]> {
+    await this.ensureSeed();
+    return this.alive()
+      .filter((n) => n.kind === "diary" && Boolean(n.entry_date))
+      .sort(compareDiaryStreamEntries)
+      .map((n) => ({
+        id: n.id,
+        entry_date: n.entry_date as string,
+        title: n.title,
+        excerpt: diaryTocExcerpt(diaryTocBodyHead(n.body, 240)),
+        noted_at: n.noted_at,
+        created_at: n.created_at,
+      }));
+  }
+
   async searchDiary(q: DiarySearchQuery): Promise<NoteListItem[]> {
     await this.ensureSeed();
     const query = q.query.trim();
@@ -556,6 +610,22 @@ export class MemoryNoteRepository implements NoteRepository {
       0,
       "跑完今年第一次五公里，比想像中輕鬆。\n\n下次試試看不停下來走路。",
       "第一次五公里",
+    );
+    // v1.49（3A-6）：跨舊月份手札種子（約 120 天前與 210 天前），供 ?mock=1 直接實測書封舊月份收合與 12 週方格居中連動
+    diary(
+      120,
+      120,
+      19,
+      35,
+      "傍晚搭區間車去海線小站走了一圈，月台木椅被夕陽曬得溫溫的。\n回來順手把票根夾進手帳封底。",
+      "海線小站的夕陽",
+    );
+    diary(
+      210,
+      210,
+      22,
+      15,
+      "換了一本新的方格內頁，第一頁照例先試寫三支常用的鋼筆墨水，松葉綠在微黃紙面上特別耐看。 #手帳設計",
     );
   }
 }

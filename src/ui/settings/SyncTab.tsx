@@ -57,7 +57,7 @@ export function SyncTab() {
       {signedIn && (
         <>
           {/* ① 同步狀態與上次同步時間 */}
-          <section className="ns-bk-status">
+          <section className="ns-bk-status ns-sync-status-block">
             <div className="min-w-0">
               <span className="techo-label block mb-1">同步狀態</span>
               <p className={`ns-bk-when${phase === "stopped" ? " is-fail" : ""}`}>

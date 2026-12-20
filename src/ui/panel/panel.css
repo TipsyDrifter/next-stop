@@ -318,8 +318,8 @@
 .panel .clockf-row { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .panel .clockf-row .pre { padding-top: 6px; }
 .panel .clockf .ns-clock { align-items: flex-start; }
-.panel .clockf .ns-clock-foot { justify-content: flex-start; padding-left: 42px; }  /* 對齊時刻框（讓開左邊的 −15） */
-.panel .clockf .ns-clock-inwrap .techo-input.ns-clock-in { display: inline-block; width: 76px; padding: 0; }  /* 92→76：前綴＋±15＋框＋× 要塞進 220px 的控制項欄 */
+.panel .clockf .ns-clock-foot { justify-content: flex-start; padding-left: 0; }  /* 對齊時刻框左緣（D-1.47-8 退役 ±15 後零偏移） */
+.panel .clockf .ns-clock-inwrap .techo-input.ns-clock-in { display: inline-block; width: 76px; padding: 0; }
 .panel .clockf-clear { flex: none; width: 22px; height: 22px; min-height: 0; margin-top: 4px; opacity: var(--dim); }
 .panel .clockf:hover .clockf-clear, .panel .clockf-clear:focus-visible { opacity: 1; }
 

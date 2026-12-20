@@ -28,12 +28,14 @@ import { create } from "zustand";
 import { timetableRepo } from "../data/timetableRepository";
 import { nodeRepo, settingsRepo } from "../data";
 import { addDays, todayKey } from "../lib/date";
-import { blockThresholdOf, isoOf } from "../domain/timetable";
+import { MIN, blockThresholdOf, isoOf, pendingDeadlineMs } from "../domain/timetable";
 import { taskEstimateOf } from "../domain/timetableLink";
+import { resolveBlockSchedule } from "../domain/timetableScheduledEnd";
 import {
   ROUTE_GONE,
   ROUTE_NONE,
   ROUTE_NOROUTE,
+  UNTAGGED_TAG_KEY,
   buildGoals,
   buildStatTopics,
   buildStats,
@@ -349,17 +351,28 @@ function routeOf(s: StatsSpan): string {
   return routeKeyOf(s, s.nodeId === null ? undefined : nodeRouteCache.get(s.nodeId));
 }
 
-/** 這一塊的門檻分鐘：已結束的＝預估 → 全域（磨光⑦ D-時-151）；運行中那班＝預估 → 任務的預計時間 → 分類預設 → 全域（與 `blockIsLongRun` 一致，0-8） */
+/** 這一塊的門檻分鐘：已結束的＝預估 → 全域（磨光⑦ D-時-151）；運行中那班＝預估 → 任務的預計時間 → 分類預設 → 全域（與 `blockIsLongRun` 一致，0-8；2B-1 表定時段順延至 max(表定結束, 開始+預計)） */
 function thresholdFn(): (s: StatsSpan) => number | null {
   const { catById, longRunMaxMin, linkInfo } = useTimetableStore.getState();
-  return (s) =>
-    blockThresholdOf(
-      s.end !== null,
-      s.estimateMin,
-      catById[s.categoryId] ?? null,
-      longRunMaxMin,
-      s.end === null ? taskEstimateOf({ node_id: s.nodeId, route_id: s.routeId }, linkInfo) : null,
-    )?.min ?? null;
+  const h = uiNow().dayStartHour;
+  return (s) => {
+    const ended = s.end !== null;
+    const sched = ended
+      ? null
+      : resolveBlockSchedule(
+          { started_at: isoOf(s.start), estimate_min: s.estimateMin, node_id: s.nodeId, route_id: s.routeId },
+          linkInfo,
+          h,
+        );
+    const taskEst = ended ? null : (sched ? sched.durationMin : taskEstimateOf({ node_id: s.nodeId, route_id: s.routeId }, linkInfo));
+    const th = blockThresholdOf(ended, s.estimateMin, catById[s.categoryId] ?? null, longRunMaxMin, taskEst);
+    if (!th) return null;
+    if (!ended && th.source === "task" && sched) {
+      const deadline = pendingDeadlineMs(s.start, th, sched.scheduledEndMs);
+      if (deadline !== null) return Math.max(0, (deadline - s.start) / MIN);
+    }
+    return th.min;
+  };
 }
 
 async function routeNamesOf(result: StatsResult, extraRouteIds: readonly string[] = []): Promise<Record<string, RouteName>> {
@@ -1001,9 +1014,12 @@ export const useTimetableStatsStore = create<StatsState>((set, get) => ({
 
 /* ───────── 模組層訂閱：開著的期間，上游變了就重算 ───────── */
 
-/** 運行中那班的任務預計時間（門檻的一層，只套運行中那班；0-8）：linkInfo 變了、跟統計有關的只有這個 */
-function runningTaskEstimate(s: ReturnType<typeof useTimetableStore.getState>): number | null {
-  return s.running ? taskEstimateOf(s.running, s.linkInfo) : null;
+/** 運行中那班的任務預計時間與表定結束時刻（門檻的一層，只套運行中那班；0-8 ＋ 2B-1）：linkInfo 變了、跟統計有關的只有這個 */
+function runningTaskEstimate(s: ReturnType<typeof useTimetableStore.getState>): string {
+  if (!s.running) return "";
+  const sched = resolveBlockSchedule(s.running, s.linkInfo, uiNow().dayStartHour);
+  const est = sched ? sched.durationMin : taskEstimateOf(s.running, s.linkInfo);
+  return `${est ?? ""}|${sched?.scheduledEndMs ?? ""}`;
 }
 
 useTimetableStore.subscribe((s, p) => {
@@ -1036,7 +1052,13 @@ useTagStore.subscribe((s, p) => {
   if (s.index === p.index) return;
   // 評審第 8 條：趨勢正在只看的荷札已經不在了（改名＝換 key、刪除）⇒ 清掉過濾，不報錯
   const f = useTimetableStatsStore.getState().filter;
-  if (f && f.kind === "tag" && s.index && !s.index.byKey[f.id]) useTimetableStatsStore.getState().setFilter(null);
+  if (f && f.kind === "tag" && s.index) {
+    const keep =
+      f.id === UNTAGGED_TAG_KEY ||
+      Boolean(s.index.byKey[f.id]) ||
+      Object.keys(s.index.byKey).some((k) => k.startsWith(f.id + "/"));
+    if (!keep) useTimetableStatsStore.getState().setFilter(null);
+  }
   // §3.3：index 換了只重算、不重讀塊；我們自己在 computeStats 裡載的那一次不必再排（那一趟 await 完就讀到新的）
   if (selfIndexLoad) return;
   if (attached.stats) void runStats(true);

@@ -185,4 +185,18 @@ describe("formatDurationShort 與雙排矩陣拆解／組合", () => {
     assert.equal(parseHourMinuteSlots("00", "00"), null);
     assert.equal(parseHourMinuteSlots("1", "75"), undefined);
   });
+
+  test("1A-5 目標大尺度模式（maxHourDigits: 4）：前導零 0010 照常跳格，三位數小時 100h 不誤跳", () => {
+    // 前導零 2 位仍自動跳格，維持 0010 / 0130 連敲手感
+    assert.deepEqual(applyHourSlotTyping("00", { maxHourDigits: 4 }), { hText: "00", spillMin: null, jumpToMin: true });
+    assert.deepEqual(applyHourSlotTyping("01", { maxHourDigits: 4 }), { hText: "01", spillMin: null, jumpToMin: true });
+    // 非前導零可續敲 10 / 100 / 120 小時不提前跳格
+    assert.deepEqual(applyHourSlotTyping("10", { maxHourDigits: 4 }), { hText: "10", spillMin: null, jumpToMin: false });
+    assert.deepEqual(applyHourSlotTyping("100", { maxHourDigits: 4 }), { hText: "100", spillMin: null, jumpToMin: false });
+    // 敲分隔符立即跳格；貼上逾 4 位自動拆末 2 位到分格
+    assert.deepEqual(applyHourSlotTyping("12:", { maxHourDigits: 4 }), { hText: "12", spillMin: null, jumpToMin: true });
+    assert.deepEqual(applyHourSlotTyping("10030", { maxHourDigits: 4 }), { hText: "100", spillMin: "30", jumpToMin: true });
+    assert.equal(parseHourMinuteSlots("100", "30", { maxMin: DURATION_GOAL_MAX, allowNull: false }), 6030);
+    assert.equal(parseHourMinuteSlots("00", "00", { maxMin: DURATION_GOAL_MAX, allowNull: false }), undefined);
+  });
 });

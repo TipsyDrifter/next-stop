@@ -25,7 +25,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
 import { useHotkeyRevision } from "../shell/useHotkeyRevision";
-import { KIND_LABEL, describeRule, parseRule, type NodeKind, type NodeRow, type NodeStatus } from "../../domain";
+import { KIND_LABEL, canHaveChildren, describeRule, parseRule, type NodeKind, type NodeRow, type NodeStatus } from "../../domain";
 import { hasDateSpan, isMultiDayTicket } from "../../domain/dateRange";
 import { taskLastSessionDay } from "../../domain/taskFilter";
 import type { CurrentOccurrence } from "../../data";
@@ -49,6 +49,7 @@ import { chapterParts, type ChapterCount } from "../../domain/chapterCount";
 import "./structure.css";
 import { PriorityMark } from "../common/PriorityMark";
 import { QuickPriorityChip } from "../common/quickadd/QuickPriorityChip";
+import { lineTodayRowActions } from "../../lines/runtime";
 
 /** 層級縮排（票的 margin-left）：每層 28px */
 export function indentPx(depth: number): number {
@@ -679,19 +680,7 @@ export function OutlineRow({
               {node.name}
             </span>
           )}
-          <button
-            type="button"
-            tabIndex={-1}
-            className="ch-kind"
-            title={`詳情（${hotkeyCaps("outline.panel")}）`}
-            aria-label="打開詳情側板"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.openPanel(node.id);
-            }}
-          >
-            支線
-          </button>
+          <span className="ch-kind">支線</span>
           {stationName && (
             <span className="ch-count" title={`車站：${stationName}`}>
               ◎ {stationName}
@@ -754,13 +743,13 @@ export function OutlineRow({
           (fresh ? " fresh" : "")
         }
       >
-        {/* 票根：雙擊＝摺疊／展開（有子項才有意義）；徽章＝聚焦 */}
+        {/* 票根：雙擊＝摺疊／展開（有子項才有意義）；容器徽章＝聚焦（葉節點車票不攔截） */}
         <Stub
           kind={node.kind}
           serial={serial}
           accent={accent}
-          onZoom={() => actions.zoomInto(node.id)}
-          zoomLabel={`聚焦「${node.name}」（${KIND_LABEL[node.kind]}）`}
+          onZoom={canHaveChildren(node.kind) ? () => actions.zoomInto(node.id) : undefined}
+          zoomLabel={canHaveChildren(node.kind) ? `聚焦「${node.name}」（${KIND_LABEL[node.kind]}）` : undefined}
           onDoubleClick={(e) => {
             if (!hasChildren) return;
             e.stopPropagation();
@@ -778,20 +767,10 @@ export function OutlineRow({
             actions.rename(node.id);
           }}
         >
-          {/* 票種小字＝詳情側板入口（D1 滑鼠入口；鍵盤「.」） */}
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="打開詳情側板"
-            title={`詳情（${hotkeyCaps("outline.panel")}）`}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.openPanel(node.id);
-            }}
-            className={"fare-class" + (fare.teiki ? " teiki" : "")}
-          >
+          {/* D-1.47-3：右上票種角標回歸純唯讀印刷標記 */}
+          <span className={"fare-class" + (fare.teiki ? " teiki" : "")}>
             {fare.label}
-          </button>
+          </span>
 
           {editingTicket ? (
             <InlineTicketEditor
@@ -839,44 +818,9 @@ export function OutlineRow({
           <div className="meta">
             <MetaItems items={metaItems} />
             <EntityTagPills entityType="node" entityId={node.id} max={3} compact />
-            {/* 原型沒有的控件：空日期／優先級輕量快改入口 hover／選中才現身（定期券的乘車日由規則排定，不給入口） */}
-            {!settled && ((!chipDate && !rule) || !node.due_on || node.priority !== "high") && (
-              <span className="meta-hover">
-                {!chipDate && !rule && (
-                  <RowDate
-                    date={null}
-                    allowRange
-                    preset="scheduled"
-                    flag="backfill"
-                    label="乘車日"
-                    emptyText="＋乘車日"
-                    today={today}
-                    onPick={(v) => actions.setDate(node.id, "scheduled_on", v)}
-                    onPickRange={pickScheduledRange}
-                    onFocusBack={actions.focusContainer}
-                  />
-                )}
-                {!node.due_on && (
-                  <RowDate
-                    date={null}
-                    preset="due"
-                    syncScheduledOn={node.scheduled_end ?? node.scheduled_on}
-                    label="締切日"
-                    emptyText="＋締切"
-                    today={today}
-                    onPick={(v) => actions.setDate(node.id, "due_on", v)}
-                    onFocusBack={actions.focusContainer}
-                  />
-                )}
-                {node.priority !== "high" && (
-                  <QuickPriorityChip
-                    nodeId={node.id}
-                    priority={node.priority}
-                    className="ns-datechip is-empty"
-                    onDone={actions.focusContainer}
-                  />
-                )}
-              </span>
+            {/* D-1.47-3：移除空值幽靈按鈕牆；滑過最多僅浮現單一顆 ▶ 発車（運行中常駐運行指示，結案／封存由 TodayRowDepart 內部守門） */}
+            {lineTodayRowActions("desktop").map(({ id, Desktop }) =>
+              Desktop ? <Desktop key={id} nodeId={node.id} name={node.name} selected={selected} /> : null,
             )}
           </div>
           )}

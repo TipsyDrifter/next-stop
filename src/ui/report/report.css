@@ -9,9 +9,10 @@
 /* 寬度規範（丁 D-主-231）：運行報告是畫布型——.sheet 換 --canvas-margin（最寬 1440、左右相等；清單型的 848 放三欄卡太擠） */
 .ns-report .sheet { margin-inline: var(--canvas-margin); }
 
-/* ═══════════ 紙材質（卡、一年前、表格、今日小結） ═══════════ */
+/* ═══════════ 紙材質（卡、一年前、趨勢圖、表格、今日小結） ═══════════ */
 .ns-rp-card,
 .ns-rp-ago,
+.ns-rp-trend,
 .ns-rp-table,
 .ns-rp-brief {
   background-color: var(--color-paper-high);
@@ -90,9 +91,16 @@ button.ns-rp-top:hover { background: var(--hover-bg); }
 button.ns-rp-top:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 .ns-rp-top .nm { flex: 1; min-width: 0; font-size: var(--fs-sm); letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ns-rp-top .num { font-size: var(--fs-sm); color: var(--color-ink); }
-.ns-rp-top .tb, .ns-rp-row .tb { display: block; height: 3px; overflow: hidden; border-radius: var(--radius-ctl); }
-.ns-rp-top .tb { width: 46px; flex: none; background: var(--color-line); }
-.ns-rp-top .tb i, .ns-rp-row .tb i { display: block; height: 100%; width: calc(var(--w) * 100%); background: var(--stamp-ink); }
+.ns-rp-top .tb, .ns-rp-row .tb {
+  display: block; overflow: hidden; border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+.ns-rp-top .tb { width: 46px; height: 6px; flex: none; }
+.ns-rp-row .tb { height: 4px; }
+.ns-rp-top .tb i, .ns-rp-row .tb i {
+  display: block; height: 100%; width: calc(var(--w) * 100%);
+  border-radius: var(--radius-ctl); background: var(--stamp-ink);
+}
 
 /* 路線小圓牌（票根語彙：路線色框＋代碼；臨時車票＝虛線「臨」） */
 .ns-rp-badge {
@@ -127,7 +135,11 @@ button.ns-rp-top:focus-visible { outline: var(--focus-ring); outline-offset: -1p
 .ns-rp-bud:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .ns-rp-bud .bl { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); color: var(--color-ink-soft); letter-spacing: .06em; white-space: nowrap; }
 .ns-rp-bud .bl .amt { font-size: var(--fs-sm); color: var(--color-ink); }
-.ns-rp-bud .meter { display: block; height: 4px; margin-top: 6px; background: var(--color-line); border-radius: var(--radius-ctl); overflow: hidden; }
+.ns-rp-bud .meter {
+  display: block; height: 4px; margin-top: 6px;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  border-radius: var(--radius-ctl); overflow: hidden;
+}
 .ns-rp-bud .meter i { display: block; height: 100%; background: var(--stamp-ink); border-radius: var(--radius-ctl); }
 
 /* 締切：最近三筆 */
@@ -387,6 +399,77 @@ button.ns-rp-row:disabled { cursor: default; }
   color: var(--sel-fg);
   font-weight: 600;
 }
+
+/* ── 4B-3：區間運行趨勢直條圖（與時刻表 TrendChart 同套座標軸骨架，素雅墨色語彙） ── */
+.ns-rp-trend {
+  margin: 0 0 12px;
+  padding: 14px 16px 12px;
+}
+.ns-rp-trend-ch {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+  margin-bottom: 10px;
+}
+.ns-rp-trend-title { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.ns-rp-trend-title h4 {
+  margin: 0; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-body); letter-spacing: .18em; color: var(--color-ink);
+}
+.ns-rp-trend-sub { font-size: var(--fs-micro); letter-spacing: .08em; color: var(--color-ink-faint); font-variant-numeric: tabular-nums; }
+.ns-rp-trend-det {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-height: 24px;
+  margin: -2px 0 8px; padding-bottom: 6px; border-bottom: 1px dashed color-mix(in srgb, var(--color-line) 72%, transparent);
+  font-size: var(--fs-xs); letter-spacing: .04em; color: var(--color-ink-soft);
+}
+.ns-rp-trend-dlbl { display: inline-flex; align-items: baseline; gap: 3px; color: var(--color-ink); font-size: var(--fs-sm); }
+.ns-rp-trend-dlbl .num { font-family: var(--font-latin); font-variant-numeric: tabular-nums; font-weight: 600; }
+.ns-rp-trend-dlbl small { font-size: var(--fs-xs); color: var(--color-ink-soft); }
+.ns-rp-trend-dlbl em {
+  font-style: normal; margin-left: 4px; padding: 0 5px;
+  border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
+  font-size: var(--fs-micro); letter-spacing: .12em; color: var(--color-ink-soft);
+}
+.ns-rp-trend-ditem { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.ns-rp-trend-ditem b { font-weight: 500; color: var(--color-ink-soft); font-variant-numeric: tabular-nums; }
+.ns-rp-trend-ditem .num { font-family: var(--font-latin); }
+.ns-rp-trend-ditem .amt { font-family: var(--font-display); }
+.ns-rp-trend-ditem.is-active { color: var(--color-ink); }
+.ns-rp-trend-ditem.is-active b { font-weight: 700; font-size: var(--fs-sm); color: var(--color-ink); }
+.ns-rp-trend-ditem .late { margin-left: 3px; font-size: var(--fs-micro); color: var(--late); }
+.ns-rp-trend-ditem .dia-txt { font-size: var(--fs-micro); color: var(--color-ink-soft); }
+.ns-rp-trend-open {
+  margin-left: auto; padding: 2px 7px; border: 0; border-radius: var(--radius-ctl);
+  background: transparent; color: var(--color-ink-soft); font: inherit; font-size: var(--fs-xs);
+  letter-spacing: .08em; cursor: pointer; white-space: nowrap;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.ns-rp-trend-open:hover { color: var(--accent); background: var(--hover-bg); }
+.ns-rp-trend-open:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+.ns-rp-trend-box { width: 100%; min-height: 150px; }
+.ns-rp-trend-svg { display: block; overflow: visible; }
+.ns-rp-trend-svg .tr-grid { stroke: color-mix(in srgb, var(--color-line) 75%, transparent); stroke-width: 1; }
+.ns-rp-trend-svg .tr-grid.is-base { stroke: var(--color-dash); stroke-width: 1.15; }
+.ns-rp-trend-svg .tr-y, .ns-rp-trend-svg .tr-x {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "lnum" 1;
+  font-size: 9.5px; fill: var(--color-ink-faint);
+}
+.ns-rp-trend-svg .tr-x.is-cur { fill: var(--accent); font-weight: 600; }
+.ns-rp-trend-svg .tr-hit { fill: transparent; cursor: pointer; transition: fill var(--dur-fast); }
+.ns-rp-trend-svg .tr-hit:hover, .ns-rp-trend-svg .tr-hit.is-sel { fill: color-mix(in srgb, var(--color-ink) 5%, transparent); }
+.ns-rp-trend-svg .tr-hit:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ns-rp-trend-svg .tr-bar {
+  fill: color-mix(in srgb, var(--stamp-ink) 78%, transparent);
+  transform-box: fill-box; transform-origin: bottom;
+  animation: ns-rp-bar-rise .42s var(--ease) both;
+  transition: fill var(--dur-fast);
+}
+.ns-rp-trend-svg .tr-bar.is-sel { fill: var(--stamp-ink); }
+.ns-rp-trend-svg .tr-bar.is-masked {
+  fill: color-mix(in srgb, var(--stamp-ink) 28%, transparent);
+}
+.ns-rp-trend-svg .tr-cur { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.ns-rp-trend-svg .tr-live { stroke: var(--color-ink-soft); stroke-width: 1.2; stroke-dasharray: 3 2.5; }
+@keyframes ns-rp-bar-rise { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes ns-rp-drawer-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 /* ── 每日運行實績：返回原位微標記（lastVisitedDay）與單日專頁進入動線 ── */
 .ns-rp-row-go { margin-left: auto; flex: none; opacity: .38; transition: opacity var(--dur-fast), transform var(--dur-fast); }
@@ -1204,28 +1287,69 @@ button.ns-rp-row:hover .ns-rp-row-go { opacity: .88; color: var(--accent); trans
 .ns-rp-rank-list > li { border-bottom: 1px dashed var(--color-line); }
 .ns-rp-rank-list > li:last-child { border-bottom: 0; }
 .ns-rp-rank-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 6px;
-  border: 0; border-radius: var(--radius-ctl); background: transparent; color: inherit;
-  font: inherit; text-align: left; box-sizing: border-box;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 46px; padding: 2px 0;
+  box-sizing: border-box;
 }
-.ns-rp-rank-row.is-link { cursor: pointer; }
-.ns-rp-rank-row.is-link:hover { background: var(--hover-bg); }
-.ns-rp-rank-row.is-link:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
-.ns-rp-rank-row .rk-idx { width: 18px; flex: none; font-family: var(--font-latin); font-size: var(--fs-xs); color: var(--color-ink-faint); text-align: right; }
-.ns-rp-rank-row .rk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ns-rp-rank-hit {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 6px 6px 4px;
+  border: 0; border-radius: var(--radius-ctl); background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; box-sizing: border-box;
+}
+.ns-rp-rank-hit:hover { background: var(--hover-bg); }
+.ns-rp-rank-hit:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ns-rp-rank-row .rk-exp {
+  width: 18px; height: 24px; flex: none; display: grid; place-items: center; color: var(--color-ink-faint);
+}
+.ns-rp-rank-row .rk-exp i {
+  font-style: normal; font-size: var(--fs-h3); line-height: 1; display: inline-block;
+  transition: transform var(--dur) var(--ease-spring);
+}
+.ns-rp-rank-row.is-open .rk-exp i { transform: rotate(90deg); color: var(--accent); }
+.ns-rp-rank-row .rk-idx { width: 18px; flex: none; font-family: var(--font-latin); font-size: var(--fs-xs); color: var(--color-ink-faint); text-align: right; font-variant-numeric: tabular-nums; }
+.ns-rp-rank-row .rk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .ns-rp-rank-row .rk-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ns-rp-rank-row .rk-nm { font-size: var(--fs-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ns-rp-rank-hit:hover .rk-nm { text-decoration: underline dotted; text-underline-offset: 3px; }
 .ns-rp-rank-row .rk-depot {
   flex: none; padding: 0 5px; border: 1px solid var(--color-dash); border-radius: var(--radius-ctl);
   font-size: var(--fs-micro); color: var(--color-ink-soft);
 }
-.ns-rp-rank-row .rk-bar { display: block; width: 100%; max-width: 320px; height: 4px; background: var(--color-line); border-radius: var(--radius-ctl); overflow: hidden; }
-.ns-rp-rank-row .rk-bar i { display: block; height: 100%; width: calc(var(--w) * 100%); background: var(--rk-c, var(--stamp-ink)); }
-.ns-rp-rank-row .rk-metrics { display: flex; align-items: baseline; gap: 14px; flex: none; white-space: nowrap; }
+/* 4B-3：統一橫向排行比例條（軌道高 6px、微圓角 --radius-ctl、底軌 8% 墨色） */
+.ns-rp-rank-row .rk-bar {
+  display: block; width: 100%; max-width: 320px; height: 6px;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  border-radius: var(--radius-ctl); overflow: hidden;
+}
+.ns-rp-rank-row .rk-bar i {
+  display: block; height: 100%; width: calc(var(--w) * 100%);
+  border-radius: var(--radius-ctl); background: var(--rk-c, var(--stamp-ink));
+}
+.ns-rp-rank-row .rk-metrics { display: flex; align-items: baseline; gap: 14px; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ns-rp-rank-row .rk-m { font-size: var(--fs-xs); color: var(--color-ink-soft); }
 .ns-rp-rank-row .rk-m b { font-weight: 500; color: var(--color-ink-soft); }
 .ns-rp-rank-row .rk-m small { margin-left: 2px; font-size: var(--fs-micro); }
 .ns-rp-rank-row .rk-m.is-active b { font-weight: 700; color: var(--color-ink); font-size: var(--fs-sm); }
+
+.ns-rp-rank-jump {
+  flex: none; width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+  font-size: var(--fs-sm); color: var(--color-ink-faint);
+}
+.ns-rp-rank-jump:hover { color: var(--color-ink); }
+.ns-rp-rank-jump-sp { flex: none; width: 28px; height: 28px; display: inline-block; }
+
+.ns-rp-rank-drawer {
+  padding: 2px 8px 10px 42px;
+  animation: ns-rp-drawer-in var(--dur) var(--ease) both;
+}
+.ns-rp-rank-empty {
+  margin: 4px 0; font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .04em;
+}
+.ns-rp-rank-tlist {
+  list-style: none; margin: 0; padding: 4px 0 0; display: flex; flex-direction: column; gap: 2px;
+  border-top: 1px dashed color-mix(in srgb, var(--color-line) 72%, transparent);
+}
+.ns-rp-rank-tseal { flex: none; }
+.ns-rp-rank-tkt .clk { font-variant-numeric: tabular-nums; }
 
 /* 已完成車票歷史明細流 */
 .ns-rp-hist-sec { flex-wrap: wrap; gap: 8px 12px; }
@@ -1293,8 +1417,13 @@ button.ns-rp-hist-dhead:hover .ns-rp-hist-go { opacity: .9; color: var(--accent)
 
 [data-shell="mobile"] .ns-report .ns-rp-row .rc-d { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
 [data-shell="mobile"] .ns-report .ns-rp-row-go { display: none; }
-[data-shell="mobile"] .ns-report .ns-rp-rank-row { flex-wrap: wrap; padding: 10px 4px; }
-[data-shell="mobile"] .ns-report .ns-rp-rank-row .rk-metrics { width: 100%; padding-left: 48px; gap: 12px; }
+[data-shell="mobile"] .ns-report .ns-rp-trend { padding: 12px 12px 10px; }
+[data-shell="mobile"] .ns-report .ns-rp-trend-open { min-height: 36px; padding: 0 8px; display: inline-flex; align-items: center; }
+[data-shell="mobile"] .ns-report .ns-rp-rank-hit { flex-wrap: wrap; padding: 8px 4px; gap: 8px; }
+[data-shell="mobile"] .ns-report .ns-rp-rank-row .rk-metrics { width: 100%; padding-left: 62px; gap: 12px; }
+[data-shell="mobile"] .ns-report .ns-rp-rank-jump { width: 40px; height: 44px; min-width: 40px; min-height: 44px; }
+[data-shell="mobile"] .ns-report .ns-rp-rank-jump-sp { width: 40px; height: 44px; }
+[data-shell="mobile"] .ns-report .ns-rp-rank-drawer { padding: 0 4px 8px 18px; }
 [data-shell="mobile"] .ns-report .ns-rp-hist-search { width: 100%; min-height: 40px; }
 [data-shell="mobile"] .ns-report .ns-rp-hist-item .tags { display: none; }
 
@@ -1417,4 +1546,18 @@ button.ns-rp-hist-dhead:hover .ns-rp-hist-go { opacity: .9; color: var(--accent)
 [data-shell="mobile"] .ns-rp-photo-strip {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns-rp-trend-svg .tr-bar,
+  .ns-rp-rank-drawer { animation: none; }
+  .ns-rp-trend-svg .tr-bar,
+  .ns-rp-trend-svg .tr-hit,
+  .ns-rp-trend-open,
+  .ns-rp-rank-row .rk-exp i,
+  .ns-rp-chev,
+  .ns-rp-row-go,
+  .ns-rp-hist-go,
+  .ns-rp-photo-card { transition: none; }
+  .ns-rp-photo-card:hover { transform: none; }
 }

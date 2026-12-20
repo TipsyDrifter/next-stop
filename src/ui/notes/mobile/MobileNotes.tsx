@@ -84,9 +84,9 @@ export function MobileNotes() {
     void useTagStore.getState().ensureBackfill();
   }, []);
 
-  // 換到荷札段（含從別處 openTagPage 進來）＝筆記整頁關掉
+  // 離開筆記段（含點 @日期 跳日記段、點 #荷札 跳荷札段或切收件匣）＝筆記整頁關掉
   useEffect(() => {
-    if (section === "tags") setPageOpen(false);
+    if (section !== "notes") setPageOpen(false);
   }, [section]);
 
   /** 筆記整頁內文的行內小牌：進荷札清單頁，「回到剛才」＝回這一則的整頁（契約 0-16） */

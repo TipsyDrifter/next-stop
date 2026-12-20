@@ -12,7 +12,13 @@
  */
 import { useMemo, useState, type CSSProperties } from "react";
 import { fmtDur } from "../../../domain/timetable";
-import { fmtPct, sortTagShareRows, type StatsResult, type StatsTagRow } from "../../../domain/timetableStats";
+import {
+  UNTAGGED_TAG_KEY,
+  fmtPct,
+  sortTagShareRows,
+  type StatsResult,
+  type StatsTagRow,
+} from "../../../domain/timetableStats";
 import { TT_TAG_BLOCK, TT_TAG_CATEGORY } from "../../../domain/timetableTags";
 import { useTagStore } from "../../../store/tagStore";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
@@ -156,25 +162,40 @@ export function TagShareRows({ r, desktop }: { r: StatsResult; desktop: boolean 
             </div>
           );
         })}
-        <div role="listitem" className="ns-tt-stats-row ns-tt-stats-trow is-top is-none">
-          <span className="ns-tt-stats-exp is-blank" />
-          <span className="ns-tt-stats-rname is-static">
-            <span>{T.untagged}</span>
-          </span>
-          <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
-            <span className="ns-tt-stats-rv-line">
-              {fmtDur(r.untagged.ms)}
-              <em className="ns-tt-stats-rc">· {S.countTimes(r.cur.untaggedCount)}</em>
-            </span>
-            {showAvg && (
-              <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(r.untagged.ms / denom))}</small>
-            )}
-          </span>
-          <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(r.untagged.ms, rec)}</span>
-          <span className="ns-tt-stats-rd ns-tt-num">
-            <Delta ms={r.untagged.ms - r.untagged.prevMs} prevMs={r.untagged.prevMs} showTitle={desktop} />
-          </span>
-        </div>
+        {(() => {
+          const isUntaggedSel = sel === UNTAGGED_TAG_KEY;
+          return (
+            <div
+              role="listitem"
+              className={"ns-tt-stats-row ns-tt-stats-trow is-top is-none" + (isUntaggedSel ? " is-sel" : "")}
+            >
+              <span className="ns-tt-stats-exp is-blank" />
+              <button
+                type="button"
+                className="ns-tt-stats-rname ns-tt-stats-tname is-untagged"
+                aria-pressed={isUntaggedSel}
+                aria-label={T.untagged}
+                title={desktop ? T.filterTitle(isUntaggedSel) : undefined}
+                onClick={() => toggle(UNTAGGED_TAG_KEY)}
+              >
+                <span className="ns-tt-stats-untagged-lbl">{T.untagged}</span>
+              </button>
+              <span className={"ns-tt-stats-rv ns-tt-num" + (showAvg ? " has-avg" : "")}>
+                <span className="ns-tt-stats-rv-line">
+                  {fmtDur(r.untagged.ms)}
+                  <em className="ns-tt-stats-rc">· {S.countTimes(r.cur.untaggedCount)}</em>
+                </span>
+                {showAvg && (
+                  <small className="ns-tt-stats-ravg">日均 {fmtDur(Math.round(r.untagged.ms / denom))}</small>
+                )}
+              </span>
+              <span className="ns-tt-stats-rp ns-tt-num">{fmtPct(r.untagged.ms, rec)}</span>
+              <span className="ns-tt-stats-rd ns-tt-num">
+                <Delta ms={r.untagged.ms - r.untagged.prevMs} prevMs={r.untagged.prevMs} showTitle={desktop} />
+              </span>
+            </div>
+          );
+        })()}
       </div>
       <p className="ns-tt-stats-foot">{T.shareFoot}</p>
     </>

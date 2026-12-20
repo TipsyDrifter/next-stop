@@ -33,6 +33,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { isGuideKey, matches } from "../shell/hotkeys";
 import { createPortal } from "react-dom";
@@ -119,6 +120,8 @@ export interface DatePickerProps {
   clearLabel?: string;
   /** 給了＝掛到 body、貼著這個元素開（見檔頭「三種擺法」）；null／省略＝內嵌或 float */
   anchor?: HTMLElement | null;
+  /** 選填底部附屬區插槽（例如建票列乘車日面板的「↻ 設為定期…」折疊列；不傳時對其他呼叫端零影響） */
+  footer?: ReactNode;
 }
 
 /** "2026-10-05" → "10/5"（chip 小字；不經 Date.parse） */
@@ -153,6 +156,7 @@ export function DatePicker({
   onClear,
   clearLabel = "清除",
   anchor,
+  footer,
 }: DatePickerProps) {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const weekStart = useUiStore((s) => s.weekStart);
@@ -161,6 +165,13 @@ export function DatePicker({
   const [mode, setMode] = useState<"single" | "range">(() => (allowRange && hasRangeVal && !isMultiDay ? "range" : "single"));
   const [pickingEnd, setPickingEnd] = useState(false);
   const [draftStart, setDraftStart] = useState<string | null>(null);
+  useEffect(() => {
+    if (!allowRange) {
+      setMode("single");
+      setPickingEnd(false);
+      setDraftStart(null);
+    }
+  }, [allowRange]);
   const effRangeQuick = allowRange
     ? (rangeQuick ?? dateRangeQuickSet(effToday, weekStart)).filter(
         (rq) => (!min || rq.to >= min) && (!max || rq.from <= max),
@@ -178,7 +189,10 @@ export function DatePicker({
     if (anchor) {
       const at = placeBelow(anchor, el);
       // 第一次就量不到（anchor 沒有框）也要現身——退到視窗左上的邊距，不讓卡永遠 hidden、焦點進不去
-      setPos((p) => at ?? p ?? { top: 12, left: 12 });
+      setPos((p) => {
+        const next = at ?? p ?? { top: 12, left: 12 };
+        return p && p.top === next.top && p.left === next.left ? p : next;
+      });
       return;
     }
     const vw = document.documentElement.clientWidth || window.innerWidth;
@@ -188,16 +202,20 @@ export function DatePicker({
     const M = 12;
     const top = Math.max(M, Math.min(Math.round(vh * 0.2), vh - h - M));
     const left = Math.max(M, Math.round((vw - w) / 2));
-    setPos({ top, left });
+    setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
   }, [anchor, portaled]);
   useLayoutEffect(place, [place]);
   useEffect(() => {
     if (!portaled) return;
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    const el = rootRef.current;
+    const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(place) : null;
+    if (ro && el) ro.observe(el);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
+      ro?.disconnect();
     };
   }, [portaled, place]);
 
@@ -236,6 +254,20 @@ export function DatePicker({
     first?.focus({ preventScroll: true });
     if (!portaled) root?.scrollIntoView({ block: "nearest" }); // 浮層別落在視野外
   }, [portaled, pos]);
+
+  useEffect(() => {
+    if (!portaled) return;
+    const onEsc = (e: globalThis.KeyboardEvent): void => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onEsc, true);
+    return () => window.removeEventListener("keydown", onEsc, true);
+  }, [portaled, onClose]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -452,6 +484,7 @@ export function DatePicker({
         allowDragRange={canDragMulti}
         onDragRange={canDragMulti ? handleDragRange : undefined}
       />
+      {footer && <div className="ns-datepick-extra">{footer}</div>}
       {onClear && (
         <div className="ns-datepick-foot">
           <button type="button" className="ns-datepick-clear" onClick={onClear}>

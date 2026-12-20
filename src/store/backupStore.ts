@@ -19,6 +19,7 @@ import {
   BACKUP_SETTING_KEYS,
   BACKUP_KEEP_DEFAULT,
   DEV_FLAGS,
+  MOCK_MODE,
   type BackupEntry,
   type BackupReport,
   type PolicyReport,
@@ -26,6 +27,7 @@ import {
 } from "../data";
 import { useSyncStore } from "./syncStore";
 import { useUiStore } from "./uiStore";
+import { onDesktopOS } from "../lib/platform";
 import { isMobileShell } from "../lib/shell";
 import { notifyOnce, rearmNotify } from "../lib/notify";
 import { reminderAllowed } from "./reminderStore";
@@ -62,6 +64,26 @@ let secondaryToastShown = false;
 
 /** StrictMode 雙掛載／重複呼叫時共用同一趟 boot（沿 nodeStore 的 inflight 去重手法） */
 let bootInflight: Promise<void> | null = null;
+
+/** v1.47 D-1.47-2：桌機常駐系統匣跨日／喚醒自動熱備份巡檢的節流、去重與排程控制 */
+const DAILY_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const DAILY_ERROR_RETRY_MS = 60 * 60 * 1000;
+let lastCheckedDay: string | null = null;
+let lastDailyErrorAt = 0;
+let dailyCheckInflight: Promise<BackupReport | null> | null = null;
+let dailyScheduleStop: (() => void) | null = null;
+
+/** 本地日曆日鍵 `YYYY-MM-DD`（備份檔名依本地日曆日，不套用營業日切日線） */
+export function localCalendarDay(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
 /**
  * Rust 在「pool 已經關掉」之後才失敗時，錯誤訊息一定帶這句尾巴（`backup.rs` 的 `POST_CLOSE_HINT`）。
@@ -134,6 +156,16 @@ interface BackupStore {
 
   /** 啟動鉤子：讀設定 → 讀 Rust 啟動快照結果 → 記錄成敗 → 輪替鏡射 → 列清單 → 該吵才吵。可重入。 */
   boot: () => Promise<void>;
+  /**
+   * v1.47 D-1.47-2：冪等的「當日自動熱備份巡檢」。
+   * 前端先以本機記憶的最後檢查日快速節流；跨日（或系統匣喚醒）時呼叫 Rust `backup_ensure_daily`，
+   * 當日尚無 auto／manual 份則靜默拍下滾動快照並更新清單與狀態。
+   */
+  checkDailyBackup: (opts?: { force?: boolean }) => Promise<BackupReport | null>;
+  /** 掛上視窗喚醒／焦點／回前景／跨午夜定時巡檢（可重入，會先卸舊監聽） */
+  startDailySchedule: () => () => void;
+  /** 卸除跨日自動熱備份巡檢監聽與定時器 */
+  stopDailySchedule: () => void;
   /** 設定頁「立即備份」：備一份 manual＋輪替鏡射，然後重列清單。 */
   backupNow: () => Promise<void>;
   /**
@@ -211,6 +243,10 @@ export const useBackupStore = create<BackupStore>((set, get) => ({
           report = { status: "error", message: messageOf(e) };
         }
         const failed = await recordReport(report, set, get);
+        if (report.status === "ok" || report.status === "skipped_today") {
+          lastCheckedDay = localCalendarDay();
+          lastDailyErrorAt = 0;
+        }
 
         // ── 3. 清單（先讓分頁可用：第二位置指到離線 NAS 時鏡射會卡秒級到分鐘級，
         //        不能讓「立即備份」「還原」在最慌張的時候被鏡射擋在 disabled）
@@ -230,6 +266,107 @@ export const useBackupStore = create<BackupStore>((set, get) => ({
     return bootInflight;
   },
 
+  async checkDailyBackup(opts) {
+    const state = get();
+    if (bootInflight || state.booting || state.needsRestart) return null;
+    if (state.status === "restoring" || state.status === "backing-up") return null;
+
+    const today = localCalendarDay();
+    if (!opts?.force) {
+      if (lastCheckedDay === today) return null;
+      if (lastDailyErrorAt > 0 && Date.now() - lastDailyErrorAt < DAILY_ERROR_RETRY_MS) return null;
+    }
+    if (dailyCheckInflight) return dailyCheckInflight;
+
+    if (MOCK_MODE || !isTauriRuntime()) {
+      lastCheckedDay = today;
+      return { status: "skipped_today" };
+    }
+
+    dailyCheckInflight = (async () => {
+      const { keep, secondaryDir } = get();
+      let report: BackupReport;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        report = await invoke<BackupReport>("backup_ensure_daily", {
+          keep,
+          secondary: secondaryDir,
+        });
+      } catch (e) {
+        report = { status: "error", message: messageOf(e) };
+      }
+
+      if (report.status === "ok") {
+        lastCheckedDay = today;
+        lastDailyErrorAt = 0;
+        await recordReport(report, set, get);
+        await loadList(secondaryDir, set);
+        void runPolicy(keep, secondaryDir, set, false).then(() => loadList(secondaryDir, set));
+      } else if (report.status === "skipped_today") {
+        lastCheckedDay = today;
+        lastDailyErrorAt = 0;
+      } else if (report.status === "error") {
+        lastDailyErrorAt = Date.now();
+        const failed = await recordReport(report, set, get);
+        if (failed) toastBackupFailed();
+      }
+      return report;
+    })().finally(() => {
+      dailyCheckInflight = null;
+    });
+
+    return dailyCheckInflight;
+  },
+
+  startDailySchedule() {
+    get().stopDailySchedule();
+    if (typeof window === "undefined") return () => undefined;
+
+    const trigger = () => {
+      void get().checkDailyBackup();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") trigger();
+    };
+    const onFocus = () => {
+      trigger();
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const intervalId = window.setInterval(trigger, DAILY_CHECK_INTERVAL_MS);
+
+    let disposed = false;
+    let unlistenWake: (() => void) | null = null;
+    if (isTauriRuntime() && onDesktopOS()) {
+      void import("@tauri-apps/api/event")
+        .then(({ listen }) => listen("backup-window-wake", () => trigger()))
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlistenWake = unlisten;
+        })
+        .catch(() => undefined);
+    }
+
+    const stop = () => {
+      if (disposed) return;
+      disposed = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(intervalId);
+      unlistenWake?.();
+      unlistenWake = null;
+      if (dailyScheduleStop === stop) dailyScheduleStop = null;
+    };
+    dailyScheduleStop = stop;
+    return stop;
+  },
+
+  stopDailySchedule() {
+    dailyScheduleStop?.();
+    dailyScheduleStop = null;
+  },
+
   async backupNow() {
     const { keep, secondaryDir } = get();
     set({ status: "backing-up" });
@@ -241,6 +378,10 @@ export const useBackupStore = create<BackupStore>((set, get) => ({
         report = { status: "error", message: messageOf(e) };
       }
       const failed = await recordReport(report, set, get);
+      if (report.status === "ok") {
+        lastCheckedDay = localCalendarDay();
+        lastDailyErrorAt = 0;
+      }
       await loadList(secondaryDir, set);
       if (failed) toastBackupFailed();
       else if (report.status === "ok") useUiStore.getState().showToast({ message: "備份完成" });

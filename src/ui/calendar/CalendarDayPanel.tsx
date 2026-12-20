@@ -35,7 +35,7 @@ import { toStatsSpan } from "../../domain/timetableStats";
 import { stationDayMarks } from "../../domain/weekAims";
 import { addDays, dayWindow, todayKey } from "../../lib/date";
 import { runAtomicNav } from "../../store/navHistoryStore";
-import { scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { selectedIn, useSelectionStore } from "../../store/selectionStore";
 import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { jumpToTimetableSchedule } from "../../store/timetableScheduleStore";
@@ -432,29 +432,27 @@ export function CalendarDayPanel() {
         useUiStore.getState().showToast({
           message: `已推遲到 ${whenText(next)}`,
           actionLabel: "復原",
-          onAction: () => {
-            void (async () => {
-              const dk = todayKey(useUiStore.getState().dayStartHour);
-              const updateOpts = { dateKey: dk, dayStartHour: useUiStore.getState().dayStartHour };
-              await nodeRepo
-                .reschedule(node.id, prev.scheduled_on, dk, {
-                  scheduledEnd: prev.scheduledEnd,
-                  isMultiDay: prev.isMultiDay,
-                })
-                .catch(() => undefined);
-              await nodeRepo
-                .update(
-                  node.id,
-                  {
-                    carried_from: prev.carried_from,
-                    today_position: prev.today_position,
-                  },
-                  updateOpts,
-                )
-                .catch(() => undefined);
-              await useNodeStore.getState().refresh();
-            })();
-          },
+          onAction: bindNodeToastUndo(async () => {
+            const dk = todayKey(useUiStore.getState().dayStartHour);
+            const updateOpts = { dateKey: dk, dayStartHour: useUiStore.getState().dayStartHour };
+            await nodeRepo
+              .reschedule(node.id, prev.scheduled_on, dk, {
+                scheduledEnd: prev.scheduledEnd,
+                isMultiDay: prev.isMultiDay,
+              })
+              .catch(() => undefined);
+            await nodeRepo
+              .update(
+                node.id,
+                {
+                  carried_from: prev.carried_from,
+                  today_position: prev.today_position,
+                },
+                updateOpts,
+              )
+              .catch(() => undefined);
+            await useNodeStore.getState().refresh();
+          }),
         });
       }
     },

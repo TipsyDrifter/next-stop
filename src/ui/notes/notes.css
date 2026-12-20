@@ -109,16 +109,24 @@
 .ns-notes-foothint { margin-top: 22px; font-size: var(--fs-xs); color: var(--color-ink-faint); letter-spacing: .08em; }
 /* K1：清單不畫焦點框——進頁焦點就交給清單（鍵盤表要用），那一圈框會一直掛著、看起來像卡外又一層卡；
    鍵盤所在＝選中那一則（.is-sel 的作用中色外框，下方），一定有一則選中（清單非空時，NotesView）。 */
-.ns-notes-ilist { list-style: none; display: flex; flex-direction: column; gap: 14px; outline: none; }
+.ns-notes-ilist { --ns-inbox-stamp-w: 96px; list-style: none; display: flex; flex-direction: column; gap: 13px; outline: none; }
 .ns-notes-iitem { position: relative; }
-/* 選中那一則抬一層：去處列下的「掛到哪」浮層（float）才蓋得過下面幾則（每張票自己是 z-index:0 的疊層） */
+/* 選中那一則抬一層：掛在 .ns-notes-iitem 下的「掛到哪」浮層（float）才蓋得過下面幾則（每張票自己是 z-index:0 的疊層） */
 .ns-notes-iitem.is-sel { z-index: 2; }
-.ns-notes-dest .ns-notes-pop.float { top: calc(100% - 4px); left: 22px; }
-.ns-notes-iticket .ns-notes-dest .ns-notes-pop.float { left: 140px; }
+.ns-notes-iitem > .ns-notes-pop.float { top: calc(100% + 4px); left: 22px; }
 /* 空狀態（共用 EmptyState，完成語氣＋受付章）：放在清單的位置往下一點 */
 .ns-notes-inbox .ns-notes-inboxempty { margin-top: 8vh; }
 .ns-notes-iitem.is-leaving { animation: nsNotesLeave var(--dur) var(--ease) forwards; pointer-events: none; }
 @keyframes nsNotesLeave { to { opacity: 0; transform: translateX(28px); } }
+
+/* 3A-4：便條與臨時車票混排視覺協調——統一右側受付章欄寬（96px，水平中心距右緣 48px）、呼吸留白與 meta／荷札節奏 */
+.ns-notes .ns-notes-ilist .meta {
+  margin-top: 6px; gap: 0 6px;
+  font-size: var(--fs-xs); line-height: 1.5; letter-spacing: .05em; color: var(--color-ink-faint);
+}
+.ns-notes .ns-notes-ilist .meta .sep { color: var(--color-ink-faint); opacity: .72; }
+.ns-notes-kindlabel { font-size: var(--fs-xs); font-weight: 500; letter-spacing: .1em; color: var(--color-ink-soft); }
+.ns-notes .ns-notes-ilist .ns-notes-itags { display: flex; margin-top: 7px; }
 
 /* 紙片（未整理的筆記）：便條本撕下來的一張——上緣一排撕孔，其餘同票卡材質 */
 .ns-notes-slip { position: relative; border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
@@ -133,26 +141,36 @@
 .ns-notes-slip-in::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-card); background: var(--ns-noise); opacity: .05; mix-blend-mode: multiply; pointer-events: none; }
 [data-theme="dark"] .ns-notes-slip-in { -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-theme="dark"] .ns-notes-slip-in::after { display: none; }
-.ns-notes-slip-body { position: relative; z-index: 1; padding: 16px 92px 12px 22px; min-height: 76px; cursor: default; }
+.ns-notes-slip-body { position: relative; z-index: 1; display: flex; align-items: stretch; min-height: 84px; cursor: default; }
+.ns-notes-slip-main { flex: 1; min-width: 0; padding: 15px 12px 14px 22px; display: flex; flex-direction: column; justify-content: center; }
+.ns-notes-slip-stamp { width: var(--ns-inbox-stamp-w); flex: none; display: grid; place-items: center; }
 .ns-notes-slip-text {
-  font-size: var(--fs-body); line-height: 1.75; letter-spacing: .03em; white-space: pre-line;
+  font-size: var(--fs-body); line-height: 1.65; letter-spacing: .03em; white-space: pre-line;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.ns-notes-slip .meta { margin-top: 6px; font-size: var(--fs-sm); }
-.ns-notes-kindlabel { font-size: 9px; letter-spacing: .3em; color: var(--ink-mid); } /* 票券尺寸：照原型 */
-.ns-notes-slip .ns-notes-uke { position: absolute; top: 12px; right: 18px; z-index: 2; }
 
-/* 收件匣的臨時券：沿 .ticket>.stub/.body/.stamp-zone（techo.css），外層改直排好讓去處列接在票底 */
+/* 收件匣的臨時券：沿 .ticket>.stub/.body/.stamp-zone（techo.css），外層改直排好讓去處列接在票底，受付章欄寬與便條對齊 */
 .ns-notes .ns-notes-iticket { flex-direction: column; }
-.ns-notes-iticket .ns-notes-trow { display: flex; align-items: stretch; }
-.ns-notes .ns-notes-iticket .title { font-family: var(--font-body); } /* 原型施工決定 6：收件匣臨時券標題用黑體（不加 .hw） */
+.ns-notes-iticket .ns-notes-trow { display: flex; align-items: stretch; min-height: 84px; }
+.ns-notes .ns-notes-iticket .body {
+  position: relative; flex: 1; min-width: 0; padding: 15px 12px 14px 20px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.ns-notes .ns-notes-iticket .fare-class { top: 12px; right: 12px; }
+.ns-notes .ns-notes-iticket .title { font-family: var(--font-body); line-height: 1.5; padding-right: 54px; } /* 原型施工決定 6：收件匣臨時券標題用黑體（不加 .hw） */
+.ns-notes .ns-notes-iticket .stamp-zone { width: var(--ns-inbox-stamp-w); }
 .ns-notes .ns-notes-iticket:hover { transform: none; }
 
-/* 選中（鍵盤 ↑↓／hover）＝--sel-line 外框（視覺規範 §2.6／§2.10：粉彩靛、銀河金；同 techo.css 的選中票）。
-   票的材質層是絕對定位的 ::before，直接換 2px；紙片的框在內容盒上，加粗會擠動內文——框維持 1px、
-   內側再補 1px 同色陰影，看起來一樣是 2px。外圈淡環從 --arc 改作用中色（銀河兩者同值） */
+/* 選中（鍵盤 ↑↓／點擊）＝--sel-line 外框（視覺規範 §2.6／§2.10：粉彩靛、銀河金；同 techo.css 的選中票）。
+   票的材質層是絕對定位的 ::before，直接換 2px；展開去處列時僅保留頂緣票根打孔，讓底緣 2px 框線完整不斷裂。
+   紙片的框在內容盒上，加粗會擠動內文——框維持 1px、內側再補 1px 同色陰影，看起來一樣是 2px。 */
 .ns-notes-iitem.is-sel .ns-notes-slip-in { border-color: var(--sel-fg); box-shadow: var(--ns-hi), inset 0 0 0 1px var(--sel-fg); }
 .ns-notes .ns-notes-iitem.is-sel .ticket::before { border: var(--sel-line); }
+.ns-notes .ns-notes-iitem.is-sel .ns-notes-iticket::before,
+.ns-notes .ns-notes-iitem.is-sel .ns-notes-iticket::after {
+  -webkit-mask-image: radial-gradient(circle 6.5px at 118px 0, transparent 97%, black 100%); /* mask：非顏色 */
+  mask-image: radial-gradient(circle 6.5px at 118px 0, transparent 97%, black 100%); /* mask：非顏色 */
+}
 .ns-notes-iitem.is-sel .ns-notes-slip,
 .ns-notes .ns-notes-iitem.is-sel .ticket {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent), var(--shadow-card);
@@ -172,13 +190,21 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent), var(--shadow-card);
 }
 
-/* 去處列：選中才滑出 */
-.ns-notes-dest { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur) var(--ease); position: relative; z-index: 1; }
-.ns-notes-dest > div { overflow: hidden; }
-.ns-notes-iitem.is-sel .ns-notes-dest { grid-template-rows: 1fr; }
-.ns-notes-iitem.is-sel .ns-notes-dest > div { overflow: visible; }
-.ns-notes-destrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 9px 16px 11px; margin: 0 6px; border-top: 1px dashed var(--color-dash); }
-.ns-notes-iticket .ns-notes-destrow { margin-left: 124px; }
+/* 去處列：選中才滑出（3A-4：小浮層已移至 .ns-notes-iitem 外層，> div 全程保持 overflow: hidden 達成絲滑高度＋透明度過渡；
+   臨時車票去處列頂部虛線通欄銜接票根撕線、按鈕內距與便條一致，消除票根下方留白與半截斷線） */
+.ns-notes-dest {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows var(--dur) var(--ease), opacity var(--dur-fast) var(--ease-soft);
+  position: relative; z-index: 1;
+}
+.ns-notes-dest > div { overflow: hidden; min-height: 0; }
+.ns-notes-iitem.is-sel .ns-notes-dest { grid-template-rows: 1fr; opacity: 1; }
+.ns-notes .ns-notes-ilist .ns-notes-destrow {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 10px 22px 11px; margin: 0;
+  border-top: 1px dashed var(--color-dash);
+  background: color-mix(in srgb, var(--color-ink) 2%, transparent);
+}
 /* 去處鈕＝.ns-btn.btn-ghost（UI 丙-1，視覺規範 §2.3）：尺寸、字級、框、hover、焦點、禁用都由 .ns-btn／.btn-ghost 管，
    .ns-notes-act 只剩版位（橫排、鍵帽間距）。「刪除」＝.quiet＋.ns-btn-danger（赭框；.quiet 只管推到最右）。
    展開中的那一顆（挑日期／掛進列車／掛上路線的小浮層開著）＝選中態 */
@@ -198,7 +224,6 @@
   margin: 0 22px 12px; padding: 10px 12px 12px;
   background: var(--color-paper-used); border: 1px solid var(--color-line); border-radius: var(--radius-card);
 }
-.ns-notes-iticket .ns-notes-pop { margin-left: 140px; }
 .ns-notes-pop.float {
   position: absolute; margin: 0; width: 300px; z-index: 30;
   background: var(--ns-float);

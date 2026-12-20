@@ -28,7 +28,7 @@ import {
 } from "../../../domain/timetableChain";
 import { useTimetableChainStore } from "../../../store/timetableChainStore";
 import { useTimetableStore } from "../../../store/timetableStore";
-import { DurationPicker } from "../../common/DurationPicker";
+import { DurationField } from "../../common/DurationPicker";
 import { EmptyState } from "../../common/EmptyState";
 import { ManagerList, ManagerRow, type PopMenuItem } from "../../common/ManagerRow";
 import { Select } from "../../common/Select";
@@ -96,7 +96,6 @@ export function ChainsTab() {
     }));
 
   const [editor, setEditor] = useState<EditorState | null>(null);
-  const [openDurUid, setOpenDurUid] = useState<number | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [archOpen, setArchOpen] = useState(false);
@@ -107,7 +106,6 @@ export function ChainsTab() {
 
   const openCreateBlank = (): void => {
     setFormErr(null);
-    setOpenDurUid(null);
     setEditor({
       mode: "create",
       editingId: null,
@@ -133,7 +131,6 @@ export function ChainsTab() {
       leaves.map((c) => ({ id: c.id, name: c.name })),
     );
     setFormErr(null);
-    setOpenDurUid(null);
     setEditor({
       mode: "create",
       editingId: null,
@@ -153,7 +150,6 @@ export function ChainsTab() {
 
   const openEdit = (row: TimeChainRow): void => {
     setFormErr(null);
-    setOpenDurUid(null);
     setEditor({
       mode: "edit",
       editingId: row.id,
@@ -220,7 +216,6 @@ export function ChainsTab() {
         if (!cur || cur.steps.length <= 1) return cur;
         return { ...cur, steps: cur.steps.filter((s) => s.uid !== uid) };
       });
-      if (openDurUid === uid) setOpenDurUid(null);
     };
 
     const addStep = (): void => {
@@ -348,7 +343,6 @@ export function ChainsTab() {
         <div className="ns-tt-chain-steplist">
           {editor.steps.map((step, index) => {
             const cat = catById[step.categoryId] ?? null;
-            const durOpen = openDurUid === step.uid;
             const isMissingCat = Boolean(step.categoryId) && !leaves.some((c) => c.id === step.categoryId);
 
             return (
@@ -431,51 +425,39 @@ export function ChainsTab() {
                 </div>
 
                 <div className="ns-tt-chain-durrow">
-                  <button
-                    type="button"
-                    className={"ns-tt-chain-durpill" + (durOpen ? " is-open" : "")}
-                    aria-expanded={durOpen}
-                    aria-label={`第 ${index + 1} 站預估時長 ${formatChainDuration(step.estimateMin)}，點擊展開自訂`}
-                    onClick={() => setOpenDurUid((cur) => (cur === step.uid ? null : step.uid))}
-                  >
-                    <span>{formatChainDuration(step.estimateMin)}</span>
-                    <span aria-hidden="true">{durOpen ? "▴" : "▾"}</span>
-                  </button>
-                  <div className="ns-tt-chain-quickmins" role="group" aria-label={`第 ${index + 1} 站常用分鐘`}>
-                    {QUICK_MINS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className={"ns-tt-chain-qmin" + (step.estimateMin === m ? " is-on" : "")}
-                        aria-pressed={step.estimateMin === m}
-                        onClick={() => updateStep(step.uid, { estimateMin: m })}
-                      >
-                        {m}分
-                      </button>
-                    ))}
-                  </div>
+                  <DurationField
+                    mode="matrix"
+                    compact
+                    allowNull={false}
+                    liveCommit
+                    maxMin={CHAIN_STEP_MAX}
+                    value={step.estimateMin}
+                    ariaLabel={`第 ${index + 1} 站預估時長`}
+                    onChange={(next) => {
+                      if (next !== null) {
+                        updateStep(step.uid, {
+                          estimateMin: Math.max(CHAIN_STEP_MIN, Math.min(CHAIN_STEP_MAX, next)),
+                        });
+                      }
+                    }}
+                    extra={
+                      <div className="ns-tt-chain-quickmins" role="group" aria-label={`第 ${index + 1} 站常用分鐘`}>
+                        {QUICK_MINS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={"ns-tt-chain-qmin" + (step.estimateMin === m ? " is-on" : "")}
+                            aria-pressed={step.estimateMin === m}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => updateStep(step.uid, { estimateMin: m })}
+                          >
+                            {m}分
+                          </button>
+                        ))}
+                      </div>
+                    }
+                  />
                 </div>
-
-                {durOpen && (
-                  <div className="ns-tt-chain-durbox">
-                    <DurationPicker
-                      mode="matrix"
-                      compact
-                      allowNull={false}
-                      liveCommit
-                      maxMin={CHAIN_STEP_MAX}
-                      value={step.estimateMin}
-                      ariaLabel={`第 ${index + 1} 站預估時長`}
-                      onChange={(next) => {
-                        if (next !== null) {
-                          updateStep(step.uid, {
-                            estimateMin: Math.max(CHAIN_STEP_MIN, Math.min(CHAIN_STEP_MAX, next)),
-                          });
-                        }
-                      }}
-                    />
-                  </div>
-                )}
 
                 <div className="ns-tt-chain-extras">
                   <input

@@ -29,6 +29,8 @@ import { IconSearch, capsOf, dateOfKey } from "./notesBits";
 export interface DiaryHeaderProps {
   day: string;
   today: string;
+  /** 所選日期目前已載入至少一篇日記（頁首按鈕同步顯示「再記一篇」） */
+  dayHasEntries?: boolean;
   /** 大日期的挑選器開著 */
   pickOpen: boolean;
   onTogglePick(): void;
@@ -52,6 +54,7 @@ const DAYNAV = "ns-notes-daynav";
 export function DiaryHeader({
   day,
   today,
+  dayHasEntries = false,
   pickOpen,
   onTogglePick,
   onClosePick,
@@ -115,12 +118,18 @@ export function DiaryHeader({
         stamp={<DateSeal date={dateOfKey(day)} size={92} rotate={-4} className="ns-notes-dateseal" title={`日付印 ${day}`} />}
         add={
           onWrite
-            ? {
-                label: isToday ? "寫日記" : "補記",
-                icon: <IconEdit />,
-                title: `${isToday ? "寫日記" : "補記這一天"}${writeCaps ? `（${writeCaps}）` : ""}`,
-                onClick: onWrite,
-              }
+            ? dayHasEntries
+              ? {
+                  label: "再記一篇",
+                  title: `在 ${m}月${d}日 再記一篇${writeCaps ? `（${writeCaps}）` : ""}`,
+                  onClick: onWrite,
+                }
+              : {
+                  label: isToday ? "寫日記" : "補記",
+                  icon: <IconEdit />,
+                  title: `${isToday ? "寫日記" : "補記這一天"}${writeCaps ? `（${writeCaps}）` : ""}`,
+                  onClick: onWrite,
+                }
             : undefined
         }
         search={{ onOpen: onSearchButton, title: `搜尋日記${searchCaps ? `（${searchCaps}）` : ""}`, expanded: searchOpen }}

@@ -21,11 +21,20 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  formatMentionDateChipLabel,
+  formatRouteMentionToken,
+  shiftIsoDay,
+} from "../../../domain/inlineMentions";
+import { todayKey } from "../../../lib/date";
+import { useNodeStore } from "../../../store/nodeStore";
+import { useUiStore } from "../../../store/uiStore";
 import { IconCamera } from "../../common/attachments/AttachmentCountBadge";
 import { PopMenu, type PopMenuItem } from "../../common/PopMenu";
 import {
   NOTE_SNIPPET_ITEMS,
   applyNoteSnippet,
+  replaceSlashWithInlineToken,
   replaceSlashWithSnippet,
   type NoteSnippetKind,
 } from "./noteInsertSnippets";
@@ -46,6 +55,22 @@ export type SlashActionItem =
       keywords: readonly string[];
     }
   | {
+      id: "date";
+      kind: "date";
+      glyph: string;
+      label: string;
+      hint: string;
+      keywords: readonly string[];
+    }
+  | {
+      id: "mention";
+      kind: "mention";
+      glyph: string;
+      label: string;
+      hint: string;
+      keywords: readonly string[];
+    }
+  | {
       id: "photo";
       kind: "photo";
       glyph: string;
@@ -53,6 +78,24 @@ export type SlashActionItem =
       hint: string;
       keywords: readonly string[];
     };
+
+const DATE_SLASH_ITEM: SlashActionItem = {
+  id: "date",
+  kind: "date",
+  glyph: "📅",
+  label: "今天日期",
+  hint: "插入 @YYYY-MM-DD 日期參照小牌",
+  keywords: ["date", "today", "day", "日期", "今天", "日付"],
+};
+
+const MENTION_SLASH_ITEM: SlashActionItem = {
+  id: "mention",
+  kind: "mention",
+  glyph: "@",
+  label: "標註路線或日期",
+  hint: "插入 @ 喚出路線與日期補完清單",
+  keywords: ["mention", "route", "at", "標註", "路線", "參照"],
+};
 
 const PHOTO_SLASH_ITEM: SlashActionItem = {
   id: "photo",
@@ -64,6 +107,8 @@ const PHOTO_SLASH_ITEM: SlashActionItem = {
 };
 
 const ALL_SLASH_ITEMS: readonly SlashActionItem[] = [
+  DATE_SLASH_ITEM,
+  MENTION_SLASH_ITEM,
   ...NOTE_SNIPPET_ITEMS.map(
     (it): SlashActionItem => ({
       id: it.kind,
@@ -197,6 +242,8 @@ export interface UseSlashMenuOptions {
   setText: (nextText: string) => void;
   /** 點選「插入相片」時觸發（傳入已剝除 `/photo` 後的游標位置） */
   onInsertPhoto?: (replaceRange?: InsertPhotoRange) => void;
+  /** 點選 `/mention` 插入 `@` 後通知行內標註建議立即展開 */
+  onTriggerMention?: () => void;
 }
 
 export interface SlashMenuController {
@@ -215,9 +262,11 @@ export function useSlashMenu({
   taRef,
   setText,
   onInsertPhoto,
+  onTriggerMention,
 }: UseSlashMenuOptions): SlashMenuController {
   const [state, setState] = useState<SlashState | null>(null);
   const pendingSelection = useRef<{ start: number; end: number } | null>(null);
+  const pendingNotifyMention = useRef(false);
   const dismissed = useRef<{ start: number; query: string } | null>(null);
   const hasPhoto = !!onInsertPhoto;
 
@@ -288,10 +337,15 @@ export function useSlashMenu({
     const ta = taRef.current;
     if (!sel || !ta) return;
     pendingSelection.current = null;
+    const notifyMention = pendingNotifyMention.current;
+    pendingNotifyMention.current = false;
     ta.focus({ preventScroll: true });
     const a = Math.max(0, Math.min(ta.value.length, sel.start));
     const b = Math.max(a, Math.min(ta.value.length, sel.end));
     ta.setSelectionRange(a, b);
+    if (notifyMention) {
+      onTriggerMention?.();
+    }
   });
 
   const insertSnippet = useCallback(
@@ -317,6 +371,22 @@ export function useSlashMenu({
         setState(null);
         setText(stripped);
         onInsertPhoto?.({ from: state.start, to: state.start });
+        return;
+      }
+      if (item.kind === "date") {
+        const today = todayKey(useUiStore.getState().dayStartHour);
+        const res = replaceSlashWithInlineToken(ta.value, state.start, caret, `@${today}`, true);
+        pendingSelection.current = { start: res.selStart, end: res.selEnd };
+        setState(null);
+        setText(res.text);
+        return;
+      }
+      if (item.kind === "mention") {
+        const res = replaceSlashWithInlineToken(ta.value, state.start, caret, "@", false);
+        pendingSelection.current = { start: res.selStart, end: res.selEnd };
+        pendingNotifyMention.current = true;
+        setState(null);
+        setText(res.text);
         return;
       }
       const res = replaceSlashWithSnippet(ta.value, state.start, caret, item.id);
@@ -429,10 +499,14 @@ export function useSlashMenu({
 
 export interface NoteEditorToolbarProps {
   onInsertSnippet: (kind: NoteSnippetKind) => void;
+  /** 一鍵插入 `@YYYY-MM-DD` 或 `@路線名` 標註 */
+  onInsertMention?: (token: string) => void;
+  /** 於游標處插入 `@` 並展開即時補完建議 */
+  onTriggerMention?: () => void;
   onInsertPhoto?: () => void;
   photoBusy?: boolean;
   /**
-   * 選填：當「插入結構 ▾」PopMenu 開啟並接管焦點期間設為 `true`，
+   * 選填：當工具列 PopMenu（「插入結構 ▾」或「@ 標註 ▾」）開啟並接管焦點期間設為 `true`，
    * 供外層 `<textarea onBlur>` 守門免於誤退回閱讀態。
    */
   menuOpenRef?: MutableRefObject<boolean>;
@@ -443,21 +517,59 @@ export interface NoteEditorToolbarProps {
 
 export function NoteEditorToolbar({
   onInsertSnippet,
+  onInsertMention,
+  onTriggerMention,
   onInsertPhoto,
   photoBusy = false,
   menuOpenRef,
   taRef,
   className,
 }: NoteEditorToolbarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [openMenu, setOpenMenu] = useState<"struct" | "mention" | null>(null);
+  const structTriggerRef = useRef<HTMLButtonElement>(null);
+  const mentionTriggerRef = useRef<HTMLButtonElement>(null);
+  const liveRoutes = useNodeStore((s) => s.liveRoutes);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
 
   const setOpenWithGuard = useCallback(
-    (next: boolean) => {
-      if (menuOpenRef) menuOpenRef.current = next;
-      setMenuOpen(next);
+    (next: "struct" | "mention" | null) => {
+      if (menuOpenRef) menuOpenRef.current = next !== null;
+      setOpenMenu(next);
     },
     [menuOpenRef],
+  );
+
+  const restoreTextareaFocus = useCallback(() => {
+    if (typeof requestAnimationFrame === "undefined") {
+      if (!menuOpenRef?.current) {
+        const ta = taRef?.current;
+        if (ta && document.activeElement !== ta) ta.focus({ preventScroll: true });
+      }
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (menuOpenRef?.current) return;
+      const ta = taRef?.current;
+      if (ta && document.activeElement !== ta) {
+        ta.focus({ preventScroll: true });
+      }
+    });
+  }, [menuOpenRef, taRef]);
+
+  const closeMenuAndRefocus = useCallback(() => {
+    setOpenWithGuard(null);
+    restoreTextareaFocus();
+  }, [restoreTextareaFocus, setOpenWithGuard]);
+
+  const toggleMenu = useCallback(
+    (target: "struct" | "mention") => {
+      if (openMenu === target) {
+        closeMenuAndRefocus();
+      } else {
+        setOpenWithGuard(target);
+      }
+    },
+    [closeMenuAndRefocus, openMenu, setOpenWithGuard],
   );
 
   useEffect(() => {
@@ -466,9 +578,9 @@ export function NoteEditorToolbar({
     };
   }, [menuOpenRef]);
 
-  const menuItems = useMemo<PopMenuItem[]>(() => {
+  const structMenuItems = useMemo<PopMenuItem[]>(() => {
     const pick = (kind: NoteSnippetKind) => () => {
-      setOpenWithGuard(false);
+      setOpenWithGuard(null);
       onInsertSnippet(kind);
     };
     return [
@@ -484,33 +596,114 @@ export function NoteEditorToolbar({
     ];
   }, [onInsertSnippet, setOpenWithGuard]);
 
+  const mentionMenuItems = useMemo<PopMenuItem[]>(() => {
+    if (!onInsertMention) return [];
+    const today = todayKey(dayStartHour);
+    const yesterday = shiftIsoDay(today, -1);
+    const items: PopMenuItem[] = [
+      {
+        key: "date-today",
+        label: `📅 今天（${formatMentionDateChipLabel(today, today)}）`,
+        caps: `@${today}`,
+        onSelect: () => {
+          setOpenWithGuard(null);
+          onInsertMention(`@${today}`);
+        },
+      },
+      {
+        key: "date-yesterday",
+        label: `📅 昨天（${formatMentionDateChipLabel(yesterday, today)}）`,
+        caps: `@${yesterday}`,
+        onSelect: () => {
+          setOpenWithGuard(null);
+          onInsertMention(`@${yesterday}`);
+        },
+      },
+    ];
+    if (onTriggerMention) {
+      items.push({
+        key: "type-at",
+        label: "輸入 @ 自訂日期或搜尋…",
+        caps: "@12/12",
+        onSelect: () => {
+          setOpenWithGuard(null);
+          onTriggerMention();
+        },
+      });
+    }
+    if (liveRoutes.length === 0) {
+      items.push({
+        key: "$no-route",
+        label: "尚無運行中路線",
+        disabled: true,
+        why: "目前沒有運行中的路線可標註",
+        cut: true,
+        onSelect: () => undefined,
+      });
+    } else {
+      liveRoutes.forEach((r, idx) => {
+        const tok = formatRouteMentionToken(r.name);
+        items.push({
+          key: `route:${r.id}`,
+          label: r.code ? `● ${r.name}（${r.code}）` : `● ${r.name}`,
+          caps: tok,
+          cut: idx === 0,
+          onSelect: () => {
+            setOpenWithGuard(null);
+            onInsertMention(tok);
+          },
+        });
+      });
+    }
+    return items;
+  }, [dayStartHour, liveRoutes, onInsertMention, onTriggerMention, setOpenWithGuard]);
+
   const cls = className ? `ns-note-edtools ${className}` : "ns-note-edtools";
 
   return (
     <div
       className={cls}
       role="toolbar"
-      aria-label="筆記結構與相片工具列"
+      aria-label="筆記結構、標註與相片工具列"
       onClick={(e) => e.stopPropagation()}
     >
       <button
-        ref={triggerRef}
+        ref={structTriggerRef}
         type="button"
         className="ns-btn btn-ghost ns-btn--sm ns-note-edbtn"
         aria-haspopup="menu"
-        aria-expanded={menuOpen}
+        aria-expanded={openMenu === "struct"}
         title="插入表格、待辦核取、摺疊段落或標題（亦可在行首輸入 / 喚出）"
         onMouseDown={(e) => {
           e.preventDefault();
-          if (menuOpenRef) menuOpenRef.current = true;
         }}
         onClick={(e) => {
           e.stopPropagation();
-          setOpenWithGuard(!menuOpen);
+          toggleMenu("struct");
         }}
       >
         <span>＋ 插入結構 ▾</span>
       </button>
+
+      {onInsertMention && (
+        <button
+          ref={mentionTriggerRef}
+          type="button"
+          className="ns-btn btn-ghost ns-btn--sm ns-note-edbtn"
+          aria-haspopup="menu"
+          aria-expanded={openMenu === "mention"}
+          title="標註路線或日期（亦可直接輸入 @ 或 /date）"
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleMenu("mention");
+          }}
+        >
+          <span>@ 標註 ▾</span>
+        </button>
+      )}
 
       {onInsertPhoto && (
         <button
@@ -531,16 +724,27 @@ export function NoteEditorToolbar({
         </button>
       )}
 
-      <span className="ns-note-edhint">行首輸入 / 可快速插入・支援貼上截圖</span>
+      <span className="ns-note-edhint">輸入 @ 標註路線／日期・行首 / 插入結構</span>
 
-      {menuOpen && (
+      {openMenu === "struct" && (
         <PopMenu
-          anchor={triggerRef.current}
+          anchor={structTriggerRef.current}
           overline={{ zh: "插入結構", latin: "Insert" }}
           label="插入 Markdown 結構"
-          items={menuItems}
-          onClose={() => setOpenWithGuard(false)}
-          returnFocus={() => taRef?.current ?? triggerRef.current}
+          items={structMenuItems}
+          onClose={closeMenuAndRefocus}
+          returnFocus={() => taRef?.current ?? structTriggerRef.current}
+        />
+      )}
+
+      {openMenu === "mention" && (
+        <PopMenu
+          anchor={mentionTriggerRef.current}
+          overline={{ zh: "行內標註", latin: "Mention" }}
+          label="標註日期或路線"
+          items={mentionMenuItems}
+          onClose={closeMenuAndRefocus}
+          returnFocus={() => taRef?.current ?? mentionTriggerRef.current}
         />
       )}
     </div>

@@ -637,6 +637,26 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 
 /* 選項 chip（出發幾分前／之後怎麼辦／接上一塊） */
 .ns-tt-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* 1A-4：跨日日期切換小膠囊（與 Stepper 並排於時刻列） */
+.ns-tt-dayswitch { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ns-tt-daychip { padding: 2px 7px; letter-spacing: .04em; }
+/* 2B-2（D-1.47-5）：補記／編輯時間塊自由選日期按鈕＋跨午夜單鍵切換 */
+.ns-tt-datebar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ns-tt-datebtn {
+  padding: 2px 8px; gap: 5px; letter-spacing: .04em;
+  border-color: var(--color-line); color: var(--color-ink-soft);
+}
+.ns-tt-datebtn svg { width: 13px; height: 13px; flex: none; opacity: .78; }
+.ns-tt-datebtn.is-other {
+  border-color: color-mix(in srgb, var(--color-late) 55%, transparent);
+  background: color-mix(in srgb, var(--color-late) 8%, transparent);
+  color: var(--color-late);
+}
+.ns-tt-datebtn.is-other svg { opacity: 1; }
+.ns-tt-datebtn.is-open {
+  border-color: var(--sel-fg); background: var(--sel-bg); color: var(--color-ink);
+}
+.ns-tt-dayquick { opacity: .88; }
 .ns-tt-opt {
   display: inline-flex; align-items: center; gap: 4px;
   min-height: var(--ctl-h-sm); padding: 2px 9px;
@@ -769,9 +789,7 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 .ns-tt-cut-row .ns-tt-val { font-size: var(--fs-h3); min-width: 60px; }
 /* 磨光⑥：切點列也是一排八顆＋框，桌機鈕再窄一點，✕ 不被擠扁（UI 丙-4 C5：對象換成 ClockInput 新變體的 .step／時刻框；
    M 寬 520 的面板裡 ✂＋切在＋八顆＋框＋✕ 才排得進一行） */
-.ns-tt-cut-row .ns-clock .step { min-width: 0; width: 30px; padding: 0; }
 .ns-tt-cut-row .techo-input.ns-clock-in { width: 76px; }
-[data-shell="mobile"] .ns-tt-cut-row .ns-clock .step { width: auto; min-width: 44px; }
 .ns-tt-cut-row .ns-tt-cut-del { flex: none; }
 .ns-tt-cut-del {
   margin-left: auto; margin-right: 2px; width: 34px; height: 34px; padding: 0; border-radius: 50%;
@@ -1247,7 +1265,11 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
  * 長相＝原型 prototypes/時刻表-src/v-g.css 的 .vg-*（@bd1b0a64）＋〈原型定案〉D-時-63～67；值照抄、色碼換成 token。
  * 兩殼共用 DOM（StatsView／MobileStats 只差排版），手機微調掛 [data-shell="mobile"]（本節最後）。
  * 圖的顏色＝子分類自己的 --ns-tt-cat-n（D-時-63）；組與組之間 1px 紙色縫＝容器底色 --color-paper-high＋gap。 */
-.ns-tt-stats { padding-bottom: 28px; color: var(--color-ink); }
+.ns-tt-stats {
+  --ns-tt-stats-tagink: var(--stamp-ink);
+  padding-bottom: 28px;
+  color: var(--color-ink);
+}
 .ns-tt-stats-body { transition: opacity .2s var(--ns-tt-ease); }
 /* 評審 #8：換期後新結果還沒回來＝淡掉（期間列照新的期，下面整片淡），不畫出錯的期 */
 .ns-tt-stats-body.is-stale { opacity: .5; pointer-events: none; }
@@ -1323,14 +1345,14 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
   --c: var(--ns-tt-cat-8); display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%;
   background: var(--c); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 22%, transparent);
 }
-/* 迷你長條（D-時-63：頂層列用它代替單色點） */
+/* 迷你長條（D-時-63 ＋ 4B-3 大一統：頂層列用它代替單色點；標準軌道 6px、緊湊微條 4px、微圓角 --radius-ctl、8% 墨色底軌） */
 .ns-tt-stats-mini {
-  flex: none; display: inline-flex; gap: 0; width: 22px; height: 9px; border-radius: var(--radius-ctl); overflow: hidden;
-  background: color-mix(in srgb, var(--color-dash) 45%, transparent);
+  flex: none; display: inline-flex; gap: 0; width: 22px; height: 6px; border-radius: var(--radius-ctl); overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
 }
 .ns-tt-stats-mini i { --c: var(--ns-tt-cat-8); display: block; flex-basis: 0; min-width: 1.5px; background: var(--c); }
 .ns-tt-stats-mini i.is-empty { flex-grow: 1; background: transparent; }
-.ns-tt-stats-mini.is-xs { width: 16px; height: 7px; }
+.ns-tt-stats-mini.is-xs { width: 16px; height: 4px; }
 
 /* 占比長條：子分類色、依頂層分組、組間 1px 紙色縫；只畫已記錄 */
 .ns-tt-stats-sbar {
@@ -1380,7 +1402,7 @@ button.ns-tt-stats-rname:focus-visible { outline: var(--focus-ring); outline-off
 .ns-tt-stats-kids.is-new { animation: ns-tt-st-rows .4s var(--ns-tt-ease) both; }
 .ns-tt-stats-kids.is-new > .ns-tt-stats-row { animation: ns-tt-st-in .32s var(--ns-tt-ease) both; }
 
-/* ── 趨勢 ── */
+/* ── 趨勢（4B-3 全站趨勢直條圖座標軸與讀數列規格校準） ── */
 .ns-tt-stats-fchip {
   margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 8px; cursor: pointer;
   border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); border-radius: var(--radius-ctl); /* v1.31 Bug 6：篩選 chip＝控件方角 */
@@ -1388,23 +1410,69 @@ button.ns-tt-stats-rname:focus-visible { outline: var(--focus-ring); outline-off
   font-family: inherit; font-size: var(--fs-xs); letter-spacing: .08em; color: var(--color-ink); animation: ns-tt-st-in .3s var(--ns-tt-ease) both;
 }
 .ns-tt-stats-fchip > span { font-size: var(--fs-micro); color: var(--color-ink-faint); }
-.ns-tt-stats-tdet { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-height: 22px; margin: -2px 0 6px; font-size: var(--fs-sm); letter-spacing: .06em; color: var(--color-ink-soft); }
-.ns-tt-stats-tlbl { color: var(--color-ink); }
+.ns-tt-stats-tdet {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; min-height: 24px;
+  margin: -2px 0 8px; padding-bottom: 6px; border-bottom: 1px dashed color-mix(in srgb, var(--color-line) 72%, transparent);
+  font-size: var(--fs-sm); letter-spacing: .06em; color: var(--color-ink-soft);
+}
+.ns-tt-stats-tlbl { color: var(--color-ink); font-variant-numeric: tabular-nums; }
 .ns-tt-stats-tlbl em { font-style: normal; font-family: var(--font-body); margin-left: 6px; font-size: var(--fs-micro); letter-spacing: .14em; color: var(--color-ink-faint); }
-.ns-tt-stats-tsum { font-size: var(--fs-ticket); font-weight: 500; color: var(--color-ink); }
+.ns-tt-stats-tsum { font-size: var(--fs-ticket); font-weight: 500; color: var(--color-ink); font-variant-numeric: tabular-nums; }
 .ns-tt-stats-tpart { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--color-ink-faint); }
-.ns-tt-stats-tpart b { font-weight: 500; color: var(--color-ink-soft); }
+.ns-tt-stats-tpart b { font-weight: 500; color: var(--color-ink-soft); font-variant-numeric: tabular-nums; }
 .ns-tt-stats-tbox { width: 100%; min-height: 150px; }
 .ns-tt-stats-tsvg { display: block; overflow: visible; }
-.ns-tt-stats-tsvg .tr-grid { stroke: var(--color-line); stroke-width: 1; }
-.ns-tt-stats-tsvg .tr-grid.is-base { stroke: var(--color-dash); }
-.ns-tt-stats-tsvg .tr-y, .ns-tt-stats-tsvg .tr-x { font-family: var(--font-latin); font-size: 9.5px; fill: var(--color-ink-faint); } /* 字面值：票券／圓牌專用微字 9.5px */
+.ns-tt-stats-tsvg .tr-grid { stroke: color-mix(in srgb, var(--color-line) 75%, transparent); stroke-width: 1; }
+.ns-tt-stats-tsvg .tr-grid.is-base { stroke: var(--color-dash); stroke-width: 1.15; }
+.ns-tt-stats-tsvg .tr-y, .ns-tt-stats-tsvg .tr-x {
+  font-family: var(--font-latin); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "lnum" 1;
+  font-size: 9.5px; fill: var(--color-ink-faint);
+} /* 字面值：座標軸刻度微字 9.5px */
 .ns-tt-stats-tsvg .tr-x.is-cur { fill: var(--accent); font-weight: 600; } /* 本期：丙-1 收尾 金 → --accent */
 .ns-tt-stats-tsvg .tr-hit { fill: transparent; cursor: pointer; transition: fill .15s; }
 .ns-tt-stats-tsvg .tr-hit:hover, .ns-tt-stats-tsvg .tr-hit.is-sel { fill: color-mix(in srgb, var(--color-ink) 5%, transparent); }
 .ns-tt-stats-tsvg .tr-seg { transform-box: fill-box; transform-origin: bottom; animation: ns-tt-st-rise .5s var(--ns-tt-ease) both; }
 .ns-tt-stats-tsvg .tr-cur { fill: none; stroke: var(--accent); stroke-width: 1.6; }
 .ns-tt-stats-tsvg .tr-live { stroke: var(--color-ink-soft); stroke-width: 1.2; stroke-dasharray: 3 2.5; }
+
+/* ── 占比卡「荷札」切面與「沒掛荷札」互動列（⑥ ＋ 4B-2） ── */
+.ns-tt-stats-shch { align-items: center; }
+.ns-tt-stats-shch .ns-tt-stats-shseg { flex: none; width: auto; margin-left: auto; }
+.ns-tt-stats-shch .ns-tt-stats-shseg button { flex: none; min-height: 26px; padding: 0 11px; font-size: var(--fs-xs); letter-spacing: .14em; }
+.ns-tt-stats-shch .ns-tt-stats-ch-note { flex-basis: 100%; }
+.ns-tt-stats-over {
+  display: flex; align-items: center; min-height: 16px; margin: 0 0 10px;
+  font-size: var(--fs-xs); letter-spacing: .06em; color: var(--color-ink-faint);
+}
+.ns-tt-stats-over::before { content: ""; width: 14px; margin-right: 8px; border-top: 1px dashed var(--color-dash); }
+.ns-tt-stats-trow.is-kid .ns-tt-stats-tname { padding-left: calc(10px + var(--d, 1) * 14px); }
+.ns-tt-stats-tname { gap: 7px; }
+.ns-tt-stag {
+  display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px 0 7px;
+  border: 1px solid var(--tag-line); border-radius: var(--radius-ctl); background: var(--tag-fill);
+  font-family: var(--font-body); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; color: var(--color-ink);
+}
+.ns-tt-stag.is-virtual { border-style: dashed; background: transparent; color: var(--color-ink-soft); }
+.ns-tt-stag .pa { color: var(--color-ink-faint); font-weight: 400; }
+.ns-tt-stag .sl { font-style: normal; margin: 0 .22em; color: var(--color-ink-faint); }
+.ns-tt-stats-trow.is-sel .ns-tt-stag { border-color: var(--accent); color: var(--sel-fg); }
+.ns-tt-stats-vf {
+  font-style: normal; font-size: var(--fs-micro); letter-spacing: .08em; color: var(--color-ink-faint);
+  border: 1px dashed var(--color-line); border-radius: var(--radius-ctl); padding: 0 4px; white-space: nowrap;
+}
+.ns-tt-stats-tglyph {
+  display: inline-block; flex: none; width: 9px; height: 7px; vertical-align: middle;
+  background: currentColor; opacity: .72;
+  clip-path: polygon(3px 0, 100% 0, 100% 100%, 3px 100%, 0 calc(100% - 3px), 0 3px);
+}
+.ns-tt-stats-tglyph.is-hollow {
+  background: transparent; border: 1px dashed currentColor; border-radius: var(--radius-ctl); clip-path: none;
+}
+.ns-tt-stats-trow.is-none { border-top-style: dashed; }
+.ns-tt-stats-trow.is-none .ns-tt-stats-untagged-lbl {
+  font-family: var(--font-body); font-weight: 400; font-size: var(--fs-ui); letter-spacing: .1em; color: var(--color-ink-soft);
+}
+.ns-tt-stats-trow.is-none.is-sel .ns-tt-stats-untagged-lbl { color: var(--color-ink); font-weight: 500; }
 
 /* ── 依路線 ── */
 .ns-tt-stats-row.is-route { grid-template-columns: 30px minmax(0, 1fr) auto 42px 76px; }
@@ -1621,9 +1689,26 @@ button.ns-tt-stats-rname:focus-visible { outline: var(--focus-ring); outline-off
 .ns-tt-stats-row.is-rtrow, .ns-tt-stats-rtrow {
   grid-template-columns: 26px minmax(0, 1fr) auto 42px 76px 28px;
 }
-.ns-tt-stats-rhead-btn { gap: 9px; padding-left: 2px; }
-.ns-tt-stats-row.is-route .ns-tt-stats-rhead-btn > span:last-child {
+.ns-tt-stats-rhead-btn { gap: 9px; padding: 6px 6px 6px 2px; }
+.ns-tt-stats-rhead-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+}
+.ns-tt-stats-rhead-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-display); font-weight: 700; font-size: var(--fs-body); letter-spacing: .12em;
+}
+button.ns-tt-stats-rhead-btn:hover .ns-tt-stats-rhead-title {
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+/* 4B-3：統一橫向排行比例條（軌道高 6px、微圓角 --radius-ctl、底軌 8% 墨色） */
+.ns-tt-stats-rkbar {
+  display: block; width: 100%; max-width: 240px; height: 6px;
+  border-radius: var(--radius-ctl); overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+.ns-tt-stats-rkbar i {
+  display: block; height: 100%; width: calc(var(--w, 0) * 100%);
+  border-radius: var(--radius-ctl); background: var(--rk-c, var(--stamp-ink));
 }
 .ns-tt-stats-rtrow .ns-tt-stats-rtname {
   padding-left: calc(var(--d, 1) * 14px);
@@ -1709,7 +1794,7 @@ button.ns-tt-stats-rname:focus-visible { outline: var(--focus-ring); outline-off
 .ns-tt-topic-drow.is-future { opacity: .45; }
 .ns-tt-topic-dtrack {
   height: 6px; border-radius: var(--radius-ctl); overflow: hidden;
-  background: color-mix(in srgb, var(--color-dash) 38%, transparent);
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
 }
 .ns-tt-topic-dtrack i {
   display: block; height: 100%; border-radius: var(--radius-ctl); background: var(--stamp-ink);

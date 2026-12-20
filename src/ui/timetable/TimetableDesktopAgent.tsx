@@ -27,8 +27,10 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { MOCK_MODE } from "../../data";
 import { linkLabelOf, taskEstimateOf } from "../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../domain/timetableScheduledEnd";
 import type { TrayAction, TrayMenuSpec } from "../../domain/timetableTray";
 import { useTimetableStore, type TimetableStore } from "../../store/timetableStore";
+import { useUiStore } from "../../store/uiStore";
 import { OffPageSheetHost } from "./OffPageSheetHost";
 import { startTaskWatch } from "./taskWatch";
 import { syncLongRunReminder, syncRunningNotice } from "./notice";
@@ -36,11 +38,14 @@ import { handleTrayAction, lastTrayState } from "./noticeDesktop";
 import { stopDesktopReminder } from "./desktopReminder";
 
 /**
- * ②：運行中那班的任務名＋任務預計時間（比算出來的值：linkInfo 每次 refresh 都換物件，比物件會每次重送）。
+ * ②＋2B-1：運行中那班的任務名＋任務預計時間＋表定結束時刻（比算出來的值：linkInfo 每次 refresh 都換物件，比物件會每次重送）。
  * 手機代理也用同一支。
  */
 export function taskSig(st: Pick<TimetableStore, "running" | "linkInfo">): string {
-  return st.running ? `${linkLabelOf(st.running, st.linkInfo) ?? ""}|${taskEstimateOf(st.running, st.linkInfo) ?? ""}` : "";
+  if (!st.running) return "";
+  const sched = resolveBlockSchedule(st.running, st.linkInfo, useUiStore.getState().dayStartHour);
+  const est = sched ? sched.durationMin : taskEstimateOf(st.running, st.linkInfo);
+  return `${linkLabelOf(st.running, st.linkInfo) ?? ""}|${est ?? ""}|${sched?.scheduledEndMs ?? ""}`;
 }
 
 /** 經過時間每分鐘才變（§5.11）；沒變的那幾次被 syncTray 的去重簽章擋掉 */

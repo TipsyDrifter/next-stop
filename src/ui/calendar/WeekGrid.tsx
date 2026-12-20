@@ -45,7 +45,7 @@ import { effectiveEstimateMin } from "../../domain/scheduledTime";
 import { aimNumeral, weekOnOf } from "../../domain/weekAims";
 import type { DueEntry, ScheduleEntry } from "../../data";
 import { addDays, isClockPast } from "../../lib/date";
-import { scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { useWeekAimStore } from "../../store/weekAimStore";
@@ -53,7 +53,7 @@ import { rowContextMenu } from "../common/contextMenu";
 import { useDragReorder } from "../common/dragReorder";
 import { IconDots, IconPlus } from "../common/icons";
 import { NodeCrumb } from "../common/NodeCrumb";
-import { PopMenu, rowsOf, type PopMenuItem } from "../common/PopMenu";
+import { PopMenu, type PopMenuItem } from "../common/PopMenu";
 import { PriorityMark } from "../common/PriorityMark";
 import { NO_DEST, QuickAddRow, type QuickDefaults } from "../common/quickadd";
 import { pickClick, wasMarqueeJustEnded } from "../common/selection/desktopSelection";
@@ -125,7 +125,7 @@ async function shiftMultiDayTicket(node: NodeRow, targetStart: string): Promise<
   useUiStore.getState().showToast({
     message: `多日行程已平移至 ${formatDateRangeBadge(targetStart, nextEnd)}`,
     actionLabel: "復原",
-    onAction: () => void useNodeStore.getState().updateNode(node.id, prev),
+    onAction: bindNodeToastUndo(() => useNodeStore.getState().updateNode(node.id, prev)),
   });
 }
 
@@ -772,36 +772,16 @@ function WeekTicketCard({
   const buildMenu = useCallback(
     (anchor: HTMLElement | null): PopMenuItem[] => {
       if (!node) return [];
-      const base = scheduleRowMenu(actions, row, {
+      return scheduleRowMenu(actions, row, {
         today,
         picked,
         order: scheduleOrder,
         openDefer: () => {
           if (anchor) onOpenDefer(anchor);
         },
-      }).map((it) =>
-        it.key === "panel"
-          ? {
-              ...it,
-              onSelect: () => openNodeDetail(node.id, rowRunDate),
-            }
-          : it,
-      );
-      if (row.isHistory || row.done || row.skipped) return base;
-      if ((!row.isRepeat || row.isCurrent) && !base.some((it) => it.key === "stopover")) {
-        const stopItem: PopMenuItem = {
-          key: "stopover",
-          label: node.status === "paused" ? "解除途中下車" : "途中下車",
-          onSelect: () => void toggleStopoverFlow(node.id),
-        };
-        const delIdx = base.findIndex((it) => it.danger);
-        const next = delIdx >= 0 ? [...base.slice(0, delIdx), stopItem, ...base.slice(delIdx)] : [...base, stopItem];
-        if (rowsOf(next).length > 7) stopItem.group = "編排";
-        return next;
-      }
-      return base;
+      });
     },
-    [actions, node, onOpenDefer, picked, row, rowRunDate, scheduleOrder, today],
+    [actions, node, onOpenDefer, picked, row, scheduleOrder, today],
   );
 
   const stampTitle = row.skipped
@@ -930,7 +910,7 @@ function WeekTicketCard({
             aria-haspopup="menu"
             aria-expanded={menuItems !== null}
             aria-label={`「${name}」的更多動作`}
-            title="更多動作（改期・途中下車・詳情）"
+            title="更多動作"
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();

@@ -194,7 +194,12 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
   const quotaView = quota ? describeQuotaStatus(quota) : null;
 
   return (
-    <section className="ns-cloud-acct" data-shell={shell} aria-label="私鐵手帳雲端帳號">
+    <section
+      className="ns-cloud-acct"
+      data-shell={shell}
+      data-signed-in={user && !needsVaultSetup ? "1" : undefined}
+      aria-label="私鐵手帳雲端帳號"
+    >
       <div className="ns-cloud-head">
         <div>
           <h3 className="ns-cloud-title">私鐵手帳雲端帳號</h3>
@@ -478,7 +483,7 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
             </button>
           </div>
 
-          {quotaView && quota && (
+          {quotaView && quota ? (
             <div className="ns-cloud-quota" data-tone={quotaView.tone}>
               <div className="ns-cloud-quota-head">
                 <span>免費加密雲端空間</span>
@@ -493,9 +498,23 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
               </div>
               {quotaView.hint && <p className="ns-cloud-hint">{quotaView.hint}</p>}
             </div>
+          ) : (
+            <div className="ns-cloud-quota" aria-busy="true">
+              <div className="ns-cloud-quota-head">
+                <span>免費加密雲端空間</span>
+                <strong className="ns-cloud-quota-num">讀取中…</strong>
+              </div>
+              <div className="ns-cloud-quota-track" aria-hidden="true">
+                <div className="ns-cloud-quota-fill" style={{ width: "0%" }} />
+              </div>
+              <div className="ns-cloud-quota-meta">
+                <span>同步紀錄 —</span>
+                <span>相片與快照 —</span>
+              </div>
+            </div>
           )}
 
-          {devices.length > 0 && (
+          {devices.length > 0 ? (
             <div className="ns-cloud-devices">
               <div className="ns-cloud-subhead">已連結裝置（{devices.length}）</div>
               <ul className="ns-cloud-device-list">
@@ -522,6 +541,13 @@ export function CloudAccountPanel({ shell }: { shell: "desktop" | "mobile" }) {
                 ))}
               </ul>
             </div>
+          ) : (
+            busy && (
+              <div className="ns-cloud-devices" aria-busy="true">
+                <div className="ns-cloud-subhead">已連結裝置</div>
+                <div className="ns-cloud-device-loading">讀取已連結裝置…</div>
+              </div>
+            )
           )}
 
           <div className="ns-cloud-actions-row">

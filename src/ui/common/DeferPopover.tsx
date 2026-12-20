@@ -42,7 +42,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { describeRule, parseRule, type NodeRow, type RepeatRule } from "../../domain";
 import { formatDateRangeBadge, isMultiDayTicket } from "../../domain/dateRange";
 import type { CurrentOccurrence } from "../../data";
-import { scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { useSelectionStore } from "../../store/selectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { todayKey } from "../../lib/date";
@@ -133,7 +133,7 @@ export function DeferPopover({ row, anchor, onClose }: DeferPopoverProps) {
         ui().showToast({
           message: next === dateKey ? "已排到今天" : `已移至 ${whenLabel(next)}`,
           actionLabel: "復原",
-          onAction: () => void ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti }),
+          onAction: bindNodeToastUndo(() => ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti })),
         });
       } else {
         showRescheduleToast(nodeId, prev, next);
@@ -156,7 +156,7 @@ export function DeferPopover({ row, anchor, onClose }: DeferPopoverProps) {
         ? `已排入多日 ${formatDateRangeBadge(start, end)}`
         : `已排入期間 ${formatDateRangeBadge(start, end)}`,
       actionLabel: "復原",
-      onAction: () => void ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti }),
+      onAction: bindNodeToastUndo(() => ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti })),
     });
   };
 
@@ -169,7 +169,7 @@ export function DeferPopover({ row, anchor, onClose }: DeferPopoverProps) {
     ui().showToast({
       message: INBOX_TOAST,
       actionLabel: "復原",
-      onAction: () => void ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti }),
+      onAction: bindNodeToastUndo(() => ns().updateNode(nodeId, { ...prev, scheduled_end: prevEnd, is_multi_day: prevMulti })),
     });
   };
 

@@ -15,6 +15,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useUiStore } from "../../store/uiStore";
 import { useNodeStore } from "../../store/nodeStore";
+import { runWithoutEditUndo } from "../../store/editUndoStore";
 import "./overlay.css";
 import "./toast-mobile.css";
 
@@ -67,8 +68,16 @@ export function Toast() {
         <button
           type="button"
           onClick={() => {
-            toast.onAction?.();
+            const act = toast.onAction;
             hideToast();
+            if (!act) return;
+            if (toast.actionLabel === "復原") {
+              void runWithoutEditUndo(async () => {
+                await act();
+              });
+            } else {
+              act();
+            }
           }}
           className="ns-btn ns-btn--sm btn-text shrink-0"
         >

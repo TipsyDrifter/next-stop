@@ -39,7 +39,7 @@ import { useCallback, useEffect, useState } from "react";
 import { isTaskKind, parseRule, type NodeRow } from "../../domain";
 import { formatDateRangeBadge } from "../../domain/dateRange";
 import { REPEAT_RESCHEDULE_MSG, type TodayRow } from "../../data";
-import { isSettling, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, isSettling, scheduleSnapshot, useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { todayKey } from "../../lib/date";
 import { isDoneRow, isSettledRow, dayCountItemOn, showRescheduleToast, INBOX_TOAST, manualStepTarget } from "../today/useTodayController";
@@ -278,7 +278,7 @@ export function useMobileToday(): MobileTodayApi {
         ui().showToast({
           message: INBOX_TOAST,
           actionLabel: "復原",
-          onAction: () => void ns().updateNode(id, prev),
+          onAction: bindNodeToastUndo(() => ns().updateNode(id, prev)),
         });
         return;
       }
@@ -297,7 +297,7 @@ export function useMobileToday(): MobileTodayApi {
             ui().showToast({
               message: "已排進今天",
               actionLabel: "復原",
-              onAction: () => void ns().updateNode(id, prev),
+              onAction: bindNodeToastUndo(() => ns().updateNode(id, prev)),
             });
           } else {
             showRescheduleToast(id, prev, plan.day);
@@ -335,7 +335,7 @@ export function useMobileToday(): MobileTodayApi {
           ? `已排入多日 ${formatDateRangeBadge(start, end)}`
           : `已排入期間 ${formatDateRangeBadge(start, end)}`,
         actionLabel: "復原",
-        onAction: () => void ns().updateNode(id, prev),
+        onAction: bindNodeToastUndo(() => ns().updateNode(id, prev)),
       });
     },
     [defer],
@@ -353,8 +353,9 @@ export function useMobileToday(): MobileTodayApi {
           ui().showToast({
             message: "已排進今天",
             actionLabel: "復原",
-            onAction: () =>
-              void ns().updateNode(r.id, { scheduled_on: prevOn, scheduled_end: prevEnd, is_multi_day: prevMulti }),
+            onAction: bindNodeToastUndo(() =>
+              ns().updateNode(r.id, { scheduled_on: prevOn, scheduled_end: prevEnd, is_multi_day: prevMulti }),
+            ),
           });
         }
       });

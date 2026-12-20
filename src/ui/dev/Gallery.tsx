@@ -1402,11 +1402,11 @@ function FormSection({ today }: { today: string }) {
 
       <Comp
         spec={[
-          ["ClockInput", <>可打字（2330／23:30／25:00）、精簡 <code>±15</code> 微調、下方寫這個值的日期（跨天赭字）；點框彈出站鐘圓盤 <code>TimeDial</code>，頂部互動標頭 <code>[HH] : [MM]</code> 可點選切換撥時／撥分或直接敲鍵盤輸入；<code>relative</code>＝現在／5 分前／10 分前；mobile 上方常用時刻 chip（09:00／13:00／18:00／21:00）。打錯：還原、抖一下、說明行寫錯在哪。</>],
-          ["鍵盤", <>Enter 確定、Esc 有草稿先還原（不誤關外層彈窗）、↑↓ ±1 分；圓盤標頭支援 0–9 直接敲時刻；微調鈕 <code>role=group</code>、長按加速；chip 是 <code>aria-pressed</code>。</>],
+          ["ClockInput", <>可打字（2330／23:30／25:00）、下方寫這個值的日期（跨天赭字）；點框彈出站鐘圓盤 <code>TimeDial</code>，頂部互動標頭 <code>[HH] : [MM]</code> 可點選切換撥時／撥分或直接敲鍵盤輸入；<code>relative</code>＝現在／5 分前／10 分前；mobile 上方常用時刻 chip（09:00／13:00／18:00／21:00）。打錯：還原、抖一下、說明行寫錯在哪。</>],
+          ["鍵盤", <>Enter 確定、Esc 有草稿先還原（不誤關外層彈窗）、↑↓ ±1 分；圓盤標頭支援 0–9 直接敲時刻；chip 是 <code>aria-pressed</code>。</>],
         ]}
       >
-        <Cell state="full＋relative" note="桌機用：精簡 ±15 微調＋語意快選 chip" cls="span.ns-clock.is-full">
+        <Cell state="full＋relative" note="桌機用：時刻框＋語意快選 chip" cls="span.ns-clock.is-full">
           <ClockDemo variant="full" init={at(today, 23, 30)} lo={lo} hi={hi} refDay={today} relative label="開始" />
         </Cell>
         <Cell state="compact" note="跨到隔天＝赭字「＝隔天 10/23（五）」" cls=".ns-clock.is-compact .ns-clock-date.is-other">

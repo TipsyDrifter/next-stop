@@ -370,63 +370,68 @@ function InboxRow({
             </>
           )}
         </div>
-        {moreOpen && sel && (
-          <PopMenu
-            anchor={moreRef.current}
-            overline={{ zh: "去處", latin: "Route to" }}
-            label={`「${it.kind === "ticket" ? it.ticket.name : ""}」的其他去處`}
-            items={[
-              {
-                key: "select",
-                label: picked ? "取消選取" : "選取",
-                onSelect: () => useInboxSelectStore.getState().toggle(it.id, order),
-              },
-              { key: "attach", label: "掛進列車…", cut: true, hotkeyId: "notes.inbox.attach", onSelect: () => onOp(it, "attach") },
-              { key: "route", label: "掛上路線…", hotkeyId: "notes.inbox.route", onSelect: () => onOp(it, "route") },
-              { key: "del", label: "刪除", hotkeyId: "notes.delete", cut: true, danger: true, onSelect: () => onOp(it, "del") },
-            ]}
-            onClose={() => setMoreOpen(false)}
-          />
-        )}
-        {/* K2：兩種小浮層都浮在清單上面，不再塞進紙片／票裡（卡中卡）——日期卡掛 body、貼著「挑日期」鈕；
-            掛到哪＝float（絕對定位在去處列下方；選中那一則 z 抬高，蓋得過下面幾則，notes.css〈收件匣〉） */}
-        {myPop === "someday" && (
-          <DatePicker
-            anchor={somedayRef.current}
-            label="排到哪一天"
-            min={today}
-            quick={[
-              { label: "明天", day: addDays(today, 1) },
-              { label: "後天", day: addDays(today, 2) },
-              { label: "下週一", day: nextMonday(today, addDays) },
-            ]}
-            onPick={(d) => onPickDay(it, d)}
-            onClose={onClosePop}
-          />
-        )}
-        {myPop === "attach" && (
-          <AttachPicker
-            float
-            depth="node"
-            kinds={["train", "car"]}
-            label="掛進哪班列車或車廂"
-            value={{ routeId: null, nodeId: null, nodeKind: null }}
-            onPick={(t) => t.nodeId && onPickNode(it, t.nodeId)}
-            onClose={onClosePop}
-          />
-        )}
-        {myPop === "route" && (
-          <AttachPicker
-            float
-            depth="route"
-            label="掛上哪條路線"
-            value={{ routeId: null, nodeId: null, nodeKind: null }}
-            onPick={(t) => t.routeId && onPickRoute(it, t.routeId)}
-            onClose={onClosePop}
-          />
-        )}
       </div>
     </div>
+  );
+
+  /* 3A-4：小浮層一律掛在折疊裁切層（.ns-notes-dest > div）外、直接位於 .ns-notes-iitem 錨點層：
+     讓 .ns-notes-dest > div 全程保持 overflow: hidden 達成絲滑 0fr -> 1fr 動畫，同時絕不裁切 AttachPicker float 浮層 */
+  const popovers = (
+    <>
+      {moreOpen && sel && (
+        <PopMenu
+          anchor={moreRef.current}
+          overline={{ zh: "去處", latin: "Route to" }}
+          label={`「${it.kind === "ticket" ? it.ticket.name : ""}」的其他去處`}
+          items={[
+            {
+              key: "select",
+              label: picked ? "取消選取" : "選取",
+              onSelect: () => useInboxSelectStore.getState().toggle(it.id, order),
+            },
+            { key: "attach", label: "掛進列車…", cut: true, hotkeyId: "notes.inbox.attach", onSelect: () => onOp(it, "attach") },
+            { key: "route", label: "掛上路線…", hotkeyId: "notes.inbox.route", onSelect: () => onOp(it, "route") },
+            { key: "del", label: "刪除", hotkeyId: "notes.delete", cut: true, danger: true, onSelect: () => onOp(it, "del") },
+          ]}
+          onClose={() => setMoreOpen(false)}
+        />
+      )}
+      {myPop === "someday" && (
+        <DatePicker
+          anchor={somedayRef.current}
+          label="排到哪一天"
+          min={today}
+          quick={[
+            { label: "明天", day: addDays(today, 1) },
+            { label: "後天", day: addDays(today, 2) },
+            { label: "下週一", day: nextMonday(today, addDays) },
+          ]}
+          onPick={(d) => onPickDay(it, d)}
+          onClose={onClosePop}
+        />
+      )}
+      {myPop === "attach" && (
+        <AttachPicker
+          float
+          depth="node"
+          kinds={["train", "car"]}
+          label="掛進哪班列車或車廂"
+          value={{ routeId: null, nodeId: null, nodeKind: null }}
+          onPick={(t) => t.nodeId && onPickNode(it, t.nodeId)}
+          onClose={onClosePop}
+        />
+      )}
+      {myPop === "route" && (
+        <AttachPicker
+          float
+          depth="route"
+          label="掛上哪條路線"
+          value={{ routeId: null, nodeId: null, nodeKind: null }}
+          onPick={(t) => t.routeId && onPickRoute(it, t.routeId)}
+          onClose={onClosePop}
+        />
+      )}
+    </>
   );
 
   // 己-2 A6（D-主-415）：滑過不再選中——選中會展開去處列、把下面的列往下推，游標底下換成另一則又接著選它（一路跳）。改成點一下或鍵盤 ↑↓ 才選
@@ -446,27 +451,32 @@ function InboxRow({
         <div className="ns-notes-slip">
           <div className="ns-notes-slip-in">
             <div className="ns-notes-slip-body" onClick={onRowClick}>
-              <UketsukeSeal day={stampDay} fresh={fresh} />
-              <p className="ns-notes-slip-text">{it.note.body.trim() || it.note.title || "（空白）"}</p>
-              <div className="meta">
-                <span className="ns-notes-kindlabel">未整理的筆記</span>
-                <span className="sep">・</span>
-                <span>
-                  {fmtShort(day)} {fmtTime(it.at)}
-                  {inboxSort === "updated" && it.note.updated_at !== it.note.noted_at ? " 修改" : ""}
-                </span>
-                {lines > 1 && (
-                  <>
-                    <span className="sep">・</span>
-                    <span>{lines} 行</span>
-                  </>
-                )}
+              <div className="ns-notes-slip-main">
+                <p className="ns-notes-slip-text">{it.note.body.trim() || it.note.title || "（空白）"}</p>
+                <div className="meta">
+                  <span className="ns-notes-kindlabel">未整理的筆記</span>
+                  <span className="sep">・</span>
+                  <span>
+                    {fmtShort(day)} {fmtTime(it.at)}
+                    {inboxSort === "updated" && it.note.updated_at !== it.note.noted_at ? " 修改" : ""}
+                  </span>
+                  {lines > 1 && (
+                    <>
+                      <span className="sep">・</span>
+                      <span>{lines} 行</span>
+                    </>
+                  )}
+                </div>
+                <EntityTagPills entityType="note" entityId={it.id} max={3} compact className="ns-notes-itags" />
               </div>
-              <EntityTagPills entityType="note" entityId={it.id} max={3} compact className="ns-notes-itags" />
+              <div className="ns-notes-slip-stamp">
+                <UketsukeSeal day={stampDay} fresh={fresh} />
+              </div>
             </div>
             {dest}
           </div>
         </div>
+        {popovers}
       </li>
     );
   }
@@ -498,7 +508,7 @@ function InboxRow({
             </span>
             <p className="title">{t.name}</p>
             <div className="meta">
-              <span>臨時車票</span>
+              <span className="ns-notes-kindlabel">臨時車票</span>
               <span className="sep">・</span>
               <span>沒有日期</span>
               <span className="sep">・</span>
@@ -514,6 +524,7 @@ function InboxRow({
         </div>
         {dest}
       </article>
+      {popovers}
     </li>
   );
 }

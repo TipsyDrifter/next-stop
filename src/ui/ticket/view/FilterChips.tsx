@@ -11,14 +11,27 @@
  *
  * 另 export `SortButton`：右端常駐「排序」（當月直篩寫 `listSort`，跨月搜尋寫 `resultSort`）。
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTicketStore } from "../../../store/ticketStore";
 import { useNodeStore } from "../../../store/nodeStore";
 import { groupRoutesByLine } from "../../notes/useAttachOptions";
 import { useTagStore } from "../../../store/tagStore";
 import { useUiStore } from "../../../store/uiStore";
 import { todayKey } from "../../../lib/date";
+import { placeBelow, useOutsideDismiss } from "../../common/anchorPop";
 import { DatePicker } from "../../common/DatePicker";
+import { useBackLayer } from "../../mobile/backStack";
 import {
   UNCAT_EXPENSE_ID,
   UNCAT_INCOME_ID,
@@ -75,29 +88,62 @@ export const FILTER_KINDS: readonly { k: EntryKind; label: string }[] = [
 
 const isUncat = (id: string): boolean => id === UNCAT_INCOME_ID || id === UNCAT_EXPENSE_ID;
 
-/** 點外面收起（帶 data-pop-toggle 的開關鈕、日期浮層除外） */
-function useOutside(ref: RefObject<HTMLElement | null>, onClose: () => void): void {
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target;
-      if (!(t instanceof Node) || ref.current?.contains(t)) return;
-      if (t instanceof Element && t.closest("[data-pop-toggle], .ns-datepick")) return;
-      onClose();
-    };
-    document.addEventListener("mousedown", onDown, true);
-    return () => document.removeEventListener("mousedown", onDown, true);
-  }, [ref, onClose]);
-}
-
-/** 小浮層（焦點落在選中項、↑↓ 移、Esc 收；多選的浮層 Enter 不收） */
-function FPop({ label, onClose, tall, children }: { label: string; onClose(): void; tall?: boolean; children: ReactNode }) {
+/**
+ * 小浮層（Portal 至 document.body 脫離 .ns-tk-subbar 毛玻璃 Stacking Context；
+ * 視窗避界定位、焦點落在選中項、↑↓ 移、Esc／返回鍵優先收起；多選的浮層 Enter 不收）。
+ */
+function FPop({
+  backId,
+  anchor,
+  label,
+  onClose,
+  tall,
+  suspendOutside = false,
+  children,
+}: {
+  backId: string;
+  anchor: HTMLElement;
+  label: string;
+  onClose(): void;
+  tall?: boolean;
+  suspendOutside?: boolean;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
-  useOutside(ref, onClose);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const handleOutside = useCallback(() => {
+    if (!suspendOutside) onClose();
+  }, [suspendOutside, onClose]);
+  useOutsideDismiss(ref, handleOutside, anchor);
+  useBackLayer(backId, true, onClose, "dialog");
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      if (ref.current && anchor.isConnected) {
+        const at = placeBelow(anchor, ref.current);
+        setPos((p) => at ?? p ?? { top: 12, left: 12 });
+      }
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+      ro?.disconnect();
+    };
+  }, [anchor, tall]);
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     (el.querySelector<HTMLElement>(".opt.on, [aria-pressed='true']") ?? el.querySelector<HTMLElement>(".opt, button"))?.focus({ preventScroll: true });
   }, []);
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const opts = Array.from(ref.current?.querySelectorAll<HTMLElement>(".opt:not([disabled]), .ns-tk-quick button, .ns-tk-datechip") ?? []);
@@ -110,16 +156,28 @@ function FPop({ label, onClose, tall, children }: { label: string; onClose(): vo
       opts[j].focus();
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       onClose();
+      anchor.focus({ preventScroll: true });
+      return;
     } else if (e.key !== "Tab" && e.key !== "Enter") {
       return;
     }
     e.stopPropagation();
   };
-  return (
-    <div ref={ref} className={"ns-tk-pop ns-tk-fpop" + (tall ? " is-tall" : "")} role="dialog" aria-label={label} onKeyDown={onKeyDown}>
+
+  return createPortal(
+    <div
+      ref={ref}
+      className={"ns-tk-pop ns-tk-fpop" + (tall ? " is-tall" : "")}
+      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: "hidden" }}
+      role="dialog"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+    >
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -135,7 +193,7 @@ function Opt({ on, onPick, children, className }: { on: boolean; onPick(): void;
 
 type PeriodMode = "all" | "month" | "year" | "custom";
 
-function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boolean; onClose(): void }) {
+function PeriodPop({ anchor, f, searchOpen, onClose }: { anchor: HTMLElement; f: EntryFilter; searchOpen: boolean; onClose(): void }) {
   const month = useTicketStore((s) => s.month);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const today = todayKey(dayStartHour);
@@ -154,6 +212,9 @@ function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boo
   const [custom, setCustom] = useState(auto === "custom");
   const mode: PeriodMode = custom ? "custom" : auto;
   const [pick, setPick] = useState<"from" | "to" | null>(null);
+  const fromBtnRef = useRef<HTMLButtonElement>(null);
+  const toBtnRef = useRef<HTMLButtonElement>(null);
+  useBackLayer("ticket.filter.period.date", pick !== null, () => setPick(null), "dialog");
   const applyCrossMonth = (p: Partial<EntryFilter>) => {
     const st = useTicketStore.getState();
     if (st.searchOpen) {
@@ -180,7 +241,7 @@ function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boo
     ["custom", "自訂"],
   ];
   return (
-    <FPop label="期間" onClose={onClose}>
+    <FPop backId="ticket.filter.period" anchor={anchor} label="期間" onClose={onClose} suspendOutside={pick !== null}>
       <p className="hd">期間</p>
       <div className="ns-tk-quick">
         {quick.map(([k, label]) => (
@@ -208,12 +269,19 @@ function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boo
       {mode === "custom" && (
         <div className="ns-tk-range">
           <span className="ns-tk-rangeslot">
-            <button type="button" className="ns-tk-datechip" aria-expanded={pick === "from"} data-pop-toggle onClick={() => setPick(pick === "from" ? null : "from")}>
+            <button
+              ref={fromBtnRef}
+              type="button"
+              className="ns-tk-datechip"
+              aria-expanded={pick === "from"}
+              data-pop-toggle
+              onClick={() => setPick(pick === "from" ? null : "from")}
+            >
               {from.replace(/-/g, "/")}
             </button>
             {pick === "from" && (
               <DatePicker
-                float
+                anchor={fromBtnRef.current}
                 className="ns-tk-datepop"
                 label="從哪一天"
                 value={from}
@@ -229,12 +297,19 @@ function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boo
           </span>
           –
           <span className="ns-tk-rangeslot">
-            <button type="button" className="ns-tk-datechip" aria-expanded={pick === "to"} data-pop-toggle onClick={() => setPick(pick === "to" ? null : "to")}>
+            <button
+              ref={toBtnRef}
+              type="button"
+              className="ns-tk-datechip"
+              aria-expanded={pick === "to"}
+              data-pop-toggle
+              onClick={() => setPick(pick === "to" ? null : "to")}
+            >
               {toIncl.replace(/-/g, "/")}
             </button>
             {pick === "to" && (
               <DatePicker
-                float
+                anchor={toBtnRef.current}
                 className="ns-tk-datepop"
                 label="到哪一天"
                 value={toIncl}
@@ -257,7 +332,7 @@ function PeriodPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boo
   );
 }
 
-function AcctPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boolean; onClose(): void }) {
+function AcctPop({ anchor, f, searchOpen, onClose }: { anchor: HTMLElement; f: EntryFilter; searchOpen: boolean; onClose(): void }) {
   const accounts = useTicketStore((s) => s.accounts);
   const live = orderAccounts(accounts.filter((a) => a.deleted_at === null && a.archived_at === null));
   const archived = orderAccounts(accounts.filter((a) => a.deleted_at === null && a.archived_at !== null));
@@ -268,7 +343,7 @@ function AcctPop({ f, searchOpen, onClose }: { f: EntryFilter; searchOpen: boole
     onClose();
   };
   return (
-    <FPop label="帳戶" onClose={onClose}>
+    <FPop backId="ticket.filter.acct" anchor={anchor} label="帳戶" onClose={onClose}>
       <p className="hd">帳戶</p>
       <Opt on={f.accountId === null} onPick={() => pick(null)}>
         全部帳戶
@@ -328,7 +403,7 @@ export function toggleCategoryPick(
   return [...sel.filter((x) => !under.has(x)), id];
 }
 
-function CatPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
+function CatPop({ anchor, f, onPatch, onClose }: { anchor: HTMLElement; f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
   const categories = useTicketStore((s) => s.categories);
   const catById = useTicketStore((s) => s.catById);
   const sel = f.categoryIds;
@@ -359,7 +434,7 @@ function CatPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<En
       );
     });
   return (
-    <FPop label="分類" onClose={onClose} tall>
+    <FPop backId="ticket.filter.cat" anchor={anchor} label="分類" onClose={onClose} tall>
       <p className="hd">支出</p>
       {tree("expense")}
       <p className="hd">收入</p>
@@ -374,13 +449,13 @@ function CatPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<En
   );
 }
 
-function KindPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
+function KindPop({ anchor, f, onPatch, onClose }: { anchor: HTMLElement; f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
   const toggle = (k: EntryKind) => {
     const has = f.kinds.indexOf(k) >= 0;
     onPatch({ kinds: has ? f.kinds.filter((x) => x !== k) : [...f.kinds, k] });
   };
   return (
-    <FPop label="類型" onClose={onClose}>
+    <FPop backId="ticket.filter.kind" anchor={anchor} label="類型" onClose={onClose}>
       <p className="hd">類型（可多選）</p>
       {FILTER_KINDS.map(({ k, label }) => (
         <Opt key={k} on={f.kinds.indexOf(k) >= 0} onPick={() => toggle(k)}>
@@ -392,12 +467,14 @@ function KindPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<E
 }
 
 function RoutePop({
+  anchor,
   f,
   onPatch,
   onClose,
   routes,
   lines,
 }: {
+  anchor: HTMLElement;
   f: EntryFilter;
   onPatch(p: Partial<EntryFilter>): void;
   onClose(): void;
@@ -411,7 +488,7 @@ function RoutePop({
   const live = useMemo(() => routes.filter((r) => r.deleted_at === null), [routes]);
   const groups = useMemo(() => groupRoutesByLine(live, lines), [live, lines]);
   return (
-    <FPop label="路線" onClose={onClose}>
+    <FPop backId="ticket.filter.route" anchor={anchor} label="路線" onClose={onClose}>
       <p className="hd">路線</p>
       <Opt on={f.routeId === null} onPick={() => pick(null)}>
         全部路線
@@ -459,7 +536,7 @@ export function tagFilterOptions(idx: TagIndex, sel: readonly string[]): { key: 
   return out;
 }
 
-function TagPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
+function TagPop({ anchor, f, onPatch, onClose }: { anchor: HTMLElement; f: EntryFilter; onPatch(p: Partial<EntryFilter>): void; onClose(): void }) {
   const index = useTagStore((s) => s.index);
   useEffect(() => {
     const st = useTagStore.getState();
@@ -469,7 +546,7 @@ function TagPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<En
   const set = (keys: string[]) => onPatch({ tagKeys: keys });
   const opts = useMemo(() => (index ? tagFilterOptions(index, sel) : []), [index, sel]);
   return (
-    <FPop label="荷札" onClose={onClose} tall>
+    <FPop backId="ticket.filter.tag" anchor={anchor} label="荷札" onClose={onClose} tall>
       <p className="hd">荷札（可多選）</p>
       {index === null ? (
         <p className="ns-tk-pop-note">正在讀荷札…</p>
@@ -507,9 +584,9 @@ function TagPop({ f, onPatch, onClose }: { f: EntryFilter; onPatch(p: Partial<En
 
 /* ───────── 排序（磨光⑥ 契約 §2-4；v1.32 2B-2 當月就地排序） ───────── */
 
-function SortPop({ current, onClose }: { current: EntrySort; onClose(): void }) {
+function SortPop({ anchor, current, onClose }: { anchor: HTMLElement; current: EntrySort; onClose(): void }) {
   return (
-    <FPop label="排序" onClose={onClose}>
+    <FPop backId="ticket.filter.sort" anchor={anchor} label="排序" onClose={onClose}>
       <p className="hd">排序</p>
       {ENTRY_SORTS.map((k) => (
         <Opt
@@ -533,8 +610,9 @@ export function SortButton() {
   const resultSort = useTicketStore((s) => s.resultSort);
   const listSort = useTicketStore((s) => s.listSort);
   const current = searchOpen ? resultSort : listSort;
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const open = anchor !== null;
+  const close = useCallback(() => setAnchor(null), []);
   const btn = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -556,14 +634,16 @@ export function SortButton() {
         className={"ns-tk-fchip ns-tk-sortbtn" + (current !== DEFAULT_ENTRY_SORT ? " is-on" : "")}
         aria-expanded={open}
         aria-haspopup="dialog"
-        data-pop-toggle
-        onClick={() => setOpen(!open)}
+        onClick={(e) => {
+          const el = e.currentTarget;
+          setAnchor((cur) => (cur ? null : el));
+        }}
       >
         排序
         {current !== DEFAULT_ENTRY_SORT && <b>{ENTRY_SORT_TEXT[current]}</b>}
         <TkIcon name="caret" size={10} />
       </button>
-      {open && <SortPop current={current} onClose={close} />}
+      {anchor && <SortPop anchor={anchor} current={current} onClose={close} />}
     </span>
   );
 }
@@ -591,8 +671,9 @@ export function FilterChips({ inMonthSummary }: { inMonthSummary?: string | null
     () => ({ accById, catById, curByCode, ...routeCtx(routes), tagName: tagNameOf(tagIndex) }),
     [accById, catById, curByCode, routes, tagIndex],
   );
-  const [pop, setPop] = useState<ChipKey | null>(null);
-  const close = useCallback(() => setPop(null), []);
+  const [activePop, setActivePop] = useState<{ key: ChipKey; anchor: HTMLElement } | null>(null);
+  const pop = activePop?.key ?? null;
+  const close = useCallback(() => setActivePop(null), []);
 
   // 浮層收起時焦點若掉到 body ⇒ 還給那顆 chip
   const lastPop = useRef<ChipKey | null>(null);
@@ -637,9 +718,11 @@ export function FilterChips({ inMonthSummary }: { inMonthSummary?: string | null
               type="button"
               className={"ns-tk-fchip" + (val ? " is-on" : "")}
               aria-expanded={pop === c.key}
-              data-pop-toggle
               data-chip={c.key}
-              onClick={() => setPop(pop === c.key ? null : c.key)}
+              onClick={(e) => {
+                const el = e.currentTarget;
+                setActivePop((cur) => (cur?.key === c.key ? null : { key: c.key, anchor: el }));
+              }}
             >
               {c.label}
               {val && (
@@ -656,12 +739,24 @@ export function FilterChips({ inMonthSummary }: { inMonthSummary?: string | null
               )}
               <TkIcon name="caret" size={10} />
             </button>
-            {pop === "period" && c.key === "period" && <PeriodPop f={effectiveFilter} searchOpen={searchOpen} onClose={close} />}
-            {pop === "acct" && c.key === "acct" && <AcctPop f={effectiveFilter} searchOpen={searchOpen} onClose={close} />}
-            {pop === "cat" && c.key === "cat" && <CatPop f={effectiveFilter} onPatch={onPatch} onClose={close} />}
-            {pop === "kind" && c.key === "kind" && <KindPop f={effectiveFilter} onPatch={onPatch} onClose={close} />}
-            {pop === "route" && c.key === "route" && <RoutePop f={effectiveFilter} onPatch={onPatch} onClose={close} routes={routes} lines={lines} />}
-            {pop === "tag" && c.key === "tag" && <TagPop f={effectiveFilter} onPatch={onPatch} onClose={close} />}
+            {activePop?.key === "period" && c.key === "period" && (
+              <PeriodPop anchor={activePop.anchor} f={effectiveFilter} searchOpen={searchOpen} onClose={close} />
+            )}
+            {activePop?.key === "acct" && c.key === "acct" && (
+              <AcctPop anchor={activePop.anchor} f={effectiveFilter} searchOpen={searchOpen} onClose={close} />
+            )}
+            {activePop?.key === "cat" && c.key === "cat" && (
+              <CatPop anchor={activePop.anchor} f={effectiveFilter} onPatch={onPatch} onClose={close} />
+            )}
+            {activePop?.key === "kind" && c.key === "kind" && (
+              <KindPop anchor={activePop.anchor} f={effectiveFilter} onPatch={onPatch} onClose={close} />
+            )}
+            {activePop?.key === "route" && c.key === "route" && (
+              <RoutePop anchor={activePop.anchor} f={effectiveFilter} onPatch={onPatch} onClose={close} routes={routes} lines={lines} />
+            )}
+            {activePop?.key === "tag" && c.key === "tag" && (
+              <TagPop anchor={activePop.anchor} f={effectiveFilter} onPatch={onPatch} onClose={close} />
+            )}
           </span>
         );
       })}

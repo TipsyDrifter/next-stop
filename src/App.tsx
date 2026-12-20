@@ -302,13 +302,16 @@ export default function App() {
   useEffect(() => {
     ensureStampDefs();
     const initialShell = bootShellRef.current;
+    let disposed = false;
     let stopSeed: (() => void) | undefined;
     void loadSettings()
       .then(() => (MOCK_MODE ? true : dbUsable()))
       .then((usable) => {
-        if (!usable) return;
+        if (!usable || disposed) return;
         stopSeed = startStarterSeed(); // 癸：表全空才種預設幹線與售票口分類
-        void useBackupStore.getState().boot();
+        void useBackupStore.getState().boot().then(() => {
+          if (!disposed) useBackupStore.getState().startDailySchedule();
+        });
         // 車庫與回顧 D-主-210：駅スタンプ偵測（兩殼；要讀日界線，排在 loadSettings 之後）
         useDepotStore.getState().boot();
         // ⑨ 提醒的排程（兩殼；要讀日界線，排在 loadSettings 之後）
@@ -318,7 +321,9 @@ export default function App() {
       });
     void loadSidebar();
     return () => {
+      disposed = true;
       stopSeed?.();
+      useBackupStore.getState().stopDailySchedule();
       useCloudAccountStore.getState().stopRealtime();
       useSyncStore.getState().stop();
       useDepotStore.getState().stop();
@@ -362,6 +367,7 @@ export default function App() {
                 {error && <div className="px-8 pt-3 text-sm text-late">⚠ {error}</div>}
                 <BackupBanner />
                 <SyncBanner shell="desktop" />
+                {/* v1.47 D-1.47-1：零版面推擠（Zero-CLS）同步感知浮層紙條，不佔 <main> flex 高度 */}
                 <SyncActivityStrip shell="desktop" />
                 {DEV_FLAGS.gallery ? <Suspense fallback={null}><Gallery /></Suspense> : <View />}
                 <MoodStage background={!today} />

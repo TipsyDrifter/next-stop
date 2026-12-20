@@ -1151,6 +1151,114 @@ export function routeBreakdownEntries(
   return out.sort(newestFirst);
 }
 
+/**
+ * 4B-2（D-1.47-7）：統計四大分頁（`category | account | route | tag`）統一「原地手風琴展開明細」之純函式帳目擷取。
+ * - `parentKey === null` 為頂層（或目前 `catRoot` 下之主列）；`parentKey !== null` 為展開主列底下的子分類／子荷札列（含 `UNSPLIT_KEY`）。
+ * - 完整支援所有特殊列：`NO_TAG_KEY`（沒掛荷札）、`NO_ROUTE_KEY`（無路線）、`UNCAT_EXPENSE_ID`／`UNCAT_INCOME_ID`（未分類）、`UNSPLIT_KEY`（未細分）、`GONE_KEY`（已刪除）。
+ * - 回傳筆數與淨額嚴格等於對應 `BreakdownRow`（依日期新到舊排序）。
+ */
+export function breakdownRowEntries(
+  entries: readonly EntryRow[],
+  r: { from: string; toExcl: string },
+  facet: Facet,
+  rowKey: string,
+  parentKey: string | null,
+  kind: "expense" | "income",
+  ctx: ViewCtx,
+  opts?: { catRoot?: string | null },
+): EntryRow[] {
+  if (facet === "route") {
+    return routeBreakdownEntries(entries, r, rowKey, kind, ctx);
+  }
+  if (facet === "account") {
+    const out: EntryRow[] = [];
+    for (const e of entries) {
+      if (e.deleted_at !== null || e.kind !== kind || !inRange(e.occurred_on, r)) continue;
+      if (rowKey === GONE_KEY) {
+        if (!ctx.accById[e.account_id]) out.push(e);
+      } else if (e.account_id === rowKey) {
+        out.push(e);
+      }
+    }
+    return out.sort(newestFirst);
+  }
+  if (facet === "tag") {
+    const tagsOf = ctx.entryTags ?? {};
+    const out: EntryRow[] = [];
+    for (const e of entries) {
+      if (e.deleted_at !== null || e.kind !== kind || !inRange(e.occurred_on, r)) continue;
+      const keys = tagsOf[e.id] ?? [];
+      if (parentKey === null) {
+        if (rowKey === NO_TAG_KEY) {
+          if (keys.length === 0) out.push(e);
+        } else if (keys.some((k) => segsOf(k)[0] === rowKey)) {
+          out.push(e);
+        }
+      } else {
+        if (rowKey === UNSPLIT_KEY) {
+          if (
+            keys.some((k) => {
+              const s = segsOf(k);
+              return s[0] === parentKey && s.length === 1;
+            })
+          ) {
+            out.push(e);
+          }
+        } else if (
+          keys.some((k) => {
+            const s = segsOf(k);
+            return s.length > 1 && `${s[0]}/${s[1]}` === rowKey;
+          })
+        ) {
+          out.push(e);
+        }
+      }
+    }
+    return out.sort(newestFirst);
+  }
+
+  // facet === "category"
+  const cats = Object.keys(ctx.catById).map((k) => ctx.catById[k]);
+  const parentOf = categoryParentMap(cats);
+  const pathCache: Record<string, string[]> = {};
+  const pathOf = (id: string): string[] => {
+    let p = pathCache[id];
+    if (!p) {
+      p = [id];
+      for (let x = parentOf[id] ?? null, guard = 0; x !== null && guard < 64; x = parentOf[x] ?? null, guard++) {
+        p.unshift(x);
+      }
+      pathCache[id] = p;
+    }
+    return p;
+  };
+  const catRoot = opts?.catRoot ?? null;
+  const out: EntryRow[] = [];
+  for (const e of entries) {
+    if (e.deleted_at !== null || e.kind !== kind || !inRange(e.occurred_on, r)) continue;
+    const cat = e.category_id ? ctx.catById[e.category_id] : undefined;
+    if (!cat) {
+      if (parentKey === null && catRoot === null && rowKey === GONE_KEY) out.push(e);
+      continue;
+    }
+    const path = pathOf(cat.id);
+    if (parentKey === null) {
+      if (rowKey === UNSPLIT_KEY) {
+        if (catRoot !== null && cat.id === catRoot) out.push(e);
+      } else if (catRoot === null || path.indexOf(catRoot) >= 0) {
+        if (path.indexOf(rowKey) >= 0) out.push(e);
+      }
+    } else {
+      if (rowKey === UNSPLIT_KEY) {
+        if (cat.id === parentKey) out.push(e);
+      } else if (path.indexOf(parentKey) >= 0 && path.indexOf(rowKey) >= 0) {
+        out.push(e);
+      }
+    }
+  }
+  return out.sort(newestFirst);
+}
+
 /** 四捨五入到整數；0 < share < 0.5% ⇒ "<1%"；0 ⇒ "0%" */
 export function shareText(share: number): string {
   if (share <= 0) return "0%";
@@ -1524,14 +1632,15 @@ export function matchesKeyword(e: EntryRow, tokens: readonly KeywordToken[], ctx
 }
 
 /**
- * 荷札篩選（售票口④）：want 空＝不限；否則這筆掛的任一個荷札在 want 任一個之下（含它自己；選父含子）就算。
- * 帳的荷札從 ctx.entryTags 讀（沒給＝都沒掛 ⇒ 有 want 就一律不中）。
+ * 荷札篩選（售票口④ ＋ 4B-2）：want 空＝不限；含 `NO_TAG_KEY` 時命中「沒掛任何荷札」的帳；
+ * 否則這筆掛的任一個荷札在 want 任一個之下（含它自己；選父含子）就算。
+ * 帳的荷札從 ctx.entryTags 讀（沒給＝都沒掛 ⇒ 只有含 `NO_TAG_KEY` 才中）。
  */
 export function matchesTagFilter(e: Pick<EntryRow, "id">, want: readonly string[], ctx: Pick<ViewCtx, "entryTags">): boolean {
   if (!want.length) return true;
   const keys = ctx.entryTags ? ctx.entryTags[e.id] : undefined;
-  if (!keys || !keys.length) return false;
-  for (const k of keys) for (const w of want) if (isUnder(k, w)) return true;
+  if (!keys || !keys.length) return want.indexOf(NO_TAG_KEY) >= 0;
+  for (const k of keys) for (const w of want) if (w !== NO_TAG_KEY && isUnder(k, w)) return true;
   return false;
 }
 
@@ -1659,7 +1768,11 @@ export function filterChips(f: EntryFilter, ctx: ViewCtx): { key: keyof EntryFil
   }
   const tagKeys = f.tagKeys ?? [];
   if (tagKeys.length === 1) {
-    out.push({ key: "tagKeys", label: `荷札 #${ctx.tagName ? ctx.tagName(tagKeys[0]) : tagKeys[0]}` });
+    if (tagKeys[0] === NO_TAG_KEY) {
+      out.push({ key: "tagKeys", label: VIEW_TEXT.noTag });
+    } else {
+      out.push({ key: "tagKeys", label: `荷札 #${ctx.tagName ? ctx.tagName(tagKeys[0]) : tagKeys[0]}` });
+    }
   } else if (tagKeys.length > 1) {
     out.push({ key: "tagKeys", label: `荷札 ${tagKeys.length} 個` });
   }

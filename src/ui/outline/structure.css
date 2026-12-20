@@ -20,9 +20,8 @@
 .ns-chapter .ch-badge { background: transparent; color: inherit; padding: 0; cursor: pointer; }
 .ns-chapter .ch-kind {
   font-size: var(--fs-micro); letter-spacing: .24em; color: var(--color-ink-faint); white-space: nowrap; margin-left: -4px;
-  background: none; border: 0; padding: 2px 0; cursor: pointer; font-family: inherit;
+  padding: 2px 0;
 }
-.ns-chapter .ch-kind:hover { color: var(--color-ink); text-decoration: underline dotted; text-underline-offset: 3px; }
 .ns-chapter .ch-fold { color: var(--color-ink-faint); }
 .ns-chapter .ch-rule { flex: 1; border-top: 1px dashed var(--color-dash); align-self: center; min-width: 24px; }
 .ns-chapter .ch-count { font-size: var(--fs-sm); letter-spacing: .1em; color: var(--color-ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }

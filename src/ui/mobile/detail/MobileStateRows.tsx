@@ -37,6 +37,7 @@ import {
   PRIORITY_OPTIONS,
   PROGRESS_OPTIONS,
   mdwText,
+  parentProgressViewOf,
   unifiedStampViewOf,
   type EditMode,
   type ProgressStatus,
@@ -635,13 +636,17 @@ export function AmountRows({ node }: { node: NodeRow }) {
   const lineAmount = lineNodeFields("mobile").some(
     (f) => f.Mobile && f.kinds.includes(node.kind) && (f.section ?? "status") === "amount",
   );
-  // 進度：路線樹有這張＝桌機同一支 autoProgress（子孫完成比）；只在今日切片＝直屬子項的完成比；都沒有子項＝手動
+  // D-1.47-3（2A-3）：有子項的列車／車廂才顯示自動彙總進度；無子項任務不再顯示手動 0–100% 進度輸入
   const inTree = tree.byId[node.id] !== undefined;
   const total = inTree ? descendantCount(tree, node.id) : (today?.child_total ?? 0);
   const doneCount = inTree ? total - openDescendantCount(tree, node.id) : (today?.child_done ?? 0);
   const auto = inTree ? autoProgress(tree, node.id) : total > 0 ? Math.round((doneCount / total) * 100) : null;
-  // 子項全是車票＝「車票 2/3」，夾雜車廂＝「子項」（同桌機 carsWord）；只在今日切片時不知道種類，一律「子項」
-  const carsWord = inTree && (tree.childrenOf[node.id] ?? []).every((id) => tree.byId[id]?.kind === "ticket") ? "車票" : "子項";
+  const allDirectTickets =
+    inTree &&
+    (tree.childrenOf[node.id] ?? []).length > 0 &&
+    (tree.childrenOf[node.id] ?? []).every((id) => tree.byId[id]?.kind === "ticket");
+  const progressView = auto !== null ? parentProgressViewOf(node.kind, total, doneCount, allDirectTickets) : null;
+  if (lineAmount && !progressView) return null;
   return (
     <>
       {!lineAmount && (
@@ -658,25 +663,14 @@ export function AmountRows({ node }: { node: NodeRow }) {
           )}
         </Row>
       )}
-      <Row label="進度">
-        {auto !== null ? (
+      {progressView && (
+        <Row label="進度">
           <span className="m-dt-locked">
-            {carsWord} {doneCount}/{total}
-            <span className="m-dt-sub">・{auto}%</span>
+            {progressView.carsWord} {progressView.doneCount}/{progressView.total}
+            <span className="m-dt-sub">・{progressView.percent}%</span>
           </span>
-        ) : (
-          <NumberField
-            value={node.progress}
-            onCommit={(v) => void updateNode(node.id, { progress: v ?? 0 })}
-            ariaLabel="進度（%）"
-            unit="%"
-            min={0}
-            max={100}
-            step={5}
-            placeholder="0"
-          />
-        )}
-      </Row>
+        </Row>
+      )}
     </>
   );
 }

@@ -27,8 +27,10 @@ import { MOCK_MODE, settingsRepo } from "../../data";
 import { mockNotificationPermission } from "../../lib/notify";
 import { fmtClock, msOf, thresholdOf } from "../../domain/timetable";
 import { clipLabel, linkLabelOf, runLabel, taskEstimateOf } from "../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../domain/timetableScheduledEnd";
 import { TT_NOTICE_TEXT, buildNoticeState, reminderSig, reminderToKeep } from "../../domain/timetableNotice";
 import { useTimetableStore } from "../../store/timetableStore";
+import { useUiStore } from "../../store/uiStore";
 import { syncDesktopReminder } from "./desktopReminder";
 import { syncTray } from "./noticeDesktop";
 import { noticeLog, onAndroid, ttCancelReminder, ttPost, ttScheduleReminder } from "./ttNoticeBridge";
@@ -149,6 +151,8 @@ export async function syncRunningNotice(opts: { force?: boolean } = {}): Promise
     return syncTray(s.noticeEnabled, text, opts.force === true);
   }
 
+  const dayStartHour = useUiStore.getState().dayStartHour;
+  const runSched = s.running ? resolveBlockSchedule(s.running, s.linkInfo, dayStartHour) : null;
   const state = buildNoticeState({
     enabled: s.noticeEnabled,
     tilesEnabled: s.noticeTilesEnabled,
@@ -159,9 +163,10 @@ export async function syncRunningNotice(opts: { force?: boolean } = {}): Promise
     recentIds: s.recentCategoryIds,
     pins: s.noticePins,
     globalMaxMin: s.longRunMaxMin,
-    // ②：運行中那班連到的任務名（buildNoticeState 自己截 16 字）與任務的預計時間
+    // ②：運行中那班連到的任務名（buildNoticeState 自己截 16 字）與任務的預計時間；2B-1 帶表定結束時刻
     linkLabel: s.running ? linkLabelOf(s.running, s.linkInfo) : null,
-    taskEstimateMin: s.running ? taskEstimateOf(s.running, s.linkInfo) : null,
+    taskEstimateMin: s.running ? (runSched ? runSched.durationMin : taskEstimateOf(s.running, s.linkInfo)) : null,
+    scheduledEndMs: runSched?.scheduledEndMs ?? null,
   });
   const sig = JSON.stringify(state);
   if (!opts.force && sig === lastRunningSig) return;
@@ -199,16 +204,20 @@ export async function syncLongRunReminder(opts: { force?: boolean } = {}): Promi
   const r = s.running;
   const cat = r ? (s.catById[r.category_id] ?? null) : null;
   const label = r ? linkLabelOf(r, s.linkInfo) : null;
+  const dayStartHour = useUiStore.getState().dayStartHour;
+  const sched = r ? resolveBlockSchedule(r, s.linkInfo, dayStartHour) : null;
+  const taskEst = r ? (sched ? sched.durationMin : taskEstimateOf(r, s.linkInfo)) : null;
   // 60 秒規則只擋新排：已經排好的同一個在提醒前 60 秒內照樣留著（重送也無妨，原生端同一班同一時刻保留 fired），
   // 否則這 60 秒裡任何一次 refresh／回前景都會把快響的提醒取消、之後也不會再排（與 desktopReminder 一致）。
   const rem = r
     ? reminderToKeep(
         r,
-        thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEstimateOf(r, s.linkInfo)),
+        thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEst),
         runLabel(cat?.name ?? "？", label === null ? null : clipLabel(label)),
         s.noticeLongRunEnabled,
         Date.now(),
         lastReminderSig,
+        sched?.scheduledEndMs ?? null,
       )
     : null;
   const sig = rem ? reminderSig(rem) : "";

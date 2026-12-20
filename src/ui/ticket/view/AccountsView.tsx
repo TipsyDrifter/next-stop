@@ -24,21 +24,19 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { isTicketAmountMasked, useTicketStore } from "../../../store/ticketStore";
-import { ACCOUNT_GROUPS, accountTotals, archivedAccounts, currencySymbol, groupAccounts, mainCurrencyOf, maskedMoneyText, moneyText, type AccountRow } from "../../../domain/ticket";
-import { accountFlowParts, type AccountCard } from "../../../domain/ticketView";
+import { accountTotals, archivedAccounts, currencySymbol, groupAccounts, mainCurrencyOf, maskedMoneyText, moneyText, type AccountRow } from "../../../domain/ticket";
 import { indexOfAnchor, useDragReorder } from "../../common/dragReorder";
 import { EmptyState } from "../../common/EmptyState";
 import { PopMenu, type PopMenuItem } from "../../common/PopMenu";
 import { rowContextMenu } from "../../common/contextMenu";
 import { IconDots, IconPlus } from "../../common/icons";
+import { AccountBalanceSparkChart, AccountStatementStrip } from "../parts/AccountBalanceStatement";
 import { Money } from "../parts/Money";
 import { acctLabel } from "../TicketLedger";
 import { switchView } from "./ViewSwitch";
 import { ContractsSection } from "../contracts/ContractsSection";
 import "../ticket-4.css";
 import "../ticket-4b.css";
-
-const isLiability = (groupKey: string): boolean => ACCOUNT_GROUPS.some((g) => g.key === groupKey && g.liability);
 
 /** 打開帳戶側板並展開「調整餘額」那一列（側板的精算狀態在 TicketPanel 裡，從外面只能按它的鈕） */
 function openAdjust(id: string): void {
@@ -238,9 +236,9 @@ function Card({ account: a, first, last }: { account: AccountRow; first?: boolea
               {label !== a.name && <span className="g">{label.slice(a.name.length)}</span>}
             </span>
           )}
-          <Flow card={card} dec={dec} currency={a.currency} masked={masked} />
+          <AccountStatementStrip accountId={a.id} shell="desktop" />
         </div>
-        <Spark card={card} liability={isLiability(a.group_key)} dec={dec} masked={masked} />
+        <AccountBalanceSparkChart accountId={a.id} shell="desktop" />
         <div className="bal">
           {masked ? (
             maskedMoneyText(a.currency)
@@ -312,65 +310,6 @@ function Card({ account: a, first, last }: { account: AccountRow; first?: boolea
         <PopMenu anchor={menuAt} overline={{ zh: a.name, latin: "Account" }} label={`${label} 的動作`} items={items} onClose={() => setMenuAt(null)} />
       )}
     </>
-  );
-}
-
-/** 「本月 收 ＋5,350　支 3,120　轉入 5,000」（accountFlowParts，同手機）；全沒有＝「本月沒有進出」；還沒算好＝空 */
-function Flow({ card, dec, currency, masked }: { card: AccountCard | null; dec: number; currency: string; masked: boolean }) {
-  if (!card) return <span className="io" />;
-  const parts = accountFlowParts(card.month.own);
-  return (
-    <span className="io">
-      <span className="lbl">本月</span>
-      {parts.length === 0 ? (
-        <span className="none">沒有進出</span>
-      ) : (
-        parts.map((p) => {
-          // 收入與調整是正的才加「＋」（收入退回多於收入時不寫成「＋−」）；金只給收入＋
-          const plus = (p.key === "income" || p.key === "adjust") && p.minor > 0;
-          return (
-            <span key={p.key}>
-              {p.label}{" "}
-              <b className={!masked && plus && p.key === "income" ? "pos" : undefined}>
-                {masked ? maskedMoneyText(currency, { withSymbol: false }) : moneyText(p.minor, dec, plus ? { prefix: "＋" } : undefined)}
-              </b>
-            </span>
-          );
-        })
-      )}
-    </span>
-  );
-}
-
-/** 近六個月月底餘額的小走勢（折線；六點都一樣＝一條虛線）；下面小字「6–11月」 */
-function Spark({ card, liability, dec, masked }: { card: AccountCard | null; liability: boolean; dec: number; masked: boolean }) {
-  if (!card || !card.trend.length) return <span className="spark" aria-hidden />;
-  const pts = card.trend.map((t) => t.balance);
-  const lo = Math.min(...pts);
-  const hi = Math.max(...pts);
-  const W = 100;
-  const H = 28;
-  const y = (v: number) => (hi === lo ? H / 2 : 2 + (1 - (v - lo) / (hi - lo)) * (H - 4));
-  const x = (i: number) => (pts.length === 1 ? W : (i / (pts.length - 1)) * W);
-  const d = pts.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
-  const m0 = Number(card.trend[0].month.slice(5, 7));
-  const m1 = Number(card.trend[card.trend.length - 1].month.slice(5, 7));
-  // 負債帳戶說「欠款」就把正負翻過來（餘額是負數，不寫成「欠款 −3,120」；溢繳時才是負的）
-  const title = masked
-    ? liability
-      ? "近六個月月底欠款走勢"
-      : "近六個月月底餘額走勢"
-    : (liability ? "近六個月月底欠款：" : "近六個月月底餘額：") +
-      card.trend.map((t) => `${Number(t.month.slice(5, 7))}月 ${moneyText(liability ? -t.balance : t.balance, dec)}`).join("、");
-  return (
-    <span className="spark" title={title}>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-label={title} role="img">
-        {hi === lo ? <line className="base" x1={0} x2={W} y1={H / 2} y2={H / 2} /> : <path className="ln" d={d} />}
-      </svg>
-      <small>
-        {m0}–{m1}月
-      </small>
-    </span>
   );
 }
 

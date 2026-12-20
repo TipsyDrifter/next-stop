@@ -33,12 +33,18 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { attachmentRepo } from "../../../data/attachmentRepo";
 import type { NoteListItem } from "../../../data/noteRepository";
 import { toggleMarkdownTaskAtLine } from "../../../domain/markdown";
-import { diaryDraftMeta, diaryPlaceholder, entryWrittenLabel, fmtMonthDay, fmtShortDay } from "../../../domain/notes";
+import {
+  diaryPlaceholder,
+  diaryStreamDraftLabel,
+  entryWrittenLabel,
+  fmtMonthDay,
+  fmtShortDay,
+} from "../../../domain/notes";
 import { addDays, dayKeyOf } from "../../../lib/date";
 import { uuid } from "../../../lib/db";
 import { useAttachmentStore } from "../../../store/attachmentStore";
 import { runAtomicNav } from "../../../store/navHistoryStore";
-import { useNotesStore } from "../../../store/notesStore";
+import { registerStashedDiaryDraftFlush, useNotesStore } from "../../../store/notesStore";
 import { useTagStore } from "../../../store/tagStore";
 import { useUiStore } from "../../../store/uiStore";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
@@ -65,7 +71,7 @@ function pickerInserting(): boolean {
 }
 
 /** 草稿放棄時清理該草稿預配 id 已寫入的孤兒相片附件 */
-async function cleanupDraftAttachments(entityId: string): Promise<void> {
+export async function cleanupDraftAttachments(entityId: string): Promise<void> {
   if (!entityId) return;
   try {
     const rows = await attachmentRepo.listByEntity("notes:note", entityId);
@@ -142,9 +148,17 @@ function useKeepInView(active: boolean, target: MutableRefObject<HTMLElement | n
 export interface MobileDiaryEntryProps {
   n: NoteListItem;
   today: string;
+  jumpHighlighted?: boolean;
+  /** 掛載期間向父層 MobileDiary 常駐登記本篇 flush（涵蓋編輯態內文與閱讀態標題／待辦去抖沖刷），卸載時解除登記 */
+  registerFlush?: (id: string, flush: () => Promise<void>) => () => void;
 }
 
-export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
+export function MobileDiaryEntry({
+  n,
+  today,
+  jumpHighlighted = false,
+  registerFlush,
+}: MobileDiaryEntryProps) {
   const editing = useNotesStore((s) => s.diaryEditingId === n.id);
   const selected = useNotesStore((s) => s.diarySelectedId === n.id);
   const setDiaryEditing = useNotesStore((s) => s.setDiaryEditing);
@@ -322,15 +336,33 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
     "page",
   );
 
-  // 卸載（翻日、切 tab）＝立即送出還在去抖的那一筆（若有未決外部衝突則零掉字合併）
-  useEffect(
-    () => () => {
-      if (ext.hasConflictRef.current) void resolveOnLeaveRef.current();
-      else if (pending.current) void enqueueSave();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  // 掛載期間向 MobileDiary 常駐登記本篇 flush（涵蓋編輯態內文與閱讀態標題／待辦去抖沖刷），不直接覆寫全域 notesFlush.fn；卸載時解除登記並立即送出未決修改
+  const flushPending = async (): Promise<void> => {
+    if (ext.hasConflictRef.current) {
+      await resolveOnLeaveRef.current();
+      return;
+    }
+    if (
+      pending.current ||
+      latest.current.title !== saved.current.title ||
+      latest.current.body !== saved.current.body
+    ) {
+      await enqueueSave();
+    } else {
+      await chain.current;
+    }
+  };
+  const flushPendingRef = useRef(flushPending);
+  flushPendingRef.current = flushPending;
+
+  useEffect(() => {
+    const fn = () => flushPendingRef.current();
+    const off = registerFlush?.(n.id, fn);
+    return () => {
+      off?.();
+      void flushPendingRef.current();
+    };
+  }, [n.id, registerFlush]);
 
   useAutoGrow(taRef, [body, editing]);
   useEffect(() => {
@@ -365,7 +397,10 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
   };
 
   return (
-    <div className={"ns-notes-mentry" + (selected ? " is-sel" : "")} data-entry-id={n.id}>
+    <div
+      className={"ns-notes-mentry" + (selected ? " is-sel" : "") + (jumpHighlighted ? " is-jump-highlight" : "")}
+      data-entry-id={n.id}
+    >
       {photoInsert.fileInput}
 
       <div className="ns-notes-mentrymeta">
@@ -381,9 +416,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
               useTagStore.getState().openTagPage(tagKey, {
                 label: `${fmtMonthDay(entryDate)}的日記`,
                 restore: () => {
-                  const st = useNotesStore.getState();
-                  st.openDiaryAt(entryDate);
-                  st.selectDiaryEntry(n.id);
+                  void useNotesStore.getState().openDiaryAt(entryDate, n.id);
                 },
               }),
             )
@@ -418,6 +451,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
         onFocus={() => {
           titleFocused.current = true;
           selectDiaryEntry(n.id);
+          if (n.entry_date) useNotesStore.getState().focusDiaryDayQuiet(n.entry_date);
         }}
         onBlur={() => {
           titleFocused.current = false;
@@ -468,7 +502,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
             onCompositionEnd={() => {
               composing.current = false;
             }}
-            placeholder="寫點什麼…"
+            placeholder="寫點什麼…（輸入 @ 可標註路線或日期）"
             aria-label="日記內文"
             spellCheck={false}
           />
@@ -482,12 +516,14 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
               aria-label="日記內文（點一下編輯）"
               onClick={() => {
                 selectDiaryEntry(n.id);
+                if (n.entry_date) useNotesStore.getState().focusDiaryDayQuiet(n.entry_date);
                 setDiaryEditing(n.id);
               }}
               onKeyDown={(e) => {
                 if (e.key !== "Enter" || imeBusy(e, composing)) return;
                 e.preventDefault();
                 selectDiaryEntry(n.id);
+                if (n.entry_date) useNotesStore.getState().focusDiaryDayQuiet(n.entry_date);
                 setDiaryEditing(n.id);
               }}
             >
@@ -498,9 +534,7 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
                   void useTagStore.getState().openTagPage(key, {
                     label: `${fmtMonthDay(entryDate)}的日記`,
                     restore: () => {
-                      const st = useNotesStore.getState();
-                      st.openDiaryAt(entryDate);
-                      st.selectDiaryEntry(n.id);
+                      void useNotesStore.getState().openDiaryAt(entryDate, n.id);
                     },
                   })
                 }
@@ -550,8 +584,33 @@ export function MobileDiaryEntry({ n, today }: MobileDiaryEntryProps) {
 
 /** 切 tab（卸載）再回來時還原同一天的草稿；存檔成功或放棄就清掉 */
 let draftMemo: { day: string; title: string; body: string; entityId: string } | null = null;
+
+function setDraftMemo(next: { day: string; title: string; body: string; entityId: string } | null): void {
+  draftMemo = next;
+  registerStashedDiaryDraftFlush(next ? flushStashedDraftMemo : null);
+}
+
+async function flushStashedDraftMemo(): Promise<void> {
+  const m = draftMemo;
+  if (!m) return;
+  setDraftMemo(null);
+  if (!m.title.trim() && !m.body.trim()) {
+    if (m.entityId) await cleanupDraftAttachments(m.entityId);
+    return;
+  }
+  const savedId = await useNotesStore.getState().saveDiaryDraft({
+    id: m.entityId,
+    title: m.title,
+    body: m.body,
+    day: m.day,
+  });
+  if (!savedId) {
+    setDraftMemo(m);
+  }
+}
+
 export function clearMobileDiaryDraftMemo(): void {
-  draftMemo = null;
+  setDraftMemo(null);
 }
 
 export interface DraftHandle {
@@ -560,18 +619,22 @@ export interface DraftHandle {
   body: string;
   /** 新日記草稿預配的穩定實體 id（供第一拍選圖即刻綁定附件） */
   entityId?: string;
+  /** 父層或本實例已結算存檔／取消時設為 true，防止 React 同拍卸載把已落庫 id 寫回 draftMemo */
+  settled?: boolean;
 }
 
 export interface MobileDiaryDraftProps {
   day: string;
   today: string;
+  /** 該日目前已存在的日記篇數（>0 時眉標補「· 再記一篇」） */
+  existingCount?: number;
   /** 由 MobileDiary 持有：每次打字更新，翻日／跳搜尋結果前讀它 */
   handle: MutableRefObject<DraftHandle>;
   /** 選填：由父層預配穩定草稿 id */
   initialEntityId?: string;
 }
 
-export function MobileDiaryDraft({ day, today, handle, initialEntityId }: MobileDiaryDraftProps) {
+export function MobileDiaryDraft({ day, today, existingCount = 0, handle, initialEntityId }: MobileDiaryDraftProps) {
   const saveDiaryDraft = useNotesStore((s) => s.saveDiaryDraft);
   const cancelDiaryDraft = useNotesStore((s) => s.cancelDiaryDraft);
   const restored = draftMemo && draftMemo.day === day ? draftMemo : null;
@@ -583,21 +646,31 @@ export function MobileDiaryDraft({ day, today, handle, initialEntityId }: Mobile
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const composing = useRef(false);
+  const settledRef = useRef(false);
   const [focused, setFocused] = useState(false);
   const isToday = day === today;
 
-  handle.current = { title, body, entityId: draftEntityId };
+  handle.current = { title, body, entityId: draftEntityId, settled: settledRef.current };
   const hasText = !!(title.trim() || body.trim());
 
-  // 卸載時記住（有字才記）；存檔／放棄會先把 draftMemo 清掉再關
+  // 卸載時記住（僅當本實例尚未結算、草稿仍開在同一個歸屬日且有字時才記）
   const memoRef = useRef({ day, title, body, entityId: draftEntityId });
   memoRef.current = { day, title, body, entityId: draftEntityId };
   useEffect(
     () => () => {
       const m = memoRef.current;
-      if (useNotesStore.getState().diaryDraftOpen && (m.title.trim() || m.body.trim())) draftMemo = { ...m };
+      const st = useNotesStore.getState();
+      if (
+        !settledRef.current &&
+        !handle.current.settled &&
+        st.diaryDraftOpen &&
+        st.diaryDraftDay === m.day &&
+        (m.title.trim() || m.body.trim())
+      ) {
+        setDraftMemo({ ...m });
+      }
     },
-    [],
+    [handle],
   );
 
   useAutoGrow(taRef, [body]);
@@ -611,14 +684,15 @@ export function MobileDiaryDraft({ day, today, handle, initialEntityId }: Mobile
     setSaving(true);
     try {
       const emptyBeforeSave = !title.trim() && !body.trim();
-      const id = await saveDiaryDraft({ id: draftEntityId, title, body });
+      const id = await saveDiaryDraft({ id: draftEntityId, title, body, day });
       // 成功（回 id）或空草稿（回 null 且 store 已關草稿）都清掉記憶，並預配下一輪新草稿 id；失敗時草稿還開著，內容與原 id 留著
       if (id || !useNotesStore.getState().diaryDraftOpen) {
-        draftMemo = null;
+        settledRef.current = true;
+        setDraftMemo(null);
         if (emptyBeforeSave) void cleanupDraftAttachments(draftEntityId);
         const nextEntityId = uuid();
         setDraftEntityId(nextEntityId);
-        handle.current = { title: "", body: "", entityId: nextEntityId };
+        handle.current = { title: "", body: "", entityId: nextEntityId, settled: true };
       }
     } finally {
       setSaving(false);
@@ -630,7 +704,9 @@ export function MobileDiaryDraft({ day, today, handle, initialEntityId }: Mobile
       setConfirmCancel(true);
       return;
     }
-    draftMemo = null;
+    settledRef.current = true;
+    handle.current.settled = true;
+    setDraftMemo(null);
     void cleanupDraftAttachments(draftEntityId);
     cancelDiaryDraft();
   };
@@ -674,7 +750,7 @@ export function MobileDiaryDraft({ day, today, handle, initialEntityId }: Mobile
     <div className="ns-notes-mentry is-draft" ref={wrapRef}>
       {photoInsert.fileInput}
       <div className="ns-notes-mentrymeta">
-        <span className="w">{diaryDraftMeta(isToday, day)}</span>
+        <span className="w">{diaryStreamDraftLabel(day, today, existingCount)}</span>
       </div>
       <input
         className="ns-notes-mtitlein"

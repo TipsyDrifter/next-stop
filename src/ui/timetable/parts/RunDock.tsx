@@ -23,8 +23,10 @@ import { formatChainDuration, resolveStepTitle } from "../../../domain/timetable
 import { focusBlockTags } from "../../../domain/timetableTags";
 import { useHotkeyRevision } from "../../shell/useHotkeyRevision";
 import { linkLabelOf, linkOfRow, taskEstimateOf } from "../../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../../domain/timetableScheduledEnd";
 import { TT_TEXT, blockMarker, useTimetableStore } from "../../../store/timetableStore";
 import { useTimetableChainStore } from "../../../store/timetableChainStore";
+import { useUiStore } from "../../../store/uiStore";
 import { formatChord, hotkeyById } from "../../shell/hotkeys";
 import { TagPills } from "../../common/TagPills";
 import { CategoryBadge } from "../CategoryBadge";
@@ -54,6 +56,7 @@ export function RunDock({ variant }: RunDockProps) {
   const catById = useTimetableStore((s) => s.catById);
   const longRunMaxMin = useTimetableStore((s) => s.longRunMaxMin);
   const linkInfo = useTimetableStore((s) => s.linkInfo);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
   const requestDepart = useTimetableStore((s) => s.requestDepart);
   const requestArrive = useTimetableStore((s) => s.requestArrive);
   const openSheet = useTimetableStore((s) => s.openSheet);
@@ -80,7 +83,7 @@ export function RunDock({ variant }: RunDockProps) {
 
   const cat = catById[running.category_id] ?? null;
   const start = msOf(running.started_at);
-  const marker = blockMarker(running, catById, longRunMaxMin, now, linkInfo);
+  const marker = blockMarker(running, catById, longRunMaxMin, now, linkInfo, dayStartHour);
   const pending = marker.kind !== "none" && marker.pending;
   const blockId = running.id;
   const est = running.estimate_min;
@@ -88,7 +91,8 @@ export function RunDock({ variant }: RunDockProps) {
   const lk = linkOfRow(running);
   const lkInfo = linkInfo[lk.nodeId ?? lk.routeId ?? ""];
   const linkGone = !!lkInfo && (lkInfo.deleted || lkInfo.missing);
-  const taskEst = est === null ? taskEstimateOf(running, linkInfo) : null;
+  const sched = est === null ? resolveBlockSchedule(running, linkInfo, dayStartHour) : null;
+  const taskEst = est === null ? (sched ? sched.durationMin : taskEstimateOf(running, linkInfo)) : null;
   const focusTags = focusBlockTags({ id: running.id, categoryId: running.category_id }, categories, tagMaps);
   const blurThen = (e: { currentTarget: HTMLElement }, go: () => void): void => {
     e.currentTarget.blur();

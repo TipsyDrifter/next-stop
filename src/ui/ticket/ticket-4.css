@@ -57,10 +57,10 @@
 .ns-tk-fields.is-re .field.is-tags > .lbl { line-height: 34px; }
 
 /* ═══ 四、常用票種（D-票-68；原型 5-desktop、5-desktop-存成常用） ═══ */
-/* 新票最上面一排小卡：可橫捲、右緣淡出；右邊讓出側板的 × */
+/* 新票常用票種小卡：排在新票眉標下方（已避開側板右上 ×），可橫捲、右緣淡出 */
 .ns-tk-marks {
-  display: flex; gap: 6px; margin: 0 22px 0 -26px; padding: 2px 0 8px 26px; overflow-x: auto; scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, var(--color-ink) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, var(--color-ink) calc(100% - 40px), transparent);
+  display: flex; gap: 6px; margin: 0 -26px 2px; padding: 2px 26px 6px; overflow-x: auto; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, var(--color-ink) calc(100% - 32px), transparent); mask-image: linear-gradient(to right, var(--color-ink) calc(100% - 32px), transparent);
 }
 .ns-tk-marks::-webkit-scrollbar { display: none; }
 .ns-tk-mark {

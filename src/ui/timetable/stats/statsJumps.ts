@@ -3,6 +3,7 @@
  * 一律經 `navHistoryStore.runAtomicNav(...)` 包覆，確保跨頁導航與狀態更新合併為單一返回紀錄，雙端（Windows 桌機＋Android 手機）一致。
  */
 import { nodeRepo } from "../../../data";
+import type { RouteTreeNodeKind } from "../../../domain/timetableStats";
 import { gotoTimetable } from "../../../lines/timetableTagEntities";
 import { runAtomicNav } from "../../../store/navHistoryStore";
 import { useTimetableStore } from "../../../store/timetableStore";
@@ -72,6 +73,50 @@ export async function jumpFromStatsToRouteNode(
 
     await jumpToNode(node);
   });
+}
+
+export interface StatsResolvedNodeMeta {
+  name: string;
+  kind: Exclude<RouteTreeNodeKind, "direct" | "gone" | "category">;
+  done: boolean;
+  isTempTicket: boolean;
+  deleted: boolean;
+}
+
+const VALID_TASK_KINDS = new Set<string>(["branch", "train", "car", "ticket"]);
+
+/**
+ * 4B-2：批次解析無路線任務（`ROUTE_NOROUTE`）底下的節點名稱與狀態，供 `RouteList` 原地手風琴展開顯示。
+ */
+export async function loadStatsNodesMeta(
+  nodeIds: readonly string[],
+): Promise<Record<string, StatsResolvedNodeMeta>> {
+  const unique = Array.from(new Set(nodeIds.filter(Boolean)));
+  if (unique.length === 0) return {};
+  const rows = await Promise.all(unique.map((id) => nodeRepo.getNode(id).catch(() => null)));
+  const out: Record<string, StatsResolvedNodeMeta> = {};
+  unique.forEach((id, idx) => {
+    const n = rows[idx];
+    if (!n) {
+      out[id] = {
+        name: "（已刪除的車票）",
+        kind: "ticket",
+        done: false,
+        isTempTicket: true,
+        deleted: true,
+      };
+      return;
+    }
+    const kind = (VALID_TASK_KINDS.has(n.kind) ? n.kind : "ticket") as StatsResolvedNodeMeta["kind"];
+    out[id] = {
+      name: n.name,
+      kind,
+      done: n.status === "done",
+      isTempTicket: kind === "ticket" && n.parent_id === null,
+      deleted: n.deleted_at !== null,
+    };
+  });
+  return out;
 }
 
 /**

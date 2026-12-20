@@ -82,6 +82,7 @@ import { IconPlus, IconRight, splitDayLabel } from "./mobileBits";
 import { MobileViewBar, useViewSwipe } from "./MobileViewBar";
 import { MobileFilterBar } from "./MobileFilterBar";
 import { MobileTicketCalendar } from "./MobileTicketCalendar";
+import { MobileTicketCalendarDaySheet } from "./MobileTicketCalendarDaySheet";
 import { MobileTicketStats } from "./MobileTicketStats";
 import { MobileSearchSheet } from "./MobileSearchSheet";
 import { MobileAccountsView } from "./MobileAccountsView";
@@ -146,6 +147,7 @@ export function MobileTicketOffice(_props: { onBack?: () => void }) {
           <p>正在翻帳本…</p>
         </div>
       )}
+      {!locked && <MobileTicketCalendarDaySheet />}
       {!locked && (panel.kind === "new" || panel.kind === "entry") && <MobileEntryForm key={panel.kind === "entry" ? panel.id : "new"} />}
       {!locked && panel.kind === "account" && <MobileAccountPage key={panel.id} id={panel.id} />}
       {!locked && <MobileSheetHost />}

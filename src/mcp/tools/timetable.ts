@@ -14,6 +14,7 @@ import {
   isLongRun,
   isoOf,
   msOf,
+  pendingDeadlineMs,
   toSpan,
   totalsByGroup,
   type BlockLink,
@@ -22,7 +23,8 @@ import {
   type TimeCategoryRow,
 } from "../../domain/timetable";
 import { ROUTE_NONE, classifySpans, toStatsSpan, windowTotals, type StatsSpan } from "../../domain/timetableStats";
-import { LINKABLE_KINDS } from "../../domain/timetableLink";
+import { LINKABLE_KINDS, type LinkInfo } from "../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../domain/timetableScheduledEnd";
 import { LONG_BLOCK_MS } from "../../domain/timetableClockInput";
 import { dayWindow } from "../../lib/date";
 import type { NodeRow } from "../../domain/node";
@@ -127,26 +129,58 @@ function nodeCache(ctx: McpCtx): (id: string) => Promise<NodeRow | null> {
   };
 }
 
-/** 運行中那班的任務預計時間（＝store 的 liveTaskEstimate／taskEstimateOf：已刪除、沒填、≤0 ⇒ null） */
-async function taskEstimate(r: { ended: boolean; nodeId: string | null }, node: (id: string) => Promise<NodeRow | null>): Promise<number | null> {
-  if (r.ended || r.nodeId === null) return null;
+/** 運行中那班的任務預計時間與表定結束時刻（＝store 的 liveTaskEstimate／resolveBlockSchedule：已刪除、沒填、≤0 ⇒ null） */
+async function liveTaskThresholdMeta(
+  r: { ended: boolean; startedAt: string; estimateMin: number | null; nodeId: string | null },
+  node: (id: string) => Promise<NodeRow | null>,
+  dayStartHour: number,
+): Promise<{ est: number | null; schedEndMs: number | null }> {
+  if (r.ended || r.nodeId === null) return { est: null, schedEndMs: null };
   const n = await node(r.nodeId);
-  if (!n || n.deleted_at !== null) return null;
-  return n.estimate_min !== null && n.estimate_min > 0 ? n.estimate_min : null;
+  if (!n || n.deleted_at !== null) return { est: null, schedEndMs: null };
+  const info: LinkInfo = {
+    id: n.id,
+    kind: n.kind,
+    kindLabel: n.kind,
+    name: n.name,
+    routeId: n.route_id,
+    estimateMin: n.estimate_min,
+    scheduledOn: n.scheduled_on,
+    scheduledEnd: n.scheduled_end ?? null,
+    scheduledTime: n.scheduled_time,
+    timeOverrides: n.time_overrides,
+    repeatRule: n.repeat_rule,
+    code: null,
+    deleted: false,
+    missing: false,
+  };
+  const sched = resolveBlockSchedule(
+    { started_at: r.startedAt, estimate_min: r.estimateMin, node_id: r.nodeId },
+    { [n.id]: info },
+    dayStartHour,
+  );
+  if (sched) return { est: sched.durationMin, schedEndMs: sched.scheduledEndMs };
+  const est = n.estimate_min !== null && n.estimate_min > 0 ? n.estimate_min : null;
+  return { est, schedEndMs: null };
 }
 
-/** 待確認（＝store 的 `blockIsLongRun`：門檻 預估 → 任務預計 → 分類預設 → 全域；已結束的不看分類與任務） */
+/** 待確認（＝store 的 `blockIsLongRun`：門檻 預估 → 任務預計 → 分類預設 → 全域；已結束的不看分類與任務；2B-1 表定時段順延保護） */
 async function isPending(
   r: TimeBlockRow,
   cats: Map<string, TimeCategoryRow>,
   node: (id: string) => Promise<NodeRow | null>,
   now: number,
   longRunMaxMin: number,
+  dayStartHour: number,
 ): Promise<boolean> {
   const ended = r.ended_at !== null;
-  const est = await taskEstimate({ ended, nodeId: r.node_id }, node);
+  const { est, schedEndMs } = await liveTaskThresholdMeta(
+    { ended, startedAt: r.started_at, estimateMin: r.estimate_min, nodeId: r.node_id },
+    node,
+    dayStartHour,
+  );
   const th = blockThresholdOf(ended, r.estimate_min, cats.get(r.category_id) ?? null, longRunMaxMin, est);
-  return isLongRun(toSpan(r), th?.min ?? null, now);
+  return isLongRun(toSpan(r), th?.min ?? null, now, !ended && th?.source === "task" ? schedEndMs : null);
 }
 
 /* ───────── 回傳的樣子 ───────── */
@@ -191,7 +225,7 @@ async function viewOf(
   };
   if (parent) v.group = parent.name;
   if (end === null) v.running = true;
-  if (await isPending(r, cats, node, now, ctx.longRunMaxMin)) v.pending = true;
+  if (await isPending(r, cats, node, now, ctx.longRunMaxMin, ctx.dayStartHour)) v.pending = true;
   if (r.estimate_min !== null) v.estimateMin = r.estimate_min;
   // 連到的車票／路線屬於任務功能：任務關著只給 id
   const linkOf = async (id: string): Promise<{ id: string; name?: string; deleted?: true }> => {
@@ -329,11 +363,31 @@ const getTimeStats: McpTool = {
     const spans = rows.map(toStatsSpan);
     const cats = await categoryMap(ctx);
     const node = nodeCache(ctx);
-    const taskEst = new Map<string, number | null>();
-    for (const s of spans) if (s.end === null) taskEst.set(s.id, await taskEstimate({ ended: false, nodeId: s.nodeId }, node));
+    const taskMeta = new Map<string, { est: number | null; schedEndMs: number | null }>();
+    for (const s of spans) {
+      if (s.end === null) {
+        taskMeta.set(
+          s.id,
+          await liveTaskThresholdMeta(
+            { ended: false, startedAt: isoOf(s.start), estimateMin: s.estimateMin, nodeId: s.nodeId },
+            node,
+            ctx.dayStartHour,
+          ),
+        );
+      }
+    }
     // ＝timetableStatsStore 的 thresholdFn
-    const th = (s: StatsSpan): number | null =>
-      blockThresholdOf(s.end !== null, s.estimateMin, cats.get(s.categoryId) ?? null, ctx.longRunMaxMin, taskEst.get(s.id) ?? null)?.min ?? null;
+    const th = (s: StatsSpan): number | null => {
+      const ended = s.end !== null;
+      const meta = taskMeta.get(s.id);
+      const t = blockThresholdOf(ended, s.estimateMin, cats.get(s.categoryId) ?? null, ctx.longRunMaxMin, meta?.est ?? null);
+      if (!t) return null;
+      if (!ended && t.source === "task" && meta?.schedEndMs) {
+        const deadline = pendingDeadlineMs(s.start, t, meta.schedEndMs);
+        if (deadline !== null) return Math.max(0, (deadline - s.start) / MIN);
+      }
+      return t.min;
+    };
     const cls = classifySpans(spans, now, th);
     const t = windowTotals(spans, cls, { start: w.start, end: w.end }, now, () => ROUTE_NONE);
     const catList = Array.from(cats.values());
@@ -431,7 +485,7 @@ const startTimeBlock: McpTool = {
     if (!categoryId) throw new McpUserError("缺少 categoryId（或給 taskId 沿用車票上次的分類）");
     usableCategory(cats, categoryId, "categoryId");
     // ＝tapCategory／departWithLink：運行中那班跑太久 ⇒ 先問「實際到幾點」；選「長度沒錯」＝resolveLongRun keep 再発車
-    if (running && (await isPending(running, cats, node, now, ctx.longRunMaxMin))) {
+    if (running && (await isPending(running, cats, node, now, ctx.longRunMaxMin, ctx.dayStartHour))) {
       if (!confirmLong) throw longRunAsk(running, cats, now, "，再発車");
       await guard(() => repo.resolveLongRun(running.id, isoOf(now), "keep"));
     }
@@ -480,7 +534,7 @@ const stopTimeBlock: McpTool = {
     if (at !== undefined && at < start) throw new McpUserError(`at 不能早於這班的発車時刻 ${localText(start)}`);
     const cats = await categoryMap(ctx);
     const node = nodeCache(ctx);
-    if (await isPending(running, cats, node, now, ctx.longRunMaxMin)) {
+    if (await isPending(running, cats, node, now, ctx.longRunMaxMin, ctx.dayStartHour)) {
       // ＝longRun 面板：給了實際到着＝「gap」（結束在那一刻＋記成已確認）；長度沒錯＝「keep」再到着
       if (at !== undefined) await guard(() => repo.resolveLongRun(running.id, isoOf(Math.min(at, now)), "gap"));
       else if (confirmLong) await guard(() => repo.resolveLongRun(running.id, isoOf(now), "keep"));

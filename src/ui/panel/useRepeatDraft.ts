@@ -10,7 +10,7 @@ import { doneRuns, parseRule, serializeRule, type NodeRow, type Occurrence, type
 import { projectUpcomingFixedRuns, type UpcomingRunItem } from "../../domain/repeat";
 import { nodeRepo } from "../../data";
 import { todayKey } from "../../lib/date";
-import { useNodeStore } from "../../store/nodeStore";
+import { bindNodeToastUndo, useNodeStore } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { useDebouncedCommit } from "../common/fields";
 import { buildRule, draftOf, switchFare, type FareMode, type RepeatDraft } from "./panelRules";
@@ -313,22 +313,20 @@ export async function toggleFutureRunSkipFlow(nodeId: string, dueOn: string, ski
   ui.showToast({
     message: skip ? `已預先運休 ${m}/${d} 班次` : `已恢復 ${m}/${d} 班次發車`,
     actionLabel: "復原",
-    onAction: () => {
-      void (async () => {
-        const st = useNodeStore.getState();
-        const back = await st.skipOccurrence(nodeId, !skip, dueOn);
-        if (back.ok && skip && prevSeatedNodeId) {
-          const curSt = useNodeStore.getState();
-          const ticket =
-            curSt.tree.byId[prevSeatedNodeId] ??
-            curSt.today.byId[prevSeatedNodeId] ??
-            curSt.calendar.nodes[prevSeatedNodeId] ??
-            (await nodeRepo.getNode(prevSeatedNodeId).catch(() => null));
-          if (ticket && ticket.deleted_at === null && ticket.status !== "done" && ticket.status !== "paused") {
-            await useNodeStore.getState().seatTicketIntoSlot(nodeId, dueOn, prevSeatedNodeId);
-          }
+    onAction: bindNodeToastUndo(async () => {
+      const st = useNodeStore.getState();
+      const back = await st.skipOccurrence(nodeId, !skip, dueOn);
+      if (back.ok && skip && prevSeatedNodeId) {
+        const curSt = useNodeStore.getState();
+        const ticket =
+          curSt.tree.byId[prevSeatedNodeId] ??
+          curSt.today.byId[prevSeatedNodeId] ??
+          curSt.calendar.nodes[prevSeatedNodeId] ??
+          (await nodeRepo.getNode(prevSeatedNodeId).catch(() => null));
+        if (ticket && ticket.deleted_at === null && ticket.status !== "done" && ticket.status !== "paused") {
+          await useNodeStore.getState().seatTicketIntoSlot(nodeId, dueOn, prevSeatedNodeId);
         }
-      })();
-    },
+      }
+    }),
   });
 }

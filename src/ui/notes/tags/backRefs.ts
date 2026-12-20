@@ -64,9 +64,7 @@ export function diaryBackRef(entryId: string, day: string): TagBackRef {
     restore: () => {
       void (async () => {
         await notesFlush.fn?.();
-        const st = useNotesStore.getState();
-        st.openDiaryAt(day);
-        st.selectDiaryEntry(entryId);
+        await useNotesStore.getState().openDiaryAt(day, entryId);
       })();
     },
   };

@@ -1,0 +1,771 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * ticket-cal-panel.css — 售票口月曆微視覺充實 ＆ 雙端常駐「一日帳目側板／底部抽屜」（《回饋專卷二》4A · D-1.47-7）
+ *
+ * 視覺與 Token 紀律：
+ *   1. 100% 語意層 CSS Tokens（零裸色碼、零 --seal 朱紅、零紙面 --color-gold；僅正收入數字用 --color-gold-ink）。
+ *   2. 圓角嚴守 --radius-ctl (2px) / --radius-card (4px) / --radius-sheet (12px) / 50%（圓章）。
+ *   3. 完整支援 prefers-reduced-motion 與桌機窄視窗（768px–1180px 覆蓋式側板抽屜）。
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ───── 4A-1 · 月曆格素箋留白守護（純轉帳／精算日淡墨 ⇄ 微記號 ＋ 檢視中選中態） ───── */
+
+.ns-tk-calday .vals > .ns-tk-cal-xfer,
+[data-shell="mobile"] .ns-tk-mcalday .vals > .ns-tk-cal-xfer {
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-tk-mcalday .vals > .ns-tk-cal-xfer {
+  font-size: var(--fs-micro);
+}
+
+/* 正在右側側板／底部抽屜檢視的那一天：明確選中態（--sel-bg ＋ --sel-line 同色內框） */
+.ns-daycell.ns-tk-calday.is-open-day,
+.ns-daycell.ns-tk-calday.is-open-day:hover,
+[data-shell="mobile"] .ns-daycell.ns-tk-mcalday.is-open-day,
+[data-shell="mobile"] .ns-daycell.ns-tk-mcalday.is-open-day:hover {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  opacity: 1;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* 桌機側板已開啟某日、但鍵盤方向鍵游標移到另一格時的輕量虛線游標提示 */
+.ns-daycell.ns-tk-calday.is-kb-cursor:not(.is-open-day) {
+  background: var(--hover-bg);
+  box-shadow: inset 0 0 0 1px var(--color-dash);
+}
+
+/* ───── 4A-2 · 桌機大票頂部子母返回列（‹ 回 M/D 帳目） ───── */
+.ns-tk-panel .ns-tk-cdp-backbar {
+  position: sticky;
+  top: -11px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: -11px -26px 10px;
+  padding: 9px 46px 8px 20px;
+  background: color-mix(in srgb, var(--color-paper-high) 92%, var(--color-paper));
+  backdrop-filter: var(--float-blur);
+  border-bottom: 1px dashed var(--color-dash);
+}
+
+/* 緊接在子母返回列下方的大票票頭：銜接貼齊、不再往回負拉蓋過返回列，且右上 × 已由返回列讓開 */
+.ns-tk-panel .ns-tk-cdp-backbar + .ns-tk-bt-head.is-entry {
+  margin-top: -10px;
+  padding-top: 10px;
+  padding-right: 26px;
+}
+
+.ns-tk-panel .ns-tk-cdp-backbar + .ns-tk-bt-head.is-new {
+  padding-right: 0;
+}
+
+.ns-tk-panel .ns-tk-cdp-backbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-tk-panel .ns-tk-cdp-backbtn:hover {
+  color: var(--accent);
+  background: var(--hover-bg);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.ns-tk-panel .ns-tk-cdp-backbtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-tk-panel .ns-tk-cdp-backarr {
+  font-family: var(--font-latin);
+  font-size: var(--fs-ui);
+  line-height: 1;
+}
+
+/* ───── 4A-2 · 桌機 340px 常駐「一日帳目側板」（SidePanelFrame.is-day-panel） ───── */
+.panel.ns-tk-panel.is-day-panel .panel-scroll {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px 0;
+}
+
+.ns-tk-cdp {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  outline: none;
+}
+
+/* 頂部抬頭：眉標 ＋ 日期星期 ＋ ‹ › 翻日 ＋ 帳戶篩選標示／在帳簿查看 › */
+.ns-tk-cdp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--color-dash);
+}
+
+.ns-tk-cdp-overline {
+  margin: 0;
+  padding-right: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.22em;
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-overline .latin {
+  font-family: var(--font-latin);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.ns-tk-cdp-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 28px;
+  min-width: 0;
+}
+
+.ns-tk-cdp-titlewrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+  min-width: 0;
+}
+
+.ns-tk-cdp-date {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-title);
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-tk-cdp-date.is-today::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 2px;
+  background: var(--late);
+  transform: rotate(45deg);
+}
+
+.ns-tk-cdp-dow {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.06em;
+  color: var(--color-ink-soft);
+}
+
+.ns-tk-cdp-today {
+  padding: 1px 6px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--late) 12%, transparent);
+  color: var(--late);
+  font-family: var(--font-display);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-stepnav {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ns-tk-cdp-stepbtn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-latin);
+  font-size: var(--fs-ui);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-tk-cdp-stepbtn:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--hover-bg);
+  border-color: var(--accent);
+}
+
+.ns-tk-cdp-stepbtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ns-tk-cdp-stepbtn:disabled {
+  opacity: var(--disabled);
+  cursor: not-allowed;
+}
+
+.ns-tk-cdp-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 22px;
+}
+
+.ns-tk-cdp-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  border-radius: var(--radius-ctl);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+}
+
+.ns-tk-cdp-filter > b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-accthint {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-jump {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-tk-cdp-jump:hover {
+  color: var(--accent);
+  background: var(--hover-bg);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.ns-tk-cdp-jump:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ───── 當日收支小計帶（支出・收入・淨額 ＋ 總筆數／轉帳標記） ───── */
+.ns-tk-cdp-sum {
+  margin-top: 11px;
+  padding: 9px 11px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-paper-used) 56%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ns-tk-cdp-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ns-tk-cdp-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ns-tk-cdp-metric > span {
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.16em;
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-metric > b {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-ui);
+  line-height: 1.3;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-metric.is-pos > b {
+  color: var(--color-gold-ink);
+}
+
+.ns-tk-cdp-metric.is-muted > b {
+  color: var(--color-ink-faint);
+  font-weight: 500;
+}
+
+.ns-tk-cdp-sum-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-line);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-tk-cdp-sum-nonflow {
+  color: var(--color-ink-faint);
+}
+
+/* ───── 當日帳目明細清單（桌機與手機抽屜共用結構） ───── */
+.ns-tk-cdp-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ns-tk-cdp-item {
+  position: relative;
+  border-bottom: 1px dashed var(--color-line);
+  transition: background-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-tk-cdp-item:last-child {
+  border-bottom: 0;
+}
+
+.ns-tk-cdp-item:hover {
+  background: var(--hover-bg);
+}
+
+.ns-tk-cdp-item:focus-within {
+  background: var(--hover-bg);
+}
+
+/* 蓋滿整列的原生按鈕點擊面（避免與列內 TagPills 產生巢狀 button） */
+.ns-tk-cdp-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ns-tk-cdp-hit:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ns-tk-cdp-row {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 7px;
+  align-items: start;
+  padding: 9px 4px;
+}
+
+.ns-tk-cdp-sign {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  text-align: center;
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-item[data-kind="income"] .ns-tk-cdp-sign {
+  color: var(--color-gold-ink);
+}
+
+.ns-tk-cdp-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ns-tk-cdp-line1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.ns-tk-cdp-title {
+  font-family: var(--font-body);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--color-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ns-tk-cdp-title .gt,
+.ns-tk-cdp-subcat .gt {
+  margin: 0 0.28em;
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-title .arr,
+.ns-tk-cdp-subcat .arr {
+  margin: 0 0.32em;
+  font-family: var(--font-latin);
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-title .seikan {
+  margin-right: 0.45em;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.16em;
+  color: var(--stamp-ink);
+}
+
+.ns-tk-cdp-title .unc,
+.ns-tk-cdp-subcat .unc {
+  color: var(--color-ink-faint);
+}
+
+.ns-tk-cdp-subcat {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.03em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+  letter-spacing: 0.06em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-line2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--color-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-tk-cdp-acct {
+  color: var(--color-ink-soft);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-time {
+  font-family: var(--font-latin);
+}
+
+.ns-tk-cdp-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-latin);
+  color: var(--color-ink-soft);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  color: var(--color-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-tags {
+  pointer-events: auto;
+  margin-top: 1px;
+}
+
+.ns-tk-cdp-amt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ns-tk-cdp-amt-top {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.ns-tk-cdp-amt-top > b {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-ui);
+  line-height: 1.35;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-tk-cdp-item[data-kind="income"] .ns-tk-cdp-amt-top > b {
+  color: var(--color-gold-ink);
+}
+
+.ns-tk-cdp-amt-top > .cur {
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  color: var(--color-ink-soft);
+}
+
+.ns-tk-cdp-amt-sub {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.03em;
+  color: var(--color-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 溫和空狀態 */
+.ns-tk-cdp-empty {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 36px 12px 32px;
+  text-align: center;
+}
+
+.ns-tk-cdp-empty > p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-ui);
+  letter-spacing: 0.1em;
+  color: var(--color-ink-soft);
+}
+
+.ns-tk-cdp-empty > small {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  color: var(--color-ink-faint);
+}
+
+/* 底端常駐動作列（＋ 補記這一天） */
+.ns-tk-cdp-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: auto;
+  margin-inline: -18px;
+  padding: 10px 18px 14px;
+  background: color-mix(in srgb, var(--color-paper-high) 92%, var(--color-paper));
+  backdrop-filter: var(--float-blur);
+  border-top: 1px solid var(--color-line);
+  display: flex;
+}
+
+.ns-tk-cdp-addbtn {
+  width: 100%;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ───── 4A-2 · 手機 MSheet「一日帳目底部抽屜」（[data-shell="mobile"]） ───── */
+[data-shell="mobile"] .ns-msheet.ns-tk-mcd-sheet {
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
+}
+
+[data-shell="mobile"] .ns-tk-mcd-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-titlemain {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-stepnav {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-stepbtn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--color-ink-soft);
+  font-family: var(--font-latin);
+  font-size: var(--fs-h3);
+  line-height: 1;
+  cursor: pointer;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-stepbtn:active:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--color-ink);
+}
+
+[data-shell="mobile"] .ns-tk-mcd-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-subbar .ns-tk-cdp-jump {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: var(--fs-sm);
+}
+
+[data-shell="mobile"] .ns-tk-mcd-sheet .ns-tk-cdp-sum {
+  margin-top: 0;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-sheet .ns-tk-cdp-row {
+  padding: 11px 4px;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-sheet .ns-tk-cdp-empty {
+  padding: 28px 12px 24px;
+}
+
+[data-shell="mobile"] .ns-tk-mcd-footbtn {
+  width: 100%;
+  min-height: 42px;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ───── 減少動態偏好：凍結過渡動畫 ───── */
+@media (prefers-reduced-motion: reduce) {
+  .ns-tk-panel .ns-tk-cdp-backbtn,
+  .ns-tk-cdp-stepbtn,
+  .ns-tk-cdp-jump,
+  .ns-tk-cdp-item {
+    transition: none;
+  }
+}

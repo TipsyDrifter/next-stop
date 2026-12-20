@@ -50,7 +50,7 @@ import { NodeCrumb } from "../common/NodeCrumb";
 import { EntityTagPills } from "../common/TagPills";
 import { toggleStopoverFlow } from "../outline/nodeFlows";
 import { SubTicketsDrawer } from "../today/SubTicketsDrawer";
-import { formatRunOriginText, formatSeatBadgeText, releaseSeatedFlow } from "../common/seating";
+import { MobileSeatSheet, formatRunOriginText, formatSeatBadgeText, releaseSeatedFlow } from "../common/seating";
 import "../common/seating/flexible-seating.css";
 
 /** YYYY-MM-DD → M/D（票面 chip 用） */
@@ -148,7 +148,9 @@ export function MobileTicket({
 }: MobileTicketProps) {
   const { done, suspended, paused, late, railDate, readOnly } = card;
   const [kidsOpen, setKidsOpen] = useState(false);
+  const [seatOpen, setSeatOpen] = useState(false);
   const settled = done || suspended || paused;
+  const canSeatHere = Boolean(card.isPlaceholder && !card.seatedInto && !settled && !selecting && !readOnly);
   const hasRange = Boolean(!card.isRepeat && card.scheduledOn && card.scheduledEnd && card.scheduledEnd > card.scheduledOn);
 
   const accent = route?.color ?? "var(--route-none)";
@@ -304,7 +306,7 @@ export function MobileTicket({
             ))}
           </div>
           <EntityTagPills entityType="node" entityId={card.nodeId} max={3} compact className="m-tk-tags" />
-          {!settled && !selecting && (rangeActions || card.seatedInto) && (
+          {!settled && !selecting && (rangeActions || card.seatedInto || canSeatHere) && (
             <div className="ns-mrange-bar">
               {rangeActions && (
                 <>
@@ -332,6 +334,18 @@ export function MobileTicket({
                   )}
                 </>
               )}
+              {canSeatHere && (
+                <button
+                  type="button"
+                  className="ns-seat-dropbtn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSeatOpen(true);
+                  }}
+                >
+                  ⇄ 待辦入座
+                </button>
+              )}
               {card.seatedInto && (
                 <button
                   type="button"
@@ -347,6 +361,15 @@ export function MobileTicket({
                 </button>
               )}
             </div>
+          )}
+          {seatOpen && (
+            <MobileSeatSheet
+              slotId={card.nodeId}
+              slotName={card.customTitle || card.name}
+              dueOn={card.railDate ?? card.scheduledOn ?? today}
+              backId={`core.ticketSeat.${card.nodeId}`}
+              onClose={() => setSeatOpen(false)}
+            />
           )}
           {/* 別線的票卡標記（插槽 todayRowActions，接縫 #66）：今日子頁與行程表串流共用，畫不畫由元件看 readOnly／railDate 自己決定；沒有線填＝不出 DOM */}
           {lineTodayRowActions("mobile").map(({ id, Mobile }) =>

@@ -81,7 +81,7 @@ export default function MobileSync({ onBack }: { onBack: () => void }) {
         ) : (
           <>
             {/* ① 同步狀態與上次同步時間 */}
-            <div className="m2-block">
+            <div className="m2-block ns-sync-status-block">
               <p className={`m2-sy-phase${phase === "stopped" ? " is-fail" : ""}`}>
                 {status || bridgeError ? SYNC_PHASE_LABEL[phase] : "讀取中…"}
               </p>

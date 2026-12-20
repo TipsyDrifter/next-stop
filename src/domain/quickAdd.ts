@@ -13,6 +13,7 @@
  *   - 優先：!高 !中 !低、!1 !2 !3、!!＝高。
  *   - 荷札：#名稱，完全照 parseTags（可多個、/ 分層）。
  *   - 掛到：@代碼或全名（不分大小寫）、@"含空白路線"、@路線/子項（支線／列車／車廂／車票）；找不到的 @ 不認、留在名稱裡。
+ *   - 定期（v1.48 D-1.47-4）：每天／每日／每N天、每週（二五／一三五／六日／每2週三／平日／每週末）、每月（5號／15日／每2個月1號）、完成後N天／N週；獨立詞才認，不誤吃「每天進步一點」。
  *   - 同一種寫兩次取最後一個（荷札例外，全收）；重複的片段全部反白、全部從名稱拿掉。
  *
  * 寫法限制：純函式；只 import 純函式模組（帶 .ts 副檔名），`scripts/tests/quick-add.test.ts` 以 node 直接載入。
@@ -20,6 +21,7 @@
 import { parseClockInput } from "../lib/date.ts";
 import { applyEndClock } from "./clockSpan.ts";
 import { dateRangePreset, normalizeDateRange, type DateRangePreset } from "./dateRange.ts";
+import { afterRule, firstFixedDate, fixedRule, REPEAT_INTERVAL_MAX, type RepeatRule } from "./repeat.ts";
 import { parseTags } from "./tags.ts";
 import type { NodeKind, Priority } from "./node.ts";
 
@@ -30,12 +32,14 @@ export interface QuickAddCtx {
   dayStartHour: number;
   /** 每週起始日（0＝週日／1＝週一；預設 1，給「本週／下週／週末」區間語法用） */
   weekStart?: 0 | 1;
+  /** 未寫日期時定期規則的基準日（例如行程表某日開建票列）；省略＝today */
+  repeatAnchor?: string;
   routes: readonly { id: string; name: string; code: string | null }[];
   /** @路線/子項 第二段：給路線 id 回這條路線底下的支線／列車／車廂／車票（名字比對）；不給＝不認第二段 */
   tasksOf?: (routeId: string) => readonly { id: string; name: string; kind: NodeKind }[];
 }
 
-export type QuickTokenKind = "date" | "time" | "length" | "due" | "priority" | "tag" | "dest";
+export type QuickTokenKind = "date" | "time" | "length" | "due" | "priority" | "tag" | "dest" | "repeat";
 
 export interface QuickToken {
   kind: QuickTokenKind;
@@ -63,6 +67,8 @@ export interface QuickAddParse {
   tags: { name: string; key: string }[];
   /** nodeId＝支線／列車／車廂／車票；null＝路線本身 */
   dest?: { routeId: string; nodeId: string | null };
+  /** 識別出的定期券規則（v1.48 D-1.47-4） */
+  repeatRule?: RepeatRule;
   /** 4A 免標題預留席：未填具體標題，但給了 @路線／#荷札 ＋ 時長／時刻／日期區間 */
   isPlaceholder?: boolean;
   /** 若 `isPlaceholder === true`，自動補上的預留席名稱（路線名 → 第一個荷札名 → `"預留席"`） */
@@ -253,6 +259,125 @@ function parsePriorityWord(w: string): Priority | null {
 const DUE_PREFIX_RE = /^(?:〆|締切|截止)(.+)$/;
 const DUE_SYNC_RE = /^(?:=|(?:〆|締切|截止)=|同乘車日)$/;
 
+// ───────────── 定期重複語法（v1.48 D-1.47-4）─────────────
+
+type RepeatSpec =
+  | { mode: "fixed"; freq: "daily"; interval: number }
+  | { mode: "fixed"; freq: "weekly"; interval: number; byweekday: number[] | null }
+  | { mode: "fixed"; freq: "monthly"; interval: number; bymonthday: number[] | null }
+  | { mode: "after"; days: number };
+
+/** JS getDay() 索引（0＝日，1＝一…6＝六） */
+const REPEAT_DOW: Readonly<Record<string, number>> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+
+const REPEAT_DAILY_RE = /^每(\d+)?[天日]$/;
+const REPEAT_WEEKLY_RE = /^每(\d+)?(?:週|周|星期|禮拜|礼拜)([一二三四五六日天](?:[、・,/]?[一二三四五六日天])*)?$/;
+const REPEAT_WEEKDAYS_RE = /^(?:每[個个]?)?平日$/;
+const REPEAT_WEEKEND_RE = /^每[週周]末$/;
+const REPEAT_MONTHLY_RE = /^每(?:(\d+)[個个]月|[個个]?月)(?:(\d{1,2}(?:[、・,/]\d{1,2})*)[日號号]|(月底))?$/;
+const REPEAT_MONTH_END_RE = /^每月底$/;
+const REPEAT_AFTER_RE = /^完成[後后](\d+)(?:([天日])|(週|周|星期|禮拜|礼拜))$/;
+const REPEAT_AFTER_MAX_DAYS = 365;
+
+/** 一個獨立詞 → 定期規格（看不懂或超界 ⇒ null）；w 已 NFKC 正規化 */
+function parseRepeatWord(w: string): RepeatSpec | null {
+  // 每日／每 N 天
+  const dm = REPEAT_DAILY_RE.exec(w);
+  if (dm) {
+    const interval = dm[1] !== undefined ? Number(dm[1]) : 1;
+    if (!Number.isInteger(interval) || interval < 1 || interval > REPEAT_INTERVAL_MAX.daily) return null;
+    return { mode: "fixed", freq: "daily", interval };
+  }
+
+  // 平日／每個平日
+  if (REPEAT_WEEKDAYS_RE.test(w)) {
+    return { mode: "fixed", freq: "weekly", interval: 1, byweekday: [1, 2, 3, 4, 5] };
+  }
+
+  // 每週末／每周末
+  if (REPEAT_WEEKEND_RE.test(w)) {
+    return { mode: "fixed", freq: "weekly", interval: 1, byweekday: [0, 6] };
+  }
+
+  // 每週／每週二／每週二五／每週一・三・五／每2週三
+  const wm = REPEAT_WEEKLY_RE.exec(w);
+  if (wm) {
+    const interval = wm[1] !== undefined ? Number(wm[1]) : 1;
+    if (!Number.isInteger(interval) || interval < 1 || interval > REPEAT_INTERVAL_MAX.weekly) return null;
+    if (!wm[2]) {
+      return { mode: "fixed", freq: "weekly", interval, byweekday: null };
+    }
+    const chars = wm[2].replace(/[、・,/]/g, "");
+    const set = new Set<number>();
+    for (const ch of chars) {
+      const dow = REPEAT_DOW[ch];
+      if (dow === undefined) return null;
+      set.add(dow);
+    }
+    if (!set.size) return null;
+    return { mode: "fixed", freq: "weekly", interval, byweekday: [...set].sort((a, b) => a - b) };
+  }
+
+  // 每月底
+  if (REPEAT_MONTH_END_RE.test(w)) {
+    return { mode: "fixed", freq: "monthly", interval: 1, bymonthday: [31] };
+  }
+
+  // 每月／每月5號／每月15日／每2個月1號／每月月底
+  const mm = REPEAT_MONTHLY_RE.exec(w);
+  if (mm) {
+    const interval = mm[1] !== undefined ? Number(mm[1]) : 1;
+    if (!Number.isInteger(interval) || interval < 1 || interval > REPEAT_INTERVAL_MAX.monthly) return null;
+    if (mm[3]) {
+      return { mode: "fixed", freq: "monthly", interval, bymonthday: [31] };
+    }
+    if (!mm[2]) {
+      return { mode: "fixed", freq: "monthly", interval, bymonthday: null };
+    }
+    const nums = mm[2].split(/[、・,/]/).map(Number);
+    if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1 || n > 31)) return null;
+    const uniq = Array.from(new Set(nums)).sort((a, b) => a - b);
+    return { mode: "fixed", freq: "monthly", interval, bymonthday: uniq };
+  }
+
+  // 完成後3天／完成後1週／完成後7天
+  const am = REPEAT_AFTER_RE.exec(w);
+  if (am) {
+    const n = Number(am[1]);
+    if (!Number.isInteger(n) || n < 1) return null;
+    const days = am[3] ? n * 7 : n;
+    if (days > REPEAT_AFTER_MAX_DAYS) return null;
+    return { mode: "after", days };
+  }
+
+  return null;
+}
+
+function jsDow(key: string): number {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d).getDay();
+}
+
+function resolveRepeatSpec(spec: RepeatSpec, anchor: string): { rule: RepeatRule; scheduledOn: string } {
+  if (spec.mode === "after") {
+    return { rule: afterRule(spec.days, anchor), scheduledOn: anchor };
+  }
+  if (spec.freq === "daily") {
+    return { rule: fixedRule("daily", anchor, { interval: spec.interval }), scheduledOn: anchor };
+  }
+  if (spec.freq === "weekly") {
+    const byweekday = spec.byweekday ?? [jsDow(anchor)];
+    const probe = fixedRule("weekly", anchor, { byweekday, interval: 1 });
+    const first = firstFixedDate(probe, anchor) ?? anchor;
+    return { rule: fixedRule("weekly", first, { byweekday, interval: spec.interval }), scheduledOn: first };
+  }
+  const dom = Number(anchor.slice(8, 10)) || 1;
+  const bymonthday = spec.bymonthday ?? [dom];
+  const probe = fixedRule("monthly", anchor, { bymonthday, interval: 1 });
+  const first = firstFixedDate(probe, anchor) ?? anchor;
+  return { rule: fixedRule("monthly", first, { bymonthday, interval: spec.interval }), scheduledOn: first };
+}
+
 /** 起訖區間字詞（14:00-15:30、14:00~16:00、14:00～16:00、9:30-11:00、23:30-25:00） */
 function parseTimeRangeWord(w: string, dayStartHour: number): { time: string; min: number } | null {
   const m = /^(.+?)[-~～〜–—](.+)$/.exec(w);
@@ -440,7 +565,8 @@ type Hit =
   | { kind: "due"; v: string }
   | { kind: "dueSync" }
   | { kind: "priority"; v: Priority }
-  | { kind: "dest"; v: { routeId: string; nodeId: string | null } };
+  | { kind: "dest"; v: { routeId: string; nodeId: string | null } }
+  | { kind: "repeat"; v: RepeatSpec };
 
 /** 一個以空白切出來的詞 → 認出的是什麼（沒認出 ⇒ null）；荷札走 parseTags、@ 走 scanDestSpans */
 function classifyWord(word: string, ctx: QuickAddCtx): Hit | null {
@@ -461,6 +587,9 @@ function classifyWord(word: string, ctx: QuickAddCtx): Hit | null {
     const d = parseDateWord(due[1], ctx.today);
     return d ? { kind: "due", v: d } : null;
   }
+
+  const rep = parseRepeatWord(w);
+  if (rep) return { kind: "repeat", v: rep };
 
   const span = parseTimeRangeWord(w, ctx.dayStartHour);
   if (span) return { kind: "timeSpan", time: span.time, min: span.min };
@@ -524,6 +653,7 @@ export function parseQuickAdd(text: string, ctx: QuickAddCtx): QuickAddParse {
   }
 
   // 其餘片段：以空白（含全形空白）切詞，逐詞認；同一種後寫的蓋掉先寫的
+  let repeatSpec: RepeatSpec | null = null;
   const wordRe = /\S+/g;
   let m: RegExpExecArray | null;
   while ((m = wordRe.exec(src))) {
@@ -576,7 +706,19 @@ export function parseQuickAdd(text: string, ctx: QuickAddCtx): QuickAddParse {
       case "dest":
         out.dest = hit.v;
         break;
+      case "repeat":
+        repeatSpec = hit.v;
+        break;
     }
+  }
+
+  // 定期規則收斂：定期券不可同時為多日／期間自由券；依乘車日或基準日對齊首班起算日
+  if (repeatSpec) {
+    const anchor = out.scheduledOn ?? ctx.repeatAnchor ?? ctx.today;
+    const resolved = resolveRepeatSpec(repeatSpec, anchor);
+    out.repeatRule = resolved.rule;
+    out.scheduledOn = resolved.scheduledOn;
+    delete out.scheduledEnd;
   }
 
   tokens.sort((a, b) => a.start - b.start);
@@ -586,7 +728,8 @@ export function parseQuickAdd(text: string, ctx: QuickAddCtx): QuickAddParse {
     out.estimateMin !== undefined ||
     out.scheduledTime !== undefined ||
     out.scheduledOn !== undefined ||
-    out.scheduledEnd !== undefined;
+    out.scheduledEnd !== undefined ||
+    out.repeatRule !== undefined;
   if (!out.name && hasTarget && hasSlotIntent) {
     out.isPlaceholder = true;
     const routeName = out.dest ? (ctx.routes.find((r) => r.id === out.dest!.routeId)?.name ?? null) : null;

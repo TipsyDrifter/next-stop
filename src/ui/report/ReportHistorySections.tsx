@@ -75,7 +75,9 @@ export function GentleReviewBanner({ shell }: { shell: ReportShellKind }) {
   );
 }
 
-/* ═══════════ 3A-2：路線實績排行卡 ═══════════ */
+/* ═══════════ 3A-2 ＋ 4B-2：路線實績排行卡（點擊原地手風琴展開完成車票明細 ＋ ↗ 跨頁跳路線圖） ═══════════ */
+
+const TEMP_RANK_KEY = "__temp";
 
 export function RouteRankSection({
   r,
@@ -88,6 +90,13 @@ export function RouteRankSection({
 }) {
   const rankSort = useReportStore((s) => s.rankSort);
   const setRankSort = useReportStore((s) => s.setRankSort);
+  const tagIndex = useTagStore((s) => s.index);
+  const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
+
+  const tagDisplayName = useMemo(
+    () => (key: string) => tagIndex?.byKey[key]?.name ?? key,
+    [tagIndex],
+  );
 
   const sortOptions = useMemo<SegmentedOption<RouteRankSort>[]>(() => {
     const opts: SegmentedOption<RouteRankSort>[] = [{ value: "seals", label: "車票済" }];
@@ -115,11 +124,15 @@ export function RouteRankSection({
 
   const dec = r.money?.decimals ?? 0;
 
+  const toggleRow = (key: string) => {
+    setOpenKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   return (
     <section className="ns-rp-block" aria-label="路線實績排行">
       <div className="sec ns-rp-sec">
         <h3>路線實績排行</h3>
-        <span className="ns-rp-sec-sub">{r.range.label}</span>
+        <span className="ns-rp-sec-sub">{r.range.label} · 點列展開完成車票</span>
         <span className="rule" />
         {sortOptions.length > 1 && (
           <Segmented
@@ -139,6 +152,9 @@ export function RouteRankSection({
         ) : (
           <ul className="ns-rp-rank-list">
             {sorted.map((row, idx) => {
+              const rowKey = row.routeId ?? TEMP_RANK_KEY;
+              const isOpen = !!openKeys[rowKey];
+              const completedItems = row.completedItems ?? [];
               const val =
                 effectiveSort === "time"
                   ? row.timeMs ?? 0
@@ -147,62 +163,123 @@ export function RouteRankSection({
                     : row.seals;
               const hideMoneyBar = effectiveSort === "money" && masked;
               const ratio = !hideMoneyBar && maxVal > 0 ? Math.max(0, Math.min(1, val / maxVal)) : 0;
-              const barColor = row.color ?? "var(--stamp-ink)";
-
-              const inner = (
-                <>
-                  <span className="rk-idx">{idx + 1}</span>
-                  <RouteBadge
-                    route={row.routeId ? { name: row.name, code: row.code, color: row.color } : null}
-                    temp={row.routeId === null}
-                  />
-                  <span className="rk-main">
-                    <span className="rk-head">
-                      <span className="rk-nm">{row.name}</span>
-                      {row.inDepot && <span className="rk-depot">車庫</span>}
-                    </span>
-                    <span className="rk-bar" aria-hidden="true">
-                      <i
-                        style={
-                          {
-                            "--w": ratio.toFixed(3),
-                            "--rk-c": barColor,
-                          } as CSSProperties
-                        }
-                      />
-                    </span>
-                  </span>
-                  <span className="rk-metrics">
-                    <span className={"rk-m" + (effectiveSort === "seals" ? " is-active" : "")}>
-                      <b className="num">{row.seals}</b>
-                      <small>済</small>
-                    </span>
-                    {row.timeMs !== null && (
-                      <span className={"rk-m" + (effectiveSort === "time" ? " is-active" : "")}>
-                        <b className="num">{fmtDur(row.timeMs)}</b>
-                      </span>
-                    )}
-                    {row.spent !== null && (
-                      <span className={"rk-m" + (effectiveSort === "money" ? " is-active" : "")}>
-                        <b className="amt">{formatReportMoney(row.spent, dec, masked)}</b>
-                      </span>
-                    )}
-                  </span>
-                </>
-              );
+              const barColor =
+                row.routeId !== null
+                  ? row.color ?? "var(--stamp-ink)"
+                  : "color-mix(in srgb, var(--stamp-ink) 56%, transparent)";
 
               return (
-                <li key={row.routeId ?? "__temp"}>
-                  {row.routeId ? (
+                <li key={rowKey} className={"ns-rp-rank-item" + (isOpen ? " is-open" : "")}>
+                  <div className={"ns-rp-rank-row" + (isOpen ? " is-open" : "")}>
                     <button
                       type="button"
-                      className="ns-rp-rank-row is-link"
-                      onClick={() => void goRoute(row.routeId!, shell)}
+                      className="ns-rp-rank-hit"
+                      aria-expanded={isOpen}
+                      aria-label={`${isOpen ? "收起" : "展開"}「${row.name}」本期完成車票明細`}
+                      onClick={() => toggleRow(rowKey)}
                     >
-                      {inner}
+                      <span className="rk-exp" aria-hidden="true">
+                        <i>›</i>
+                      </span>
+                      <span className="rk-idx">{idx + 1}</span>
+                      <RouteBadge
+                        route={row.routeId ? { name: row.name, code: row.code, color: row.color } : null}
+                        temp={row.routeId === null}
+                      />
+                      <span className="rk-main">
+                        <span className="rk-head">
+                          <span className="rk-nm">{row.name}</span>
+                          {row.inDepot && <span className="rk-depot">車庫</span>}
+                        </span>
+                        <span className="rk-bar" aria-hidden="true">
+                          <i
+                            style={
+                              {
+                                "--w": ratio.toFixed(3),
+                                "--rk-c": barColor,
+                              } as CSSProperties
+                            }
+                          />
+                        </span>
+                      </span>
+                      <span className="rk-metrics">
+                        <span className={"rk-m" + (effectiveSort === "seals" ? " is-active" : "")}>
+                          <b className="num">{row.seals}</b>
+                          <small>済</small>
+                        </span>
+                        {row.timeMs !== null && (
+                          <span className={"rk-m" + (effectiveSort === "time" ? " is-active" : "")}>
+                            <b className="num">{fmtDur(row.timeMs)}</b>
+                          </span>
+                        )}
+                        {row.spent !== null && (
+                          <span className={"rk-m" + (effectiveSort === "money" ? " is-active" : "")}>
+                            <b className="amt">{formatReportMoney(row.spent, dec, masked)}</b>
+                          </span>
+                        )}
+                      </span>
                     </button>
-                  ) : (
-                    <div className="ns-rp-rank-row">{inner}</div>
+
+                    {row.routeId !== null ? (
+                      <button
+                        type="button"
+                        className="ns-iconbtn ns-rp-rank-jump"
+                        aria-label={`前往路線圖查看「${row.name}」`}
+                        title="前往路線圖"
+                        onClick={() => void goRoute(row.routeId!, shell)}
+                      >
+                        <span aria-hidden="true">↗</span>
+                      </button>
+                    ) : (
+                      <span className="ns-rp-rank-jump-sp" aria-hidden="true" />
+                    )}
+                  </div>
+
+                  {isOpen && (
+                    <div className="ns-rp-rank-drawer">
+                      {completedItems.length === 0 ? (
+                        <p className="ns-rp-rank-empty">這段期間尚無蓋上「済」的車票紀錄</p>
+                      ) : (
+                        <ul className="ns-rp-rank-tlist">
+                          {completedItems.map((it) => {
+                            const { md } = fmtDayTitle(it.day);
+                            return (
+                              <li key={`${it.id}-${it.at}`}>
+                                <button
+                                  type="button"
+                                  className="ns-rp-hist-item ns-rp-rank-tkt"
+                                  onClick={() => void goNode(it.nodeId, shell)}
+                                >
+                                  <SealDone small className="ns-rp-rank-tseal" />
+                                  <span className="nm">{it.name}</span>
+                                  {it.dueOn && (
+                                    <span className="occ" title={`定期券班次 ${it.dueOn}`}>
+                                      定期 {Number(it.dueOn.slice(5, 7))}/{Number(it.dueOn.slice(8, 10))}
+                                    </span>
+                                  )}
+                                  {it.tagKeys.length > 0 && (
+                                    <span className="tags">
+                                      {it.tagKeys.slice(0, 2).map((tk) => (
+                                        <span key={tk} className="tag">
+                                          #{tagDisplayName(tk)}
+                                        </span>
+                                      ))}
+                                      {it.tagKeys.length > 2 && (
+                                        <span className="tag">+{it.tagKeys.length - 2}</span>
+                                      )}
+                                    </span>
+                                  )}
+                                  <span className="clk">
+                                    {md}
+                                    {it.clock ? ` ${it.clock}` : ""}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
                   )}
                 </li>
               );

@@ -186,6 +186,9 @@ pub struct FileInfo {
 /// 是為了讓補備份那段（要 await）能整段握著鎖——同時到的第二個呼叫會等，而不是讀到還沒補完的 `NoDb`。
 struct StartupState(tauri::async_runtime::Mutex<BackupReport>);
 
+/// v1.47 D-1.47-2：跨日／系統匣喚醒自動熱備份巡檢的並發鎖，避免午夜定時與視窗喚醒同時觸發拍出雙份 auto 快照。
+struct AutoBackupLock(tauri::async_runtime::Mutex<()>);
+
 /* ═══════════════════════════════════════════════════════════════════════
    人話錯誤訊息
    ═══════════════════════════════════════════════════════════════════════ */
@@ -740,6 +743,30 @@ pub async fn backup_now(
     }
 }
 
+/// v1.47 D-1.47-2：冪等的「當日自動熱備份巡檢」（供桌機常駐系統匣跨午夜或喚醒回前景時背景呼叫）。
+/// 檢查今日（本地日曆日）是否已有 auto／manual 份；已有則直接回 `SkippedToday`，
+/// 尚無則靜默執行 `VACUUM INTO` 滾動快照（輪替與第二位置鏡射統一由前端非同步呼叫 `backup_apply_policy`，
+/// 避免離線 NAS 在持 `AutoBackupLock` 期間阻塞並重複執行兩次）。兩殼皆註冊、並發透過 `AutoBackupLock` 序列化。
+#[tauri::command]
+pub async fn backup_ensure_daily(
+    app: AppHandle,
+    _keep: Option<u32>,
+    _secondary: Option<String>,
+) -> BackupReport {
+    let lock = app.try_state::<AutoBackupLock>();
+    let _guard = match lock.as_ref() {
+        Some(l) => Some(l.0.lock().await),
+        None => None,
+    };
+    let report = run_startup_async(&app).await;
+    if matches!(report, BackupReport::Ok { .. }) {
+        println!("[backup] 跨日／喚醒自動熱備份完成：{report:?}");
+    } else if matches!(report, BackupReport::Error { .. }) {
+        eprintln!("[backup] 跨日／喚醒自動熱備份失敗：{report:?}");
+    }
+    report
+}
+
 /// 只做輪替與鏡射（Rust 不讀 settings，故由前端載入設定後補呼叫）。
 /// JS 參數：`{ keep, secondary }`
 #[tauri::command]
@@ -1197,7 +1224,30 @@ fn run_startup(app: &AppHandle) -> BackupReport {
     tauri::async_runtime::block_on(run_startup_async(app))
 }
 
-/// 啟動快照：DB 存在且 `backups/` 裡沒有今天（本地日曆日）的 auto／manual 份就備一份。
+/// 純路徑版「當日未備即備」核心（供啟動快照、`backup_ensure_daily` 與單元測試共用）。
+async fn ensure_daily_auto_in_dir(db: &Path, dir: &Path, now: DateTime<Local>) -> BackupReport {
+    if !db.exists() {
+        return BackupReport::NoDb;
+    }
+    let today = now.format("%Y-%m-%d").to_string();
+    let already = scan(dir, BackupLocation::Primary)
+        .iter()
+        .any(|(p, _)| p.day == today && PRIMARY_KINDS.contains(&p.kind));
+    if already {
+        return BackupReport::SkippedToday;
+    }
+
+    let dest = match next_free(dir, BackupKind::Auto, now) {
+        Ok(p) => p,
+        Err(message) => return BackupReport::Error { message },
+    };
+    match snapshot(db, &dest).await {
+        Ok(()) => BackupReport::Ok { path: dest.to_string_lossy().to_string() },
+        Err(message) => BackupReport::Error { message },
+    }
+}
+
+/// 啟動快照／當日巡檢：DB 存在且 `backups/` 裡沒有今天（本地日曆日）的 auto／manual 份就備一份。
 async fn run_startup_async(app: &AppHandle) -> BackupReport {
     let db = match db_path(app) {
         Ok(p) => p,
@@ -1210,24 +1260,7 @@ async fn run_startup_async(app: &AppHandle) -> BackupReport {
         Ok(p) => p,
         Err(message) => return BackupReport::Error { message },
     };
-
-    let now = Local::now();
-    let today = now.format("%Y-%m-%d").to_string();
-    let already = scan(&dir, BackupLocation::Primary)
-        .iter()
-        .any(|(p, _)| p.day == today && PRIMARY_KINDS.contains(&p.kind));
-    if already {
-        return BackupReport::SkippedToday;
-    }
-
-    let dest = match next_free(&dir, BackupKind::Auto, now) {
-        Ok(p) => p,
-        Err(message) => return BackupReport::Error { message },
-    };
-    match snapshot(&db, &dest).await {
-        Ok(()) => BackupReport::Ok { path: dest.to_string_lossy().to_string() },
-        Err(message) => BackupReport::Error { message },
-    }
+    ensure_daily_auto_in_dir(&db, &dir, Local::now()).await
 }
 
 /// 啟動 plugin。**註冊順序＝在 `tauri_plugin_sql` 之前**（見 `lib.rs`）：
@@ -1243,6 +1276,7 @@ pub fn init() -> TauriPlugin<Wry> {
             let report = run_startup(app);
             println!("[backup] 啟動快照結果：{report:?}");
             app.manage(StartupState(tauri::async_runtime::Mutex::new(report)));
+            app.manage(AutoBackupLock(tauri::async_runtime::Mutex::new(())));
             Ok(())
         })
         .build()
@@ -1625,6 +1659,63 @@ mod tests {
         assert!(!os_text(&io::Error::from_raw_os_error(2)).contains("(os error"));
         let plain = io::Error::new(io::ErrorKind::Other, "沒有尾巴的自訂訊息");
         assert_eq!(os_text(&plain), "沒有尾巴的自訂訊息");
+    }
+
+    /// v1.47 D-1.47-2：跨日自動熱備份巡檢的冪等性（同日重跑跳過、有 manual 也跳過、跨午夜後補拍、無 DB 回 NoDb）
+    #[test]
+    fn 跨日自動熱備份巡檢具冪等性且跨日後補拍() {
+        let base = temp_dir("daily-auto");
+        let db = base.join("next-stop-v2.db");
+        let bdir = base.join("backups");
+        fs::create_dir_all(&bdir).unwrap();
+
+        let day1 = Local.with_ymd_and_hms(2026, 12, 14, 9, 30, 0).single().unwrap();
+        let day1_later = Local.with_ymd_and_hms(2026, 12, 14, 21, 0, 0).single().unwrap();
+        let day2 = Local.with_ymd_and_hms(2026, 12, 15, 0, 5, 0).single().unwrap();
+        let day3 = Local.with_ymd_and_hms(2026, 12, 16, 8, 0, 0).single().unwrap();
+
+        tauri::async_runtime::block_on(async {
+            // ① DB 尚未建立 → NoDb
+            assert!(matches!(ensure_daily_auto_in_dir(&db, &bdir, day1).await, BackupReport::NoDb));
+
+            // 建 WAL DB 並保持連線開啟（模擬常駐系統匣不關機）
+            let conn = make_db(&db).await;
+
+            // ② Day 1 首次巡檢 → 拍下 auto 快照
+            let r1 = ensure_daily_auto_in_dir(&db, &bdir, day1).await;
+            let p1 = match r1 {
+                BackupReport::Ok { path } => path,
+                other => panic!("預期 Day 1 首次巡檢成功，實得 {other:?}"),
+            };
+            assert!(p1.contains("2026-12-14_0930_auto.db"), "檔名應含 Day 1 時間戳：{p1}");
+
+            // ③ 同日稍晚再次巡檢 → 冪等跳過（SkippedToday），不多拍第二份
+            assert!(matches!(
+                ensure_daily_auto_in_dir(&db, &bdir, day1_later).await,
+                BackupReport::SkippedToday
+            ));
+            assert_eq!(scan(&bdir, BackupLocation::Primary).len(), 1);
+
+            // ④ 跨過午夜到 Day 2 → 自動補拍 Day 2 快照
+            let r2 = ensure_daily_auto_in_dir(&db, &bdir, day2).await;
+            let p2 = match r2 {
+                BackupReport::Ok { path } => path,
+                other => panic!("預期跨日後 Day 2 自動補拍成功，實得 {other:?}"),
+            };
+            assert!(p2.contains("2026-12-15_0005_auto.db"), "檔名應含 Day 2 時間戳：{p2}");
+            assert_eq!(scan(&bdir, BackupLocation::Primary).len(), 2);
+
+            // ⑤ Day 3 已有手動備份 → 巡檢同樣視為今日已備，回 SkippedToday
+            touch_backup(&bdir, "next-stop-v2_2026-12-16_0700_manual.db");
+            assert!(matches!(
+                ensure_daily_auto_in_dir(&db, &bdir, day3).await,
+                BackupReport::SkippedToday
+            ));
+            assert_eq!(scan(&bdir, BackupLocation::Primary).len(), 3);
+
+            let _ = conn.close().await;
+        });
+        let _ = fs::remove_dir_all(&base);
     }
 }
 

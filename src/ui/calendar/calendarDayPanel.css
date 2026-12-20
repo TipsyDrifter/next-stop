@@ -387,13 +387,17 @@
 }
 
 /* 有時刻或預留席／多日徽章的班次列：改採「左圓牌 · 中欄雙層（時刻在眉、脈絡與票名吃滿主欄） · 右操作與検印」，
- * 防止時刻／徽章／推遲鈕橫排擠壓導致 <NodeCrumb /> 縮成「N·· › ···」或長時刻吃掉標題。 */
+ * 防止時刻／徽章橫排擠壓導致 <NodeCrumb /> 縮成「N·· › ···」或長時刻吃掉標題。 */
 .ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) {
   display: grid;
-  grid-template-columns: 19px minmax(0, 1fr) auto auto 30px;
+  grid-template-columns: 19px minmax(0, 1fr) auto 30px;
   column-gap: 6px;
   row-gap: 2px;
   align-items: center;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):has(> .rep):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) {
+  grid-template-columns: 19px minmax(0, 1fr) auto auto 30px;
 }
 
 .ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > :first-child {
@@ -431,19 +435,27 @@
   grid-row: 2;
 }
 
-.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > :is(.defer, .rep) {
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .row-more {
   grid-column: 3;
   grid-row: 1 / 4;
 }
 
-.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .row-more {
+.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .stamp-s {
   grid-column: 4;
   grid-row: 1 / 4;
 }
 
-.ns-cdp-rows > .prow:has(> .prow-main):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .stamp-s {
-  grid-column: 5;
+.ns-cdp-rows > .prow:has(> .prow-main):has(> .rep):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .rep {
+  grid-column: 3;
   grid-row: 1 / 4;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):has(> .rep):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .row-more {
+  grid-column: 4;
+}
+
+.ns-cdp-rows > .prow:has(> .prow-main):has(> .rep):is(:has(> span > .tm), :has(> .ns-seat-badge), :has(> .ns-ph-tag)) > .stamp-s {
+  grid-column: 5;
 }
 
 .ns-cdp .prow:hover {
@@ -596,66 +608,6 @@
 .ns-cdp .prow .rep-btn:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
-}
-
-.ns-cdp .prow .detail {
-  display: none;
-  flex: none;
-  border: 0;
-  background: transparent;
-  padding: 2px 2px 2px 4px;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 9.5px;
-  letter-spacing: 0.24em;
-  color: var(--color-ink-faint);
-  transition: color 0.15s;
-}
-
-.ns-cdp .prow:hover .detail,
-.ns-cdp .prow:focus .detail,
-.ns-cdp .prow:focus-within .detail {
-  display: block;
-}
-
-.ns-cdp .prow .detail:hover {
-  color: var(--accent);
-}
-
-.ns-cdp .prow .detail:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.ns-cdp .defer {
-  flex: none;
-  border: 1px solid var(--color-dash);
-  background: transparent;
-  border-radius: var(--radius-ctl);
-  color: var(--color-ink-soft);
-  font-size: var(--fs-micro);
-  letter-spacing: 0.1em;
-  padding: 2px 6px 2px 7px;
-  white-space: nowrap;
-  cursor: pointer;
-  font-family: inherit;
-  transition:
-    color 0.15s,
-    border-color 0.15s;
-}
-
-.ns-cdp .defer:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.ns-cdp .defer:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.ns-cdp .prow.done .defer {
-  display: none;
 }
 
 .ns-cdp .prow .row-more {

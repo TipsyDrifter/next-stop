@@ -95,7 +95,7 @@ export interface ClockInputHandle {
   fails(): number;
 }
 
-/** 新變體（v1.32 2A-1 精簡）：full／compact＝−15｜時刻框｜+15（搭配 relative／quick 語意快捷）；mobile＝±15＋上方常用時刻 chip */
+/** 新變體（v1.48 D-1.47-8 減法收斂）：退役左右 ±15 算數微調鈕，統一由點框 TimeDial 站鐘輪盤、直打四碼數字／↑↓ 鍵與語意快選膠囊承接 */
 export type ClockVariant = "full" | "compact" | "mobile";
 
 /** 手機變體沒給 `quick` 時的常用時刻（§2.5「09:00／13:00／…」；補滾輪「一撥就好」的手感） */
@@ -108,11 +108,11 @@ export const CLOCK_RELATIVE: readonly { label: string; ago: number }[] = [
   { label: "10 分前", ago: 10 },
 ];
 
-/** 各變體的微調鈕（分）：v1.32 2A-1 收斂為輕量 ±15m 微調，消除 8 顆算數鈕造成的認知雜訊 */
+/** 各變體的微調鈕（分）：v1.48 D-1.47-8 全面收掉殘留 ±15 算數鈕，釋放全站 20+ 處時間列橫向呼吸空間 */
 export const CLOCK_VARIANT_STEPS: Readonly<Record<ClockVariant, readonly number[]>> = {
-  full: [-15, 15],
-  compact: [-15, 15],
-  mobile: [-15, 15],
+  full: [],
+  compact: [],
+  mobile: [],
 };
 
 /**
@@ -153,6 +153,7 @@ export function ClockInput({
   right,
   handleRef,
   refDay,
+  calendarDay,
   variant,
   quick,
   relative = false,
@@ -175,6 +176,8 @@ export function ClockInput({
   handleRef?: Ref<ClockInputHandle>;
   /** 日期標籤的參考日（營業日 key；磨光⑤ 甲′）。面板裡的每一格要同一個——沒給就用掛上那一刻這一格的值算一次 */
   refDay?: string;
+  /** 1A-4（v1.47）：跨日日期切換小膠囊鎖定的目標日曆日（YYYY-MM-DD）；給定時打字與錶盤皆錨定於該日曆日 */
+  calendarDay?: string;
   /** 省略＝舊版 DOM（時刻表 Stepper）；給了＝新的 `.ns-clock` 長相與內建微調鈕 */
   variant?: ClockVariant;
   /** 常用時刻 chip（例 ["09:00","13:00"]；打字同一套解析）。mobile 變體沒給＝CLOCK_QUICK_DEFAULT；只在新變體畫 */
@@ -217,8 +220,8 @@ export function ClockInput({
   // 事件處理裡一律讀最新值（長按連跳、blur 都可能比重畫早）
   const textRef = useRef(text);
   const shownRef = useRef(value); // 框裡乾淨的字代表的值
-  const live = useRef({ value, lo, hi, onChange, onEnter, dayStartHour });
-  live.current = { value, lo, hi, onChange, onEnter, dayStartHour };
+  const live = useRef({ value, lo, hi, onChange, onEnter, dayStartHour, refDay, dateRef, calendarDay });
+  live.current = { value, lo, hi, onChange, onEnter, dayStartHour, refDay, dateRef, calendarDay };
   const focused = useRef(false);
   const justFocused = useRef(false);
   /** 這一次失焦不用再處理（步進鈕在 pointerdown 已經 flush 過） */
@@ -252,8 +255,16 @@ export function ClockInput({
   }, [selectTick, text]);
   const resolve = (raw: string) => {
     const L = live.current;
-    // 基準日跟說明行同一支（真機代驗 D1：到着停在日界線那一刻時，dayKeyOf 會算成下一天）
-    return resolveClockInput(raw, { value: L.value, lo: L.lo, hi: L.hi, dayStartHour: L.dayStartHour, baseDay: clockInputRefDay(L.value, viewDay, L.dayStartHour) });
+    // 1A-4：嚴格對齊傳入的 refDay（dateRef），僅在未傳 refDay 時才退回由 L.value 推算，避免結束值跨過日界線後把 baseDay 拉去隔天
+    const baseDay = L.refDay ?? clockInputRefDay(L.value, viewDay, L.dayStartHour);
+    return resolveClockInput(raw, {
+      value: L.value,
+      lo: L.lo,
+      hi: L.hi,
+      dayStartHour: L.dayStartHour,
+      baseDay,
+      ...(L.calendarDay ? { calendarDay: L.calendarDay } : {}),
+    });
   };
 
   /** 錯字說明 STICKY_MS 後收掉（只收畫面；「還沒看過」留著，送出鈕照樣擋） */
@@ -538,7 +549,7 @@ export function ClockInput({
       if (raw.trim() === "") return setHint(null);
       const r = resolve(raw);
       if ("ms" in r) {
-        const [pre, hm] = clockInputPreview(r.ms, clockInputRefDay(live.current.value, viewDay, live.current.dayStartHour));
+        const [pre, hm] = clockInputPreview(r.ms, live.current.dateRef);
         setHint({ kind: "ok", pre, hm });
       } else setHint(null); // 打到一半不報錯
     },
@@ -683,7 +694,14 @@ export function ClockInput({
   const footHint: Hint = dateLabel === false && hint?.kind === "ok" ? null : hint;
   const showDate = dateLabel === true || (dateLabel === "other" && date.other);
   const nowMin = Math.floor(Date.now() / MIN) * MIN;
-  const gridBounds = (v: number) => ({ value: v, lo, hi, dayStartHour, baseDay: clockInputRefDay(v, viewDay, dayStartHour) });
+  const gridBounds = (v: number) => ({
+    value: v,
+    lo,
+    hi,
+    dayStartHour,
+    baseDay: refDay ?? clockInputRefDay(v, viewDay, dayStartHour),
+    ...(calendarDay ? { calendarDay } : {}),
+  });
   const rangeErr = (ms: number): string | null =>
     ms < lo ? clockInputErrText({ err: "range", side: "early" }, lo, hi) : ms > hi ? clockInputErrText({ err: "range", side: "late" }, lo, hi) : null;
 
@@ -794,6 +812,7 @@ export function ClockInput({
               onChange={setSheetValue}
               label={label}
               refDay={dateRef}
+              calendarDay={calendarDay}
               dateLabel={dateLabel}
               handleRef={sheetInput}
             />

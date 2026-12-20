@@ -14,12 +14,14 @@
  *   剛好等於門檻的那一毫秒還不算。
  */
 import { MOCK_MODE, settingsRepo } from "../../data";
-import { MIN, thresholdOf, type TimeBlockRow } from "../../domain/timetable";
+import { MIN, msOf, pendingDeadlineMs, thresholdOf, type TimeBlockRow } from "../../domain/timetable";
 import { clipLabel, linkLabelOf, runLabel, taskEstimateOf } from "../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../domain/timetableScheduledEnd";
 import { TT_NOTICE_TEXT, reminderOf } from "../../domain/timetableNotice";
 import { TT_TRAY_TEXT } from "../../domain/timetableTray";
 import { notifyOnce } from "../../lib/notify";
 import { blockMarker, useTimetableStore, type TimetableStore } from "../../store/timetableStore";
+import { useUiStore } from "../../store/uiStore";
 import { noticeLog } from "./ttNoticeBridge";
 
 /** 本地鍵（不同步，契約 0-11）：最後一次發過提醒的那一班 id——「同一班只發一次」跨重開也成立 */
@@ -57,8 +59,11 @@ function reminderNow(now: number): { blockId: string; fireAt: number; title: str
   const r = s.running;
   if (!s.ready || !r) return null;
   const cat = s.catById[r.category_id] ?? null;
-  const th = thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEstimateOf(r, s.linkInfo));
-  return reminderOf(r, th, reminderName(s, r), s.noticeLongRunEnabled, now);
+  const dayStartHour = useUiStore.getState().dayStartHour;
+  const sched = resolveBlockSchedule(r, s.linkInfo, dayStartHour);
+  const taskEst = sched ? sched.durationMin : taskEstimateOf(r, s.linkInfo);
+  const th = thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEst);
+  return reminderOf(r, th, reminderName(s, r), s.noticeLongRunEnabled, now, sched?.scheduledEndMs ?? null);
 }
 
 export function syncDesktopReminder(): void {
@@ -96,7 +101,8 @@ async function fire(blockId: string): Promise<void> {
   const s = useTimetableStore.getState();
   const r = s.running;
   if (!s.ready || !r || r.id !== blockId || !s.noticeLongRunEnabled) return;
-  const m = blockMarker(r, s.catById, s.longRunMaxMin, Date.now(), s.linkInfo);
+  const dayStartHour = useUiStore.getState().dayStartHour;
+  const m = blockMarker(r, s.catById, s.longRunMaxMin, Date.now(), s.linkInfo, dayStartHour);
   if (m.kind === "none" || !m.pending) return;
   let reminded: string | null = null;
   try {
@@ -106,9 +112,14 @@ async function fire(blockId: string): Promise<void> {
   }
   if (reminded === blockId) return;
   const cat = s.catById[r.category_id] ?? null;
-  const th = thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEstimateOf(r, s.linkInfo));
+  const sched = resolveBlockSchedule(r, s.linkInfo, dayStartHour);
+  const taskEst = sched ? sched.durationMin : taskEstimateOf(r, s.linkInfo);
+  const th = thresholdOf(r.estimate_min, cat, s.longRunMaxMin, taskEst);
   if (!th) return;
-  const title = TT_NOTICE_TEXT.reminderTitle(reminderName(s, r), th.min);
+  const startMs = msOf(r.started_at);
+  const deadline = pendingDeadlineMs(startMs, th, sched?.scheduledEndMs ?? null) ?? startMs + th.min * MIN;
+  const durMin = Math.max(1, Math.round((deadline - startMs) / MIN));
+  const title = TT_NOTICE_TEXT.reminderTitle(reminderName(s, r), durMin);
   noticeLog("post", `desktop:${title}（${blockId}）`);
   await notifyOnce(`tt-longrun:${blockId}`, { title, body: TT_TRAY_TEXT.reminderBody }, false, "desktop");
   try {

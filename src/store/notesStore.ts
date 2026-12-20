@@ -37,12 +37,17 @@ import {
   CAPTURE_STUBS,
   captureToast,
   clampDay,
+  compareDiaryStreamEntries,
   diaryToast,
+  diaryTocBodyHead,
+  diaryTocExcerpt,
+  diaryWeekGridRange,
   isBuiltinStub,
   fmtMonthDay,
   monthDays,
   monthKey,
   noteTitle,
+  type DiaryTocItem,
   type FootprintDay,
   lineCount,
   nextStub,
@@ -166,18 +171,28 @@ export interface NotesStore {
   /** 捕捉框的預掛節點（0-2 甲）；`openCapture` 第二參數帶進來，存檔時 nodeId＝它；框關掉後不再有意義（下一次 openCapture 會覆寫） */
   capturePreset: CapturePreset | null;
 
-  /* ── 車次②・日記（子畫面＝一天；契約 §3.6） ── */
-  /** 本文的日；初值＝建立當下的 todayKey(dayStartHour)，第一次進日記子畫面時以當下設定重算 */
+  /* ── 車次②・日記（v1.49 升級連續時間流手札；契約 §3.6 ＋ D-1.47-6） ── */
+  /** 目前聚焦／頁首顯示的日；初值＝建立當下的 todayKey(dayStartHour)，第一次進日記子畫面時以當下設定重算 */
   diaryDay: string;
-  /** listDiary(diaryDay)；noted_at ASC, created_at ASC */
+  /** 目前已載入時間流的所有日記篇目（entry_date DESC, noted_at ASC, created_at ASC） */
   diaryEntries: NoteListItem[];
+  /** 時間流是否還有更早的有日記日子可續載 */
+  diaryHasMore: boolean;
+  /** 時間流底端續載中 */
+  diaryLoadingMore: boolean;
+  /** 目前開啟草稿歸屬的日期（預設 today） */
+  diaryDraftDay: string;
+  /** 目前時間流已展開涵蓋的最早日期（重載時以 throughDay 保住已捲開的深度不縮回第一頁） */
+  diaryStreamOldestDay: string | null;
+  /** 明確選日／跳轉計數器（每次遞增驅動 UI 平滑捲動定位與 1.4s 溫和高亮） */
+  diaryJumpTick: number;
   /** 鍵盤 ↑↓／Enter／Delete 的目標篇 */
   diarySelectedId: string | null;
   /** 讀寫兩態：正在打字的那一篇（D-筆-24）；null＝全部閱讀態 */
   diaryEditingId: string | null;
-  /** 「寫日記／補記／再寫一篇」草稿開著（內容在 UI 本地，不落庫；空的離開＝丟棄） */
+  /** 「寫日記／補記／再記一篇」草稿開著（內容在 UI 本地，不落庫；空的離開＝丟棄） */
   diaryDraftOpen: boolean;
-  /** 頁內搜尋字；空＝日視圖 */
+  /** 頁內搜尋字；空＝時間流視圖 */
   diaryQuery: string;
   /** searchDiary 結果（diaryQuery 非空時） */
   diaryHits: NoteListItem[];
@@ -194,9 +209,13 @@ export interface NotesStore {
   diaryMarks: Record<string, number>;
   /** listFootprintDays(月首, 月底, h) */
   footprintDays: string[];
-  /* ── 車次③・近 12 週方格（D-筆-45；契約 §5.7） ── */
+  /* ── 車次③・近 12 週方格（D-筆-45；契約 §5.7） ＋ v1.49（3A-6）書封手札目次與舊月份區間記號 ── */
   /** listDiaryMarks(本週末日往前 83 天, 本週末日)：{ [day]: 篇數 }（週首照 uiStore.weekStart） */
   weekMarks: Record<string, number>;
+  /** 非近期 12 週歷史視窗的二元記號快取（key＝`${from}..${to}`；日記寫入／重載時自動失效重查） */
+  weekRangeMarks: Record<string, Record<string, number>>;
+  /** 全庫存活日記輕量目次（entry_date DESC, noted_at ASC, created_at ASC） */
+  diaryToc: DiaryTocItem[];
 
   /* ── 載入 ── */
   setSection(s: NotesSection): void;
@@ -315,20 +334,30 @@ export interface NotesStore {
   cancelPreview(): void;
   confirmPreview(): Promise<void>;
 
-  /* ── 車次②・日記動作 ── */
-  /** 夾到 today；同時 fpDay=day、清編輯／草稿／選取、marksMonth=day 的月；然後 loadDiary＋loadFootprint（月變了再 loadMarks） */
-  setDiaryDay(day: string): void;
+  /* ── 車次②・日記動作（v1.49 升級連續時間流手札） ── */
+  /** 夾到 today；更新 diaryDay／fpDay／marksMonth、遞增 diaryJumpTick、載入 throughDay；若 openBackfillIfEmpty 且過去空日則自動展開補記草稿 */
+  setDiaryDay(day: string, opts?: { openBackfillIfEmpty?: boolean }): Promise<void>;
+  /** 安靜同步 diaryDay（與跨月時 marksMonth＋loadMarks），不關草稿、不退編輯、不觸發跳轉捲動 */
+  focusDiaryDayQuiet(day: string): void;
   /** dir=1 且已在今天 ⇒ 不動 */
   stepDiaryDay(dir: 1 | -1): void;
   goDiaryToday(): void;
-  loadDiary(): Promise<void>;
+  loadDiary(opts?: { throughDay?: string }): Promise<void>;
+  /** 以 beforeDay: oldestDay 續載下一批 20 個有日記的日子並去重接在尾端 */
+  loadMoreDiary(): Promise<void>;
   selectDiaryEntry(id: string | null): void;
   setDiaryEditing(id: string | null): void;
-  /** diaryDraftOpen=true、diaryEditingId=null（一次只編一處） */
-  openDiaryDraft(): void;
+  /** 設定 diaryDraftDay（預設目前 diaryDay）、diaryDay=diaryDraftDay、diaryDraftOpen=true、diaryEditingId=null */
+  openDiaryDraft(forDay?: string): void;
   cancelDiaryDraft(): void;
-  /** 草稿存檔：非 silent 時若 title 與 body 都空白 ⇒ 關草稿、不建不 toast、回 null；支援傳入預配 id 與 silent 靜默落庫 */
-  saveDiaryDraft(draft?: { id?: string; title?: string; body?: string; silent?: boolean }): Promise<string | null>;
+  /** 草稿存檔：以 draft?.day ?? diaryDraftDay ?? diaryDay 落庫；非 silent 且空白＝關草稿回 null */
+  saveDiaryDraft(draft?: {
+    id?: string;
+    title?: string;
+    body?: string;
+    day?: string;
+    silent?: boolean;
+  }): Promise<string | null>;
   /** 既有篇的自動存檔（UI 去抖 500ms＋blur／Esc 立即）；只改 title／body，就地合併不整份重載 */
   /** 回傳＝有沒有寫成功（同 saveNote） */
   saveDiaryEntry(id: string, patch: Pick<NotePatch, "title" | "body">): Promise<boolean>;
@@ -338,12 +367,12 @@ export interface NotesStore {
   deleteDiaryEntry(id: string): Promise<void>;
   /** 設完就 searchDiary（UI 去抖 150ms 再叫）；空字串 ⇒ diaryHits=[] */
   setDiaryQuery(q: string): Promise<void>;
-  /** 搜尋結果點一則：跳到那天並選中那篇；diaryQuery 保留（Esc 才清） */
-  openDiaryHit(id: string, day: string): void;
+  /** 搜尋結果點一則：確保載入 throughDay: day、選中那篇並遞增 diaryJumpTick 捲動定位；diaryQuery 保留（Esc 才清） */
+  openDiaryHit(id: string, day: string): Promise<void>;
   /** 收件匣／筆記頁「記成日記」（0-10 就地改 kind；歸屬日＝dayKeyOf(noted_at, h)）→ toast 18（復原＝反向 patch） */
   noteToDiary(id: string): Promise<void>;
-  /** 外部入口：setSection("diary")＋setDiaryDay(day) */
-  openDiaryAt(day: string): void;
+  /** 外部入口：setSection("diary")；帶 entryId 時對齊 openDiaryHit 鎖定該篇不誤開補記草稿，否則 setDiaryDay(day, { openBackfillIfEmpty: clamped < today }) */
+  openDiaryAt(day: string, entryId?: string): Promise<void>;
   /* ── 車次②・足跡動作 ── */
   /** 夾到 today；loadFootprint */
   setFpDay(day: string): void;
@@ -358,9 +387,13 @@ export interface NotesStore {
   setMarksMonth(month: string): Promise<void>;
   /** listDiaryMarks＋listFootprintDays（marksMonth 的月首～月底） */
   loadMarks(): Promise<void>;
-  /* ── 車次③ ── */
+  /* ── 車次③ ＋ v1.49（3A-6） ── */
   /** 近 12 週方格的資料（契約 §5.7）；日記寫入後、進日記子畫面、同步重載時都會叫 */
   loadWeekMarks(): Promise<void>;
+  /** 載入任意 12 週視窗 `[from, to]` 的日記記號並寫入 `weekRangeMarks` 快取 */
+  loadWeekRangeMarks(from: string, to: string): Promise<Record<string, number>>;
+  /** 載入全庫輕量手札目次（`diaryToc`） */
+  loadDiaryToc(): Promise<void>;
   /** 日期挑選器自畫月格的記號（0-6 甲、D-筆-46 修訂）：month（YYYY-MM）裡有日記的日子，升冪；失敗＝[]。不動 store 狀態 */
   diaryDaysOf(month: string): Promise<string[]>;
 }
@@ -466,20 +499,21 @@ let confirming = false;
 let draftSaving = false;
 /** 進過日記子畫面沒有（沒進過就不在同步重載時白查日記與足跡） */
 let diaryTouched = false;
+/** 手機版切分頁卸載後暫存於模組層的未存草稿 flush 鉤子（跨頁跳回其他日期前自動落庫防掉字） */
+let stashedDiaryDraftFlush: (() => Promise<void>) | null = null;
+export function registerStashedDiaryDraftFlush(fn: (() => Promise<void>) | null): void {
+  stashedDiaryDraftFlush = fn;
+}
+/** 日記時間流載入世代與最新飛行中 Promise：並發重載時確保呼叫端等到最新狀態落地 */
+let diaryLoadGen = 0;
+let latestDiaryLoad: Promise<void> = Promise.resolve();
+/** 手札目次與歷史 12 週視窗記號快取世代 */
+let diaryTocGen = 0;
+let weekRangeMarksGen = 0;
 /** 側板筆記區快取的世代：快取被清（reloadLists／存檔／wiped）就加一；飛行中的 loadNodeNotes 回來發現世代變了就丟掉結果，免得舊資料回寫 */
 let nodeNotesGen = 0;
 
 const dayStartNow = (): number => useUiStore.getState().dayStartHour;
-
-/**
- * 近 12 週方格的區間（契約 §5.7）：以 weekStart（0＝週日、1＝週一）對齊的「本週末日」往前 83 天（共 84 天＝12 週）。
- */
-function weekGridRange(today: string, weekStart: number): [string, string] {
-  const [y, m, d] = today.split("-").map(Number);
-  const dow = new Date(y, m - 1, d).getDay();
-  const end = addDays(today, 6 - ((dow - weekStart + 7) % 7));
-  return [addDays(end, -83), end];
-}
 
 /** YYYY-MM → [月首, 月底] */
 function monthRange(month: string): [string, string] {
@@ -535,8 +569,16 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     clearNodeNotes();
   }
 
-  /** 日記寫入後的重載：當天清單＋月份記號＋（有搜尋字時）搜尋結果 */
+  function clearWeekRangeMarks(): void {
+    weekRangeMarksGen++;
+    if (Object.keys(get().weekRangeMarks).length > 0) {
+      set({ weekRangeMarks: {} });
+    }
+  }
+
+  /** 日記寫入後的重載：當天清單（含目次）＋月份記號＋近 12 週記號＋（有搜尋字時）搜尋結果 */
   async function reloadDiary(): Promise<void> {
+    clearWeekRangeMarks();
     const q = get().diaryQuery;
     await Promise.all([
       get().loadDiary(),
@@ -549,7 +591,7 @@ export const useNotesStore = create<NotesStore>((set, get) => {
   }
 
   /**
-   * 寫入／撤回一篇日記之後：月份記號一律重載（側欄「日記 N」要跟著變，契約 §3.6、§5.1）；
+   * 寫入／撤回一篇日記之後：月份記號與手札目次一律重載（側欄「日記 N」與書封目次要跟著變，契約 §3.6、§5.1）；
    * 進過日記子畫面才連當天清單與搜尋結果一起重載。沒進過日記時 marksMonth 先對齊今天的月。
    */
   async function refreshAfterDiaryWrite(): Promise<void> {
@@ -557,8 +599,9 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       await reloadDiary();
       return;
     }
+    clearWeekRangeMarks();
     set({ marksMonth: monthKey(todayNow()) });
-    await Promise.all([get().loadMarks(), get().loadWeekMarks()]);
+    await Promise.all([get().loadMarks(), get().loadWeekMarks(), get().loadDiaryToc()]);
     // 階段④ 0-14：桌機日曆格內的日記記號只在換月才重查 ⇒ 日記寫完請它重查一次
     useUiStore.getState().bumpCalendarMarks();
   }
@@ -611,6 +654,11 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     section: initSection,
     diaryDay: day0,
     diaryEntries: [],
+    diaryHasMore: false,
+    diaryLoadingMore: false,
+    diaryDraftDay: day0,
+    diaryStreamOldestDay: null,
+    diaryJumpTick: 0,
     diarySelectedId: null,
     diaryEditingId: null,
     diaryDraftOpen: false,
@@ -623,6 +671,8 @@ export const useNotesStore = create<NotesStore>((set, get) => {
     diaryMarks: {},
     footprintDays: [],
     weekMarks: {},
+    weekRangeMarks: {},
+    diaryToc: [],
     inboxNotes: [],
     inboxTickets: [],
     inboxKind: "all",
@@ -678,7 +728,10 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         get().goDiaryToday();
         void get().loadMarks();
       }
-      if (s === "diary") void get().loadWeekMarks();
+      if (s === "diary") {
+        void get().loadWeekMarks();
+        void get().loadDiaryToc();
+      }
       // 車次③：主人自己切子畫面＝「回到剛才」失效（0-16）；第一次進荷札載 index（補掛由頁根 effect 的 ensureBackfill 做）
       const tags = useTagStore.getState();
       if (s !== "tags" && tags.back) useTagStore.setState({ back: null });
@@ -784,6 +837,9 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       if (ctx.wiped) {
         const today = todayNow();
         nodeNotesGen++;
+        diaryLoadGen++;
+        diaryTocGen++;
+        weekRangeMarksGen++;
         set({
           inboxKind: "all",
           inboxSort: "created",
@@ -802,6 +858,12 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           notesTotal: null,
           mobileOpenNoteId: null,
           capturePreset: null,
+          diaryEntries: [],
+          diaryHasMore: false,
+          diaryLoadingMore: false,
+          diaryDraftDay: today,
+          diaryStreamOldestDay: null,
+          diaryJumpTick: 0,
           diarySelectedId: null,
           diaryEditingId: null,
           diaryDraftOpen: false,
@@ -810,6 +872,9 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           diaryDay: today,
           fpDay: today,
           marksMonth: monthKey(today),
+          weekMarks: {},
+          weekRangeMarks: {},
+          diaryToc: [],
         });
       }
       // 車次③（契約 §3.6）：先更新荷札 index，確保後面 notesTagKeys 篩選讀到最新荷札連結
@@ -833,7 +898,13 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         }
       }
       // 階段④ 0-14：同步拉到別台的筆記／日記 ⇒ 日曆格內的日記記號請它重查一次（`calendarMarksTick`）
-      if (has("notes") && !diary) useUiStore.getState().bumpCalendarMarks();
+      if (has("notes") && !diary) {
+        clearWeekRangeMarks();
+        if (get().section === "diary" || get().diaryToc.length > 0) {
+          void get().loadDiaryToc();
+        }
+        useUiStore.getState().bumpCalendarMarks();
+      }
     },
 
     async loadNodeNotes(nodeId, descendantIds) {
@@ -1889,11 +1960,22 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       }
     },
 
-    /* ── 車次②・日記 ── */
-    setDiaryDay(day) {
+    /* ── 車次②・日記（v1.49 連續時間流手札） ── */
+    async setDiaryDay(day, opts) {
       diaryTouched = true;
-      const d = clampDay(day, todayNow());
-      const monthChanged = monthKey(d) !== get().marksMonth;
+      if (stashedDiaryDraftFlush) {
+        await stashedDiaryDraftFlush();
+      }
+      const today = todayNow();
+      const d = clampDay(day, today);
+      const cur = get();
+      const monthChanged = monthKey(d) !== cur.marksMonth;
+      const nextOldest =
+        cur.diaryStreamOldestDay !== null
+          ? d < cur.diaryStreamOldestDay
+            ? d
+            : cur.diaryStreamOldestDay
+          : null;
       set({
         diaryDay: d,
         fpDay: d,
@@ -1901,45 +1983,143 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         diaryDraftOpen: false,
         diarySelectedId: null,
         marksMonth: monthKey(d),
+        ...(nextOldest !== cur.diaryStreamOldestDay ? { diaryStreamOldestDay: nextOldest } : {}),
+        diaryJumpTick: cur.diaryJumpTick + 1,
       });
-      void get().loadDiary();
       void get().loadFootprint();
+      if (monthChanged) void get().loadMarks();
+      await get().loadDiary({ throughDay: d });
+      if (get().diaryDay !== d) return;
+      if (
+        opts?.openBackfillIfEmpty &&
+        d < todayNow() &&
+        !get().diaryEditingId &&
+        !get().diaryEntries.some((n) => n.entry_date === d)
+      ) {
+        set({
+          diaryDraftOpen: true,
+          diaryDraftDay: d,
+          diaryJumpTick: get().diaryJumpTick + 1,
+        });
+      } else {
+        set({ diaryJumpTick: get().diaryJumpTick + 1 });
+      }
+    },
+    focusDiaryDayQuiet(day) {
+      if (!day) return;
+      const d = clampDay(day, todayNow());
+      const cur = get();
+      const monthChanged = monthKey(d) !== cur.marksMonth;
+      if (cur.diaryDay === d && !monthChanged) return;
+      set({
+        diaryDay: d,
+        fpDay: d,
+        ...(monthChanged ? { marksMonth: monthKey(d) } : {}),
+      });
       if (monthChanged) void get().loadMarks();
     },
     stepDiaryDay(dir) {
       const { diaryDay } = get();
       if (dir === 1 && diaryDay >= todayNow()) return;
-      get().setDiaryDay(addDays(diaryDay, dir));
+      void get().setDiaryDay(addDays(diaryDay, dir));
     },
     goDiaryToday() {
-      get().setDiaryDay(todayNow());
+      void get().setDiaryDay(todayNow());
     },
-    async loadDiary() {
-      const day = get().diaryDay;
+    async loadDiary(opts) {
+      diaryTouched = true;
+      const cur = get();
+      const candidates = [opts?.throughDay, cur.diaryStreamOldestDay, cur.diaryDay].filter(
+        (x): x is string => typeof x === "string" && x.length > 0,
+      );
+      const throughDay = candidates.length > 0 ? candidates.reduce((a, b) => (a < b ? a : b)) : undefined;
+      const gen = ++diaryLoadGen;
+      const tocGen = ++diaryTocGen;
       set({ diaryLoading: true });
+      const run = (async () => {
+        try {
+          const [page, toc] = await Promise.all([
+            noteRepo.listDiaryStream({ throughDay }),
+            typeof noteRepo.listDiaryToc === "function" ? noteRepo.listDiaryToc() : Promise.resolve(null),
+          ]);
+          if (gen !== diaryLoadGen) return;
+          const fresh = page.items;
+          const sel = get().diarySelectedId;
+          const editing = get().diaryEditingId;
+          // 正在打字的那篇被別台刪掉或搬走：先留在畫面上（契約 7.4-8「沒在打字時才跟上」），
+          // 離開編輯時 setDiaryEditing(null) 會重載一次，那時才消失
+          const orphan =
+            editing && !fresh.some((n) => n.id === editing)
+              ? get().diaryEntries.find((n) => n.id === editing)
+              : undefined;
+          const diaryEntries = orphan ? [...fresh, orphan].sort(compareDiaryStreamEntries) : fresh;
+          const oldestInFresh = fresh.length > 0 ? (fresh[fresh.length - 1]?.entry_date ?? null) : null;
+          const nextOldest =
+            oldestInFresh !== null
+              ? throughDay && throughDay < oldestInFresh
+                ? throughDay
+                : oldestInFresh
+              : null;
+          set({
+            diaryEntries,
+            ...(toc !== null && tocGen === diaryTocGen ? { diaryToc: toc } : {}),
+            diaryHasMore: page.hasMore,
+            diaryStreamOldestDay: nextOldest,
+            diaryLoading: false,
+            error: null,
+            // 選中的那篇已不在時間流裡（被刪、別台改掉）⇒ 清掉，免得鍵盤動作落在不存在的列上
+            ...(sel && sel !== editing && !diaryEntries.some((n) => n.id === sel) ? { diarySelectedId: null } : {}),
+            ...(editing && !diaryEntries.some((n) => n.id === editing) ? { diaryEditingId: null } : {}),
+          });
+        } catch (e) {
+          if (gen !== diaryLoadGen) return;
+          console.warn("notesStore.loadDiary 失敗", e);
+          set({ diaryLoading: false, error: message(e) });
+        }
+      })();
+      latestDiaryLoad = run;
+      await run;
+      if (gen !== diaryLoadGen) {
+        await latestDiaryLoad;
+      }
+    },
+    async loadMoreDiary() {
+      const { diaryHasMore, diaryLoadingMore, diaryEntries, diaryStreamOldestDay } = get();
+      if (!diaryHasMore || diaryLoadingMore) return;
+      const lastEntryDay = diaryEntries.length > 0 ? (diaryEntries[diaryEntries.length - 1]?.entry_date ?? null) : null;
+      const beforeDay =
+        diaryStreamOldestDay && lastEntryDay
+          ? diaryStreamOldestDay < lastEntryDay
+            ? diaryStreamOldestDay
+            : lastEntryDay
+          : (diaryStreamOldestDay ?? lastEntryDay);
+      if (!beforeDay) {
+        set({ diaryHasMore: false });
+        return;
+      }
+      const gen = diaryLoadGen;
+      set({ diaryLoadingMore: true });
       try {
-        const fresh = await noteRepo.listDiary(day);
-        if (get().diaryDay !== day) return; // 途中換了日：以後到的那一趟為準
-        const sel = get().diarySelectedId;
-        const editing = get().diaryEditingId;
-        // 正在打字的那篇被別台刪掉或搬走：先留在畫面上（契約 7.4-8「沒在打字時才跟上」），
-        // 離開編輯時 setDiaryEditing(null) 會重載一次，那時才消失
-        const orphan =
-          editing && !fresh.some((n) => n.id === editing) ? get().diaryEntries.find((n) => n.id === editing) : undefined;
-        const diaryEntries = orphan
-          ? [...fresh, orphan].sort((a, b) => a.noted_at.localeCompare(b.noted_at) || a.created_at.localeCompare(b.created_at))
-          : fresh;
+        const page = await noteRepo.listDiaryStream({ beforeDay });
+        if (gen !== diaryLoadGen) {
+          set({ diaryLoadingMore: false });
+          return;
+        }
+        const cur = get().diaryEntries;
+        const seen = new Set(cur.map((n) => n.id));
+        const appended = [...cur, ...page.items.filter((n) => !seen.has(n.id))].sort(compareDiaryStreamEntries);
+        const oldestAfter =
+          appended.length > 0 ? (appended[appended.length - 1]?.entry_date ?? beforeDay) : beforeDay;
         set({
-          diaryEntries,
-          diaryLoading: false,
+          diaryEntries: appended,
+          diaryHasMore: page.hasMore,
+          diaryLoadingMore: false,
+          diaryStreamOldestDay: oldestAfter < beforeDay ? oldestAfter : beforeDay,
           error: null,
-          // 選中的那篇已不在這天（被刪、改日期、別台改掉）⇒ 清掉，免得鍵盤動作落在不存在的列上
-          ...(sel && sel !== editing && !diaryEntries.some((n) => n.id === sel) ? { diarySelectedId: null } : {}),
-          ...(editing && !diaryEntries.some((n) => n.id === editing) ? { diaryEditingId: null } : {}),
         });
       } catch (e) {
-        console.warn("notesStore.loadDiary 失敗", e);
-        set({ diaryLoading: false, error: message(e) });
+        console.warn("notesStore.loadMoreDiary 失敗", e);
+        set({ diaryLoadingMore: false, error: message(e) });
       }
     },
     selectDiaryEntry: (id) => set({ diarySelectedId: id }),
@@ -1949,7 +2129,20 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       // 離開編輯：若那篇在打字期間被別台刪掉／搬走，loadDiary 曾把它留著，這裡重載讓它照實消失
       if (prev && prev !== id && !id) void get().loadDiary();
     },
-    openDiaryDraft: () => set({ diaryDraftOpen: true, diaryEditingId: null }),
+    openDiaryDraft(forDay) {
+      const today = todayNow();
+      const targetDay = clampDay(forDay ?? get().diaryDay, today);
+      const monthChanged = monthKey(targetDay) !== get().marksMonth;
+      set({
+        diaryDraftDay: targetDay,
+        diaryDay: targetDay,
+        fpDay: targetDay,
+        diaryDraftOpen: true,
+        diaryEditingId: null,
+        ...(monthChanged ? { marksMonth: monthKey(targetDay) } : {}),
+      });
+      if (monthChanged) void get().loadMarks();
+    },
     cancelDiaryDraft: () => set({ diaryDraftOpen: false }),
     async saveDiaryDraft(draft) {
       const body = (draft?.body ?? "").replace(/\s+$/, "");
@@ -1962,7 +2155,7 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       }
       if (draftSaving) return null;
       draftSaving = true;
-      const day = get().diaryDay;
+      const day = clampDay(draft?.day ?? get().diaryDraftDay ?? get().diaryDay, todayNow());
       try {
         const row = await noteRepo.create({
           id: customId,
@@ -1972,7 +2165,13 @@ export const useNotesStore = create<NotesStore>((set, get) => {
           inbox: false,
           entryDate: day,
         });
-        set({ diaryDraftOpen: false, diarySelectedId: row.id });
+        const curOldest = get().diaryStreamOldestDay;
+        set({
+          diaryDraftOpen: false,
+          diaryDay: day,
+          diarySelectedId: row.id,
+          ...(curOldest && day < curOldest ? { diaryStreamOldestDay: day } : {}),
+        });
         await Promise.all([reloadDiary(), useTagStore.getState().syncNoteTags(row.id, body)]);
         if (!silent) {
           toast(
@@ -1998,18 +2197,34 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         failToast(e);
         return false;
       }
-      // 只改標題／內文：就地合併（去抖存檔每 500ms 一次，整份換掉會閃；與 saveNote 同法）
+      // 只改標題／內文：就地合併（去抖存檔每 500ms 一次，整份換掉會閃；與 saveNote 同法，並即時更新書封 diaryToc）
       const now = new Date().toISOString();
+      const nextTitle =
+        patch.title !== undefined ? (patch.title && patch.title.trim() ? patch.title : null) : undefined;
+      const nextExcerpt =
+        patch.body !== undefined ? diaryTocExcerpt(diaryTocBodyHead(patch.body, 240)) : undefined;
       const merge = (n: NoteListItem): NoteListItem =>
         n.id !== id
           ? n
           : {
               ...n,
               ...(patch.body !== undefined ? { body: patch.body } : {}),
-              ...(patch.title !== undefined ? { title: patch.title && patch.title.trim() ? patch.title : null } : {}),
+              ...(nextTitle !== undefined ? { title: nextTitle } : {}),
               updated_at: now,
             };
-      set({ diaryEntries: get().diaryEntries.map(merge), diaryHits: get().diaryHits.map(merge) });
+      const mergeToc = (t: DiaryTocItem): DiaryTocItem =>
+        t.id !== id
+          ? t
+          : {
+              ...t,
+              ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+              ...(nextExcerpt !== undefined ? { excerpt: nextExcerpt } : {}),
+            };
+      set({
+        diaryEntries: get().diaryEntries.map(merge),
+        diaryHits: get().diaryHits.map(merge),
+        diaryToc: get().diaryToc.map(mergeToc),
+      });
       return true;
     },
     async setDiaryEntryDate(id, day) {
@@ -2017,13 +2232,17 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       const orig =
         get().diaryEntries.find((n) => n.id === id)?.entry_date ?? (await noteRepo.getNote(id))?.entry_date ?? null;
       if (!orig || orig === d) return;
-      // 自己改日期＝那篇本來就該從這天離開，不走「編輯中先留著」
+      // 自己改日期＝那篇本來就該從原日期移到新日期，不走「編輯中先留著」
       if (get().diaryEditingId === id) set({ diaryEditingId: null });
       try {
         await noteRepo.update(id, { entry_date: d });
       } catch (e) {
         failToast(e);
         return;
+      }
+      const curOldest = get().diaryStreamOldestDay;
+      if (curOldest && d < curOldest) {
+        set({ diaryStreamOldestDay: d });
       }
       await reloadDiary();
       toast(
@@ -2072,9 +2291,41 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         set({ error: message(e) });
       }
     },
-    openDiaryHit(id, day) {
-      get().setDiaryDay(day);
-      set({ diarySelectedId: id }); // setDiaryDay 會清選取；loadDiary 回來時那篇在清單裡，選取保留
+    async openDiaryHit(id, day) {
+      diaryTouched = true;
+      if (stashedDiaryDraftFlush) {
+        await stashedDiaryDraftFlush();
+      }
+      const d = clampDay(day, todayNow());
+      const cur = get();
+      const monthChanged = monthKey(d) !== cur.marksMonth;
+      const nextOldest =
+        cur.diaryStreamOldestDay !== null
+          ? d < cur.diaryStreamOldestDay
+            ? d
+            : cur.diaryStreamOldestDay
+          : null;
+      set({
+        diaryDay: d,
+        fpDay: d,
+        diaryEditingId: null,
+        diaryDraftOpen: false,
+        diarySelectedId: id,
+        marksMonth: monthKey(d),
+        ...(nextOldest !== cur.diaryStreamOldestDay ? { diaryStreamOldestDay: nextOldest } : {}),
+        diaryJumpTick: cur.diaryJumpTick + 1,
+      });
+      await Promise.all([
+        get().loadDiary({ throughDay: d }),
+        get().loadFootprint(),
+        monthChanged ? get().loadMarks() : Promise.resolve(),
+      ]);
+      if (get().diaryDay === d) {
+        set({
+          ...(get().diaryEntries.some((n) => n.id === id) ? { diarySelectedId: id } : {}),
+          diaryJumpTick: get().diaryJumpTick + 1,
+        });
+      }
     },
     async noteToDiary(id) {
       const s = get();
@@ -2137,11 +2388,19 @@ export const useNotesStore = create<NotesStore>((set, get) => {
         }),
       );
     },
-    openDiaryAt(day) {
+    async openDiaryAt(day, entryId) {
       diaryTouched = true;
+      const today = todayNow();
+      const d = clampDay(day, today);
       set({ section: "diary" });
-      get().setDiaryDay(day);
+      useUiStore.getState().writeLastNav?.({ notesSection: "diary" });
       void get().loadMarks();
+      void get().loadWeekMarks();
+      if (entryId) {
+        await get().openDiaryHit(entryId, d);
+        return;
+      }
+      await get().setDiaryDay(d, { openBackfillIfEmpty: d < today });
     },
 
     /* ── 車次②・足跡 ── */
@@ -2199,14 +2458,39 @@ export const useNotesStore = create<NotesStore>((set, get) => {
       }
     },
 
-    /* ── 車次③・近 12 週方格 ── */
+    /* ── 車次③・近 12 週方格 ＋ v1.49（3A-6）書封手札目次 ── */
     async loadWeekMarks() {
-      const [from, to] = weekGridRange(todayNow(), useUiStore.getState().weekStart);
+      const [from, to] = diaryWeekGridRange(todayNow(), useUiStore.getState().weekStart);
       try {
         const weekMarks = await noteRepo.listDiaryMarks(from, to);
         set({ weekMarks });
       } catch (e) {
         console.warn("notesStore.loadWeekMarks 失敗", e);
+      }
+    },
+    async loadWeekRangeMarks(from, to) {
+      const key = `${from}..${to}`;
+      const gen = weekRangeMarksGen;
+      try {
+        const marks = await noteRepo.listDiaryMarks(from, to);
+        if (gen === weekRangeMarksGen) {
+          set({ weekRangeMarks: { ...get().weekRangeMarks, [key]: marks } });
+        }
+        return marks;
+      } catch (e) {
+        console.warn("notesStore.loadWeekRangeMarks 失敗", e);
+        return {};
+      }
+    },
+    async loadDiaryToc() {
+      if (typeof noteRepo.listDiaryToc !== "function") return;
+      const gen = ++diaryTocGen;
+      try {
+        const diaryToc = await noteRepo.listDiaryToc();
+        if (gen !== diaryTocGen) return;
+        set({ diaryToc });
+      } catch (e) {
+        console.warn("notesStore.loadDiaryToc 失敗", e);
       }
     },
     async diaryDaysOf(month) {

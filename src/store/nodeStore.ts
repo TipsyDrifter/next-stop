@@ -26,11 +26,12 @@ import {
   type TaskHolderRow,
   type TodayRow,
 } from "../data";
-import { TIME_FIXED_ORDER_MSG, manualOrderIds } from "../domain/scheduledTime";
+import { TIME_FIXED_ORDER_MSG, effectiveTime, isTimeOverridden, manualOrderIds } from "../domain/scheduledTime";
 import { dedupeSubtreeRoots } from "../domain/moveTo";
 import type { SlotAnchor } from "../domain/nodeOrder";
 import { liveLinesOf, liveRoutesOf, type ArrivalWrite } from "../domain/depot";
 import { todayKey } from "../lib/date";
+import { consumeEditUndoToken, isEditUndoing, pushEditUndo, runWithoutEditUndo } from "./editUndoStore";
 import { useUiStore } from "./uiStore";
 import { useMoodStore } from "../ui/ambience/moodStore";
 
@@ -98,23 +99,107 @@ export function scheduleSnapshot(n: ScheduleSnapshot): ScheduleSnapshot {
   return { scheduled_on: n.scheduled_on, carried_from: n.carried_from, today_position: n.today_position };
 }
 
-function showBackfillToast(id: string, day: string, before: Pick<NodeRow, "scheduled_on" | "carried_from" | "status">): void {
+let nodeUndoSeq = 0;
+let lastNodeUndoToken: string | null = null;
+
+function allocNodeUndoToken(id: string, suppress: boolean): string | undefined {
+  if (suppress) return undefined;
+  const token = `node:${++nodeUndoSeq}:${id}`;
+  lastNodeUndoToken = token;
+  return token;
+}
+
+/**
+ * 供車票複合流程（如 `done` 車票改蓋「途中下車」印記）寫入單一原子 `Ctrl+Z` 步驟並同步更新 `lastNodeUndoToken`。
+ */
+export function pushNodeCompositeUndo(label: string, id: string, undo: () => Promise<void>): string | undefined {
+  if (isEditUndoing()) return undefined;
+  const token = allocNodeUndoToken(id, false);
+  pushEditUndo({ label, scope: "node", token, undo });
+  return token;
+}
+
+/**
+ * 將外層 UI Toast 的「復原」回呼與緊鄰觸發的 `nodeStore` `Ctrl+Z` 收據綁定：
+ * 1. 點按 Toast「復原」時自動從 `editUndoStore` 移除同一筆收據（防後續 `Ctrl+Z` 二次復原）；
+ * 2. 若使用者已先按過 `Ctrl+Z`，該 `token` 已消費，不會重複執行；
+ * 3. 復原寫回全程包裹於 `runWithoutEditUndo`，不會把「復原動作本身」反向壓上 `Ctrl+Z` 堆疊。
+ */
+export function bindNodeToastUndo(fn: () => void | Promise<unknown>, explicitToken?: string): () => void {
+  const token = explicitToken ?? lastNodeUndoToken ?? undefined;
+  return () => {
+    if (token && !consumeEditUndoToken(token)) return;
+    void runWithoutEditUndo(async () => {
+      await fn();
+    });
+  };
+}
+
+function showBackfillToast(
+  id: string,
+  day: string,
+  before: Pick<NodeRow, "scheduled_on" | "carried_from" | "status">,
+  undoToken?: string,
+): void {
   const [, m, d] = day.split("-").map(Number);
   useUiStore.getState().showToast({
     message: `已補記到 ${m}/${d}`,
     actionLabel: "復原",
-    onAction: () =>
-      void (async () => {
-        const st = useNodeStore.getState();
-        await nodeRepo.setCompleted(id, false, { dateKey: currentDateKey(), dayStartHour: dayStart() });
-        // 取消完成一律寫 todo ⇒ 原本是進行中／途中下車的放回去（評審 #2）
-        await st.updateNode(id, {
-          scheduled_on: before.scheduled_on,
-          carried_from: before.carried_from,
-          ...(before.status !== "todo" ? { status: before.status } : {}),
-        });
-      })(),
+    onAction: bindNodeToastUndo(async () => {
+      const st = useNodeStore.getState();
+      await nodeRepo.setCompleted(id, false, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+      // 取消完成一律寫 todo ⇒ 原本是進行中／途中下車的放回去（評審 #2）
+      await st.updateNode(id, {
+        scheduled_on: before.scheduled_on,
+        carried_from: before.carried_from,
+        ...(before.status !== "todo" ? { status: before.status } : {}),
+      });
+    }, undoToken),
   });
+}
+
+/** v1.47 D-1.47-2：將車票／任務欄位修改 patch 轉為簡短人話（供 Ctrl+Z 復原 Toast 顯示） */
+function describeNodePatchLabel(patch: NodePatch): string {
+  if ("name" in patch) return "修改標題";
+  if ("scheduled_on" in patch || "scheduled_end" in patch || "is_multi_day" in patch) return "修改乘車日";
+  if ("scheduled_time" in patch) return "修改時刻";
+  if ("estimate_min" in patch) return "修改預計時長";
+  if ("due_on" in patch) return "修改締切";
+  if ("priority" in patch) return "修改優先級";
+  if ("status" in patch) return patch.status === "paused" ? "途中下車" : "修改狀態";
+  if ("repeat_rule" in patch) return "修改定期規則";
+  if ("is_placeholder" in patch) return "修改票種";
+  if ("description" in patch) return "修改概要";
+  if ("station_id" in patch) return "修改車站";
+  if ("mood" in patch) return "修改心情";
+  if ("route_id" in patch) return "修改所屬路線";
+  return "修改車票";
+}
+
+/** 檢查 patch 是否真的改動了任一欄位，避免無實質變更時塞進空復原步 */
+function nodePatchHasChange(before: NodeRow, patch: NodePatch): boolean {
+  for (const key of Object.keys(patch) as Array<keyof NodePatch>) {
+    if (patch[key] === undefined) continue;
+    const prevVal = before[key] ?? null;
+    const nextVal = patch[key] ?? null;
+    if (prevVal !== nextVal) return true;
+  }
+  return false;
+}
+
+/** 收集目前樹中指定節點底下的所有未完成子孫（供 cascade 蓋済的 Ctrl+Z 精準復原） */
+function collectOpenDescendants(tree: TreeIndex, id: string): Array<{ id: string; status: NodeRow["status"] }> {
+  const out: Array<{ id: string; status: NodeRow["status"] }> = [];
+  const stack = [...(tree.childrenOf[id] ?? [])];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    const row = tree.byId[cur];
+    if (row && row.status !== "done") {
+      out.push({ id: cur, status: row.status });
+    }
+    stack.push(...(tree.childrenOf[cur] ?? []));
+  }
+  return out;
 }
 
 function currentDateKey(): string {
@@ -574,9 +659,24 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async setRouteTag(ticketId, routeId) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(ticketId, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(ticketId).catch(() => null);
     try {
       await nodeRepo.setRouteTag(ticketId, routeId);
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing() && (before.route_id ?? null) !== (routeId ?? null)) {
+        const prevRouteId = before.route_id ?? null;
+        pushEditUndo({
+          label: "修改所屬路線",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.setRouteTag(ticketId, prevRouteId);
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: message(e) };
@@ -584,9 +684,47 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async reschedule(id, date, opts) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(id).catch(() => null);
     try {
       await nodeRepo.reschedule(id, date, currentDateKey(), opts);
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing()) {
+        const nextEnd = opts && "scheduledEnd" in opts ? (opts.scheduledEnd ?? null) : (date ? before.scheduled_end : null);
+        const nextMulti = opts && "isMultiDay" in opts ? (opts.isMultiDay ? 1 : null) : before.is_multi_day;
+        const changed =
+          (before.scheduled_on ?? null) !== (date ?? null) ||
+          (before.scheduled_end ?? null) !== (nextEnd ?? null) ||
+          (before.is_multi_day ?? null) !== (nextMulti ?? null);
+        if (changed) {
+          const snap = {
+            scheduled_on: before.scheduled_on,
+            scheduled_end: before.scheduled_end,
+            is_multi_day: before.is_multi_day,
+            carried_from: before.carried_from,
+            today_position: before.today_position,
+          };
+          pushEditUndo({
+            label: "修改乘車日",
+            scope: "node",
+            token: undoToken,
+            undo: async () => {
+              await nodeRepo.reschedule(id, snap.scheduled_on, currentDateKey(), {
+                dayStartHour: dayStart(),
+                scheduledEnd: snap.scheduled_end,
+                isMultiDay: snap.is_multi_day,
+              });
+              await nodeRepo.update(
+                id,
+                { carried_from: snap.carried_from, today_position: snap.today_position },
+                { dateKey: currentDateKey(), dayStartHour: dayStart() },
+              );
+              await useNodeStore.getState().refresh();
+            },
+          });
+        }
+      }
     } catch (e) {
       set({ error: message(e) });
     }
@@ -594,9 +732,39 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
 
   async pullRangeTicketToToday(id, todayKeyArg) {
     const key = todayKeyArg ?? currentDateKey();
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(id).catch(() => null);
     try {
       await nodeRepo.reschedule(id, key, key, { scheduledEnd: null, isMultiDay: false });
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing()) {
+        const snap = {
+          scheduled_on: before.scheduled_on,
+          scheduled_end: before.scheduled_end,
+          is_multi_day: before.is_multi_day,
+          carried_from: before.carried_from,
+          today_position: before.today_position,
+        };
+        pushEditUndo({
+          label: "修改乘車日",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.reschedule(id, snap.scheduled_on, currentDateKey(), {
+              dayStartHour: dayStart(),
+              scheduledEnd: snap.scheduled_end,
+              isMultiDay: snap.is_multi_day,
+            });
+            await nodeRepo.update(
+              id,
+              { carried_from: snap.carried_from, today_position: snap.today_position },
+              { dateKey: currentDateKey(), dayStartHour: dayStart() },
+            );
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       const reason = message(e);
@@ -656,13 +824,18 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
     // 側板日期 chip／T／Shift+T／推遲 popover 走哪條路進來都一樣。
     // repeat_rule 同理改道 setRepeatRule（身分驗證＋掛規則後立刻算目前班次日只留一份，M3 ④）。
     const { scheduled_on, scheduled_end, is_multi_day, repeat_rule, ...rest } = patch;
-    if ("scheduled_on" in patch || "scheduled_end" in patch || "is_multi_day" in patch) {
+    const hasScheduleChange = "scheduled_on" in patch || "scheduled_end" in patch || "is_multi_day" in patch;
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const needBefore = !suppressUndo || (hasScheduleChange && (opts?.backfill || !("scheduled_on" in patch) || !("scheduled_end" in patch)));
+    const before = needBefore ? await nodeRepo.getNode(id).catch(() => null) : null;
+    let backfilled = false;
+
+    if (hasScheduleChange) {
       // 定期券在這裡會被 repository throw 掉（D-④-3）。那不是「壞掉」而是一句指路：
       // 走 toast＋ActionResult，不寫 error 欄位（紅字橫幅是常駐的，要等下一次成功 refresh 才清）。
       try {
         // 磨光⑦（D-主-67）：日期欄親手選了今天以前 ⇒ 補記（repository 判條件、同一個交易裡済在那一天）
-        const needBefore = opts?.backfill || !("scheduled_on" in patch) || !("scheduled_end" in patch);
-        const before = needBefore ? await nodeRepo.getNode(id) : null;
         const targetStart = "scheduled_on" in patch ? (scheduled_on ?? null) : (before?.scheduled_on ?? null);
         const targetEnd = "scheduled_end" in patch
           ? (scheduled_end ?? null)
@@ -674,7 +847,8 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
           scheduledEnd: targetEnd,
           isMultiDay: targetMultiDay,
         });
-        if (r.backfilled && before && scheduled_on) showBackfillToast(id, scheduled_on, before);
+        backfilled = r.backfilled;
+        if (r.backfilled && before && scheduled_on) showBackfillToast(id, scheduled_on, before, undoToken);
       } catch (e) {
         const reason = message(e);
         useUiStore.getState().showToast({ message: reason }, 4000);
@@ -693,6 +867,53 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
         await nodeRepo.update(id, rest, { dateKey: currentDateKey(), dayStartHour: dayStart() });
       }
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing() && nodePatchHasChange(before, patch)) {
+        const prevRest: NodePatch = {};
+        for (const k of Object.keys(rest) as Array<keyof typeof rest>) {
+          if (rest[k] !== undefined) {
+            (prevRest as Record<string, unknown>)[k] = before[k];
+          }
+        }
+        if (hasScheduleChange) {
+          prevRest.carried_from = before.carried_from;
+          prevRest.today_position = before.today_position;
+          if (backfilled && before.status !== "todo") {
+            prevRest.status = before.status;
+          }
+        }
+        const hadRepeat = "repeat_rule" in patch;
+        const prevRepeat = before.repeat_rule;
+        const prevSched = {
+          scheduled_on: before.scheduled_on,
+          scheduled_end: before.scheduled_end,
+          is_multi_day: before.is_multi_day,
+        };
+        const wasBackfilled = backfilled;
+        pushEditUndo({
+          label: describeNodePatchLabel(patch),
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            if (wasBackfilled) {
+              await nodeRepo.setCompleted(id, false, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+            }
+            if (hasScheduleChange) {
+              await nodeRepo.reschedule(id, prevSched.scheduled_on, currentDateKey(), {
+                dayStartHour: dayStart(),
+                scheduledEnd: prevSched.scheduled_end,
+                isMultiDay: prevSched.is_multi_day,
+              });
+            }
+            if (hadRepeat) {
+              await nodeRepo.setRepeatRule(id, parseRule(prevRepeat), currentDateKey(), dayStart());
+            }
+            if (Object.keys(prevRest).length) {
+              await nodeRepo.update(id, prevRest, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+            }
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       const reason = message(e);
@@ -864,11 +1085,37 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   async setCompleted(id, done, cascade) {
     if (settling.has(id)) return;
     settling.add(id);
+    const before = isEditUndoing() ? null : await nodeRepo.getNode(id).catch(() => null);
+    const prevOpenKids = cascade && done && !isEditUndoing() ? collectOpenDescendants(get().tree, id) : [];
     try {
       // dateKey／dayStartHour 帶進去：定期券的済蓋在「今天這一班」上，日界線要與畫面同一把尺
       await nodeRepo.setCompleted(id, done, { cascade, dateKey: currentDateKey(), dayStartHour: dayStart() });
       await get().refresh();
       if (done) useMoodStore.getState().notifyStamped();
+      if (before && !isEditUndoing()) {
+        const isRepeating = Boolean(parseRule(before.repeat_rule));
+        const prevStatus = before.status;
+        pushEditUndo({
+          label: done ? "蓋済" : "取消済",
+          scope: "node",
+          undo: async () => {
+            await nodeRepo.setCompleted(id, !done, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+            if (done && !isRepeating && prevStatus !== "todo" && prevStatus !== "done") {
+              await nodeRepo.update(id, { status: prevStatus }, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+            }
+            for (const kid of prevOpenKids) {
+              await nodeRepo.setCompleted(kid.id, false, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+              if (kid.status !== "todo") {
+                await nodeRepo.update(kid.id, { status: kid.status }, { dateKey: currentDateKey(), dayStartHour: dayStart() });
+              }
+            }
+            if (done && useUiStore.getState().completeCardFor === id) {
+              useUiStore.getState().setCompleteCardFor(null);
+            }
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
     } catch (e) {
       set({ error: message(e) });
     } finally {
@@ -877,9 +1124,24 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async setRepeatRule(id, rule) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(id).catch(() => null);
     try {
       await nodeRepo.setRepeatRule(id, rule, currentDateKey(), dayStart());
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing()) {
+        const prevRule = parseRule(before.repeat_rule);
+        pushEditUndo({
+          label: "修改定期規則",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.setRepeatRule(id, prevRule, currentDateKey(), dayStart());
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: message(e) };
@@ -903,10 +1165,23 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   async skipOccurrence(id, skip, dueOn) {
     // 同 setCompleted：上一筆還在寫＝不理（不算失敗、不吐字）
     if (settling.has(id)) return { ok: true };
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
     settling.add(id);
     try {
       await nodeRepo.skipOccurrence(id, skip, currentDateKey(), dayStart(), dueOn);
       await get().refresh();
+      if (!suppressUndo && !isEditUndoing()) {
+        pushEditUndo({
+          label: skip ? "本班運休" : "取消運休",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.skipOccurrence(id, !skip, currentDateKey(), dayStart(), dueOn);
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: message(e) };
@@ -916,9 +1191,26 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async setRunTime(id, dueOn, time) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(id).catch(() => null);
     try {
       await nodeRepo.setRunTime(id, dueOn, time, dayStart());
       await get().refresh();
+      if (before && !suppressUndo && !isEditUndoing()) {
+        const wasOverridden = isTimeOverridden(before, dueOn);
+        const prevTime = wasOverridden ? effectiveTime(before, dueOn) : null;
+        pushEditUndo({
+          label: "修改本班時刻",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            if (wasOverridden) await nodeRepo.setRunTime(id, dueOn, prevTime, dayStart());
+            else await nodeRepo.clearRunTime(id, dueOn);
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       const reason = message(e);
@@ -928,9 +1220,25 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async clearRunTime(id, dueOn) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(id, suppressUndo);
+    const before = suppressUndo ? null : await nodeRepo.getNode(id).catch(() => null);
+    const wasOverridden = before ? isTimeOverridden(before, dueOn) : false;
+    const prevTime = before && wasOverridden ? effectiveTime(before, dueOn) : null;
     try {
       await nodeRepo.clearRunTime(id, dueOn);
       await get().refresh();
+      if (wasOverridden && !suppressUndo && !isEditUndoing()) {
+        pushEditUndo({
+          label: "改回每班時刻",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.setRunTime(id, dueOn, prevTime, dayStart());
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       const reason = message(e);
@@ -940,9 +1248,24 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   },
 
   async setRunCustomTitle(nodeId, dueOn, customTitle) {
+    const suppressUndo = isEditUndoing();
+    const undoToken = allocNodeUndoToken(nodeId, suppressUndo);
+    const prevTitle = get().runOverrides.find((r) => r.node_id === nodeId && r.due_on === dueOn)?.custom_title ?? null;
     try {
       await nodeRepo.setRunCustomTitle(nodeId, dueOn, customTitle);
       await get().refresh();
+      const nextNorm = customTitle?.trim() || null;
+      if (!suppressUndo && !isEditUndoing() && (prevTitle ?? null) !== nextNorm) {
+        pushEditUndo({
+          label: "修改本班內容",
+          scope: "node",
+          token: undoToken,
+          undo: async () => {
+            await nodeRepo.setRunCustomTitle(nodeId, dueOn, prevTitle);
+            await useNodeStore.getState().refresh();
+          },
+        });
+      }
       return { ok: true };
     } catch (e) {
       const reason = message(e);

@@ -637,3 +637,32 @@ export function formatScheduleSummary(input: {
   }
   return { hasValue: false, text: "＋ 排時段／預估長度" };
 }
+
+export interface ParentProgressView {
+  carsWord: "車票" | "子項";
+  doneCount: number;
+  total: number;
+  percent: number;
+}
+
+/**
+ * D-1.47-3（2A-3）：有子項的列車／車廂才顯示自動彙總的子項完成度（`d/t · X%`）；
+ * 無子項任務（`total <= 0`）與非容器節點一律回 `null`（不顯示手動 0–100% 進度輸入）。
+ */
+export function parentProgressViewOf(
+  kind: NodeKind,
+  total: number,
+  doneCount: number,
+  allDirectTickets: boolean,
+): ParentProgressView | null {
+  if (!canHaveChildren(kind) || (kind !== "train" && kind !== "car") || total <= 0) {
+    return null;
+  }
+  const clampedDone = Math.max(0, Math.min(total, doneCount));
+  return {
+    carsWord: allDirectTickets ? "車票" : "子項",
+    doneCount: clampedDone,
+    total,
+    percent: Math.round((clampedDone / total) * 100),
+  };
+}

@@ -9,9 +9,20 @@
  *   點一列＝把 `#q` 換成 `#名稱 `、游標放到空白後；「收起」＝這一個 # 不再自己跳出來。
  * 所有按鈕在 mousedown 時 preventDefault：不搶打字框的焦點（搶了＝失焦＝離開編輯，工具列跟著消失）。
  */
-import { useEffect, useMemo, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import {
+  applyMentionPick,
+  buildMentionSuggestions,
+  insertAtTriggerAtSelection,
+  mentionAtCaret,
+  type MentionCaretHit,
+} from "../../../domain/inlineMentions";
+import { todayKey } from "../../../lib/date";
+import { useNodeStore } from "../../../store/nodeStore";
 import { useTagStore } from "../../../store/tagStore";
+import { useUiStore } from "../../../store/uiStore";
 import { IconCamera } from "../../common/attachments/AttachmentCountBadge";
+import { RouteRoundel } from "../../common/RouteRoundel";
 import type { NoteSnippetKind } from "../editor";
 import { IconPlus } from "./mobileDiaryBits";
 import { IconXs, TagGlyph, TagName, keepFocus, replaceAtCaret, useCaretTag } from "./mobileTagBits";
@@ -75,6 +86,185 @@ export function MobileTagSuggest({ q, onPick, onDismiss }: MobileTagSuggestProps
   );
 }
 
+/* ═══ 游標處的 `@路線`／`@日期` 即時建議清單（v1.49 · D-1.47-9） ═══ */
+
+function useCaretMention(
+  taRef: MutableRefObject<HTMLTextAreaElement | null>,
+  value: string,
+  enabled: boolean,
+): {
+  at: MentionCaretHit | null;
+  dismiss: () => void;
+  reopenNow: () => void;
+} {
+  const [at, setAt] = useState<MentionCaretHit | null>(null);
+  const composing = useRef(false);
+  const dismissedAt = useRef<number | null>(null);
+
+  const compute = useCallback(() => {
+    const ta = taRef.current;
+    if (!enabled || !ta || composing.current || document.activeElement !== ta) {
+      if (!ta || document.activeElement !== ta) setAt(null);
+      return;
+    }
+    const s = ta.selectionStart;
+    if (s !== ta.selectionEnd) {
+      setAt(null);
+      return;
+    }
+    const hit = mentionAtCaret(ta.value, s);
+    if (!hit) {
+      dismissedAt.current = null;
+      setAt(null);
+      return;
+    }
+    if (dismissedAt.current === hit.start) {
+      setAt(null);
+      return;
+    }
+    setAt((cur) =>
+      cur && cur.start === hit.start && cur.end === hit.end && cur.rawQuery === hit.rawQuery
+        ? cur
+        : hit,
+    );
+  }, [enabled, taRef]);
+
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!enabled || !ta) {
+      setAt(null);
+      return;
+    }
+    const onCompStart = () => {
+      composing.current = true;
+    };
+    const onCompEnd = () => {
+      composing.current = false;
+      window.setTimeout(compute, 0);
+    };
+    const onSel = () => {
+      if (document.activeElement === ta) compute();
+    };
+    const onBlur = () => setAt(null);
+    ta.addEventListener("input", compute);
+    ta.addEventListener("click", compute);
+    ta.addEventListener("keyup", compute);
+    ta.addEventListener("focus", compute);
+    ta.addEventListener("blur", onBlur);
+    ta.addEventListener("compositionstart", onCompStart);
+    ta.addEventListener("compositionend", onCompEnd);
+    document.addEventListener("selectionchange", onSel);
+    compute();
+    return () => {
+      ta.removeEventListener("input", compute);
+      ta.removeEventListener("click", compute);
+      ta.removeEventListener("keyup", compute);
+      ta.removeEventListener("focus", compute);
+      ta.removeEventListener("blur", onBlur);
+      ta.removeEventListener("compositionstart", onCompStart);
+      ta.removeEventListener("compositionend", onCompEnd);
+      document.removeEventListener("selectionchange", onSel);
+    };
+  }, [compute, enabled, taRef]);
+
+  // 程式化插入 `@` 更新受控 value 後，於下一拍（游標還原完成後）立即重算展開建議列
+  useEffect(() => {
+    if (!enabled) return;
+    compute();
+  }, [compute, enabled, value]);
+
+  return {
+    at,
+    dismiss: () => {
+      if (at) dismissedAt.current = at.start;
+      setAt(null);
+    },
+    reopenNow: () => {
+      dismissedAt.current = null;
+      compute();
+    },
+  };
+}
+
+export interface MobileMentionSuggestProps {
+  query: string;
+  onPick: (insertToken: string) => void;
+  onDismiss: () => void;
+}
+
+export function MobileMentionSuggest({ query, onPick, onDismiss }: MobileMentionSuggestProps) {
+  const liveRoutes = useNodeStore((s) => s.liveRoutes);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const today = useMemo(() => todayKey(dayStartHour), [dayStartHour]);
+  const res = useMemo(
+    () =>
+      buildMentionSuggestions({
+        query,
+        today,
+        liveRoutes,
+        maxRoutes: 14,
+      }),
+    [liveRoutes, query, today],
+  );
+  const empty = res.items.length === 0;
+
+  return (
+    <div className="ns-notes-msug ns-notes-mmentionsug" role="listbox" aria-label="路線與日期標註建議">
+      {res.items.map((it, idx) => {
+        const prev = idx > 0 ? res.items[idx - 1] : null;
+        const cut = it.kind === "route" && prev?.kind === "date";
+        return (
+          <button
+            key={it.key}
+            type="button"
+            role="option"
+            aria-selected={false}
+            className={
+              "ns-notes-msugrow" +
+              (it.kind === "date" ? " is-date" : " is-route") +
+              (cut ? " is-cut" : "")
+            }
+            onMouseDown={keepFocus}
+            onClick={() => onPick(it.insertToken)}
+          >
+            {it.kind === "date" ? (
+              <>
+                <span className="ns-notes-mdateico" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+                    <rect x="2.3" y="3.2" width="11.4" height="10.3" rx="1.4" />
+                    <path d="M2.3 6.4h11.4M5.3 1.8v2.6M10.7 1.8v2.6" strokeLinecap="round" />
+                  </svg>
+                </span>
+                <span className="nm">{it.displayLabel}</span>
+                <span className="n">{it.insertToken}</span>
+              </>
+            ) : (
+              <>
+                <RouteRoundel route={it.route} size={16} className="ns-notes-mroundel xs" />
+                <span className="nm">{it.route.name}</span>
+                <span className="n">{it.route.code || it.insertToken}</span>
+              </>
+            )}
+          </button>
+        );
+      })}
+      {empty && (
+        <p className="ns-notes-msughint">找不到符合的路線或日期（可輸入今天、12/12 或路線名）</p>
+      )}
+      <button
+        type="button"
+        className="ns-notes-msugclose"
+        onMouseDown={keepFocus}
+        onClick={onDismiss}
+        aria-label="收起標註建議"
+      >
+        <IconXs size={10} />
+        收起
+      </button>
+    </div>
+  );
+}
+
 /* ═══ 工具列 ═══ */
 
 export interface MobileTagToolbarProps {
@@ -117,11 +307,34 @@ export function MobileTagToolbar({
 }: MobileTagToolbarProps) {
   const openPicker = useTagStore((s) => s.openPicker);
   const { at, dismiss } = useCaretTag(taRef, true);
+  const {
+    at: mentionAt,
+    dismiss: dismissMention,
+    reopenNow: reopenMentionNow,
+  } = useCaretMention(taRef, value, true);
 
   const openInsert = () => {
     const ta = taRef.current;
     const caret = ta && document.activeElement === ta ? ta.selectionStart : null;
     openPicker({ mode: "insert", entityType: null, entityId: null, name: "", onInsert: (names) => onInsertTags(names, caret) });
+  };
+
+  const triggerMention = () => {
+    const ta = taRef.current;
+    const cur = ta ? ta.value : value;
+    const s = ta && document.activeElement === ta ? ta.selectionStart : cur.length;
+    const e = ta && document.activeElement === ta ? ta.selectionEnd : s;
+    const res = insertAtTriggerAtSelection(cur, s, e);
+    if (res.text === cur) {
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(res.caret, res.caret);
+      }
+      reopenMentionNow();
+      return;
+    }
+    reopenMentionNow();
+    onReplace({ text: res.text, caret: res.caret });
   };
 
   const triggerHeading = () => {
@@ -133,13 +346,19 @@ export function MobileTagToolbar({
 
   return (
     <div className="ns-notes-mtagbar">
-      {at && (
+      {mentionAt ? (
+        <MobileMentionSuggest
+          query={mentionAt.query}
+          onPick={(token) => onReplace(applyMentionPick(value, mentionAt.start, mentionAt.end, token))}
+          onDismiss={dismissMention}
+        />
+      ) : at ? (
         <MobileTagSuggest
           q={at.q}
           onPick={(name) => onReplace(replaceAtCaret(value, at.start, at.caret, name))}
           onDismiss={dismiss}
         />
-      )}
+      ) : null}
       <div className="ns-notes-mtagbar-in" role="toolbar" aria-label="編輯工具列">
         <div className="ns-notes-mtagbar-tools">
           <button
@@ -151,6 +370,17 @@ export function MobileTagToolbar({
           >
             <span className="g" aria-hidden="true">#</span>
             <span>荷札</span>
+          </button>
+
+          <button
+            type="button"
+            className="ns-notes-mtoolbtn is-at"
+            onMouseDown={keepFocus}
+            onClick={triggerMention}
+            aria-label="標註路線或日期"
+          >
+            <span className="g" aria-hidden="true">@</span>
+            <span>標註</span>
           </button>
 
           {onInsertSnippet && (

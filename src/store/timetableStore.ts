@@ -61,7 +61,8 @@ import {
   type LinkInfo,
 } from "../domain/timetableLink";
 import { PLAN_TEXT } from "../domain/timetableSchedule";
-import { parseRoutineItems, weekdaysSummary } from "../domain/timetableRoutine";
+import { parseRoutineItems, weekdaysSummary, type TimePlanRow } from "../domain/timetableRoutine";
+import { resolveBlockSchedule } from "../domain/timetableScheduledEnd";
 import { paintCoverOf, paintKindOf, paintUndoable } from "../domain/timetableGrid";
 import type { FillPiece } from "../domain/timetableFillCont";
 import { TT_TAG_BLOCK, TT_TAG_BLOCK_OFF } from "../domain/timetableTags";
@@ -86,6 +87,7 @@ import {
   isoOf,
   latestGap,
   msOf,
+  nextActionAfterLongRun,
   blockRunMarker,
   segmentsOfDay,
   sheetBlockIdOf,
@@ -1004,9 +1006,14 @@ let taskDepartBusy = false;
 /** ③ 評審 #1：`openSheet` 非同步帶 `sheetBlock` 的序號——後來的 openSheet 蓋掉前一個還沒讀完的 */
 let sheetSeq = 0;
 
-/** ②：節點列 → linkInfo 的一格（路線那格 routeId＝自己、code 取 node.code） */
-function linkInfoOf(n: NodeRow): LinkInfo {
+/** ②：節點列 → linkInfo 的一格（路線那格 routeId＝自己、code 取 node.code；2B-1 帶排程欄位與額外場次供表定到站制計算） */
+function linkInfoOf(n: NodeRow, plans: readonly TimePlanRow[] = []): LinkInfo {
   const isRoute = n.kind === "route";
+  const planSlots = isRoute
+    ? undefined
+    : plans
+        .filter((p) => p.deleted_at === null && p.start_hm !== "" && p.end_hm !== "")
+        .map((p) => ({ day: p.day, startHm: p.start_hm, endHm: p.end_hm }));
   return {
     id: n.id,
     kind: n.kind,
@@ -1017,6 +1024,13 @@ function linkInfoOf(n: NodeRow): LinkInfo {
     code: isRoute ? n.code : null,
     deleted: n.deleted_at !== null,
     missing: false,
+    scheduledOn: isRoute ? null : n.scheduled_on,
+    scheduledEnd: isRoute ? null : n.scheduled_end,
+    isMultiDay: isRoute ? false : n.is_multi_day === 1,
+    scheduledTime: isRoute ? null : n.scheduled_time,
+    timeOverrides: isRoute ? null : n.time_overrides,
+    repeatRule: isRoute ? null : n.repeat_rule,
+    ...(planSlots && planSlots.length > 0 ? { planSlots } : {}),
   };
 }
 
@@ -1027,13 +1041,21 @@ function missingInfo(id: string): LinkInfo {
 /**
  * ② 契約 §3.7-1：逐一 `nodeRepo.getNode`（含已刪除）。**照抄這一行的寫法**——不可寫成 `ids.map(nodeRepo.getNode)`
  * （方法拆離物件後 this 是 undefined，mock 會每格都丟錯）。回 null 或讀失敗 ⇒ 那格 missing，不讓整個 refresh 失敗。
+ * 2B-1（D-1.47-5）：同步讀取非路線存活節點的 `time_plans` 場次，供表定到站制判斷。
  */
 async function loadLinkInfo(ids: readonly string[]): Promise<Record<string, LinkInfo>> {
   const nodes = await Promise.all(ids.map((id) => nodeRepo.getNode(id).catch(() => null)));
+  const planLists = await Promise.all(
+    nodes.map((n) =>
+      n && n.deleted_at === null && n.kind !== "route"
+        ? timetableRepo.listPlansByNode(n.id).catch(() => [] as TimePlanRow[])
+        : Promise.resolve([] as TimePlanRow[]),
+    ),
+  );
   const out: Record<string, LinkInfo> = {};
   ids.forEach((id, i) => {
     const n = nodes[i];
-    out[id] = n ? linkInfoOf(n) : missingInfo(id);
+    out[id] = n ? linkInfoOf(n, planLists[i]) : missingInfo(id);
   });
   return out;
 }
@@ -1847,6 +1869,7 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
     async resolveLongRun(blockId, end, choice, categoryId2) {
       const sheet = get().sheet;
       const then = sheet?.kind === "longRun" && sheet.blockId === blockId ? sheet.then : null;
+      const nextThen = nextActionAfterLongRun(choice, then);
       const st = get();
       const block = findBlockIn(blockId, st.running, [st.dayBlocks, st.todayBlocks, st.weekBlocks]) ?? (st.sheetBlock?.id === blockId ? st.sheetBlock : null);
       if (choice === "cat" && !categoryId2) {
@@ -1861,7 +1884,7 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
           // 己（D-時-172）：確認才記（試點、略過不算）
           void settingsRepo.set(KEY_LONG_RUN_AFTER, choice).catch(() => undefined);
           const runUndo =
-            then === null && undo
+            nextThen === null && undo
               ? () => {
                   void (async () => {
                     try {
@@ -1884,10 +1907,10 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
               { message: TT_TEXT.longRunCat(catName(categoryId2), end), ...(runUndo ? { actionLabel: TT_TEXT.undo, onAction: runUndo } : {}) },
               6000,
             );
-          } else if (choice === "keep" && block && then === null) {
+          } else if (choice === "keep" && block && nextThen === null) {
             toast(`已照實記錄・${catName(block.category_id)}`);
           }
-          continueAfterLongRun(then);
+          if (nextThen !== null) continueAfterLongRun(nextThen);
         },
       );
     },
@@ -2209,6 +2232,10 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
           toast(TT_TEXT.TASK_MISSING);
           return;
         }
+        if (node.route_id) {
+          const route = await nodeRepo.getNode(node.route_id).catch(() => null);
+          if (route && route.arrived_on !== null) return;
+        }
         if (get().running?.node_id === nodeId) {
           toast(TT_TEXT.ALREADY_RUNNING_TASK(node.name));
           return;
@@ -2374,21 +2401,26 @@ export function blockMarker(
   globalMaxMin: number,
   now: number,
   links: Record<string, LinkInfo>,
+  dayStartHour: number = useUiStore.getState().dayStartHour,
 ): RunMarker {
+  const sched = resolveBlockSchedule(block, links, dayStartHour);
+  const taskEst = sched ? sched.durationMin : taskEstimateOf(block, links);
   return blockRunMarker(
     toSpan(block),
     block.ended_at !== null,
     block.estimate_min,
     catById[block.category_id] ?? null,
     globalMaxMin,
-    taskEstimateOf(block, links),
+    taskEst,
     now,
+    sched?.scheduledEndMs ?? null,
   );
 }
 
 /**
  * 乙丙席共用：某塊是不是「長時間運行・待確認」（①b：門檻改成 預估 → 分類預設長度 → 全域上限）。
  * ②：門檻多一層任務的預計時間（預估之後、分類之前）⇒ 第五參數 `links`（store 的 linkInfo）必填。
+ * 2B-1（D-1.47-5）：運行中且無單班預估、連結排有明確時段之車票時，pending 門檻獨立順延至 `max(scheduledEndMs, start + estimateMin)`。
  */
 export function blockIsLongRun(
   block: TimeBlockRow,
@@ -2396,12 +2428,14 @@ export function blockIsLongRun(
   globalMaxMin: number,
   now: number,
   links: Record<string, LinkInfo>,
+  dayStartHour: number = useUiStore.getState().dayStartHour,
 ): boolean {
-  return isLongRun(
-    toSpan(block),
-    blockThresholdOf(block.ended_at !== null, block.estimate_min, catById[block.category_id] ?? null, globalMaxMin, liveTaskEstimate(block, links))?.min ?? null,
-    now,
-  );
+  const ended = block.ended_at !== null;
+  const sched = ended ? null : resolveBlockSchedule(block, links, dayStartHour);
+  const taskEst = ended ? null : (sched ? sched.durationMin : liveTaskEstimate(block, links));
+  const th = blockThresholdOf(ended, block.estimate_min, catById[block.category_id] ?? null, globalMaxMin, taskEst);
+  const effSchedEnd = !ended && th?.source === "task" ? (sched?.scheduledEndMs ?? null) : null;
+  return isLongRun(toSpan(block), th?.min ?? null, now, effSchedEnd);
 }
 
 /** 乙丙席共用：昨天的 dayKey（「昨日 ›」一鍵） */

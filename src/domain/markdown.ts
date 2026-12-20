@@ -16,6 +16,12 @@
  *   - 內嵌相片：`![alt](ns-att://<id>)`（嚴格白名單 `ns-att://[A-Za-z0-9_-]+`，不開放外部 `http://` 圖片自動載入）
  *   - 連結只放行 http／https（`isSafeHref`），其他 scheme 與相對路徑一律當純文字
  */
+import {
+  isPreEmphasisMentionBoundary,
+  splitPlainTextMentions,
+  type AtMentionNode,
+  type DateMentionNode,
+} from "./inlineMentions.ts";
 import type { InlineSegment } from "./tags";
 
 /* ═══ 型別 ═══ */
@@ -24,6 +30,8 @@ export type MdTableAlign = "left" | "center" | "right" | null;
 
 export type MdInline =
   | InlineSegment // text／tag／code／url（③ 既有）
+  | DateMentionNode // @YYYY-MM-DD（v1.49 D-1.47-9）
+  | AtMentionNode // @路線名 或 @"含空白路線名"（v1.49 D-1.47-9）
   | { kind: "strong"; children: MdInline[] }
   | { kind: "em"; children: MdInline[] }
   | { kind: "link"; text: string; href: string } // [text](href)；href 經 isSafeHref 否則整段退成 text
@@ -110,37 +118,49 @@ export function urlSegHref(text: string): string | null {
 /* ═══ 行內（parseInline：跨段合併連結 ＋ 內嵌相片 ns-att://） ═══ */
 
 /** **x** → strong、*x* → em；x 首尾不是空白；`***x***`＝strong 含 em；不配對的星號原樣；strong 裡可含 em、不再深 */
-function emph(text: string, allowStrong: boolean): MdInline[] {
+function emph(text: string, allowStrong: boolean, leadingChar = ""): MdInline[] {
   const out: MdInline[] = [];
   let buf = "";
+  let bufLead = leadingChar;
   const flush = (): void => {
     if (buf) {
-      out.push({ kind: "text", text: buf });
+      for (const seg of splitPlainTextMentions(buf, bufLead)) {
+        out.push(seg);
+      }
       buf = "";
     }
   };
   let i = 0;
   while (i < text.length) {
     const rest = text.slice(i);
+    const curLead = i === 0 ? leadingChar : text.charAt(i - 1);
+    const innerLead = isPreEmphasisMentionBoundary(curLead) ? "" : curLead;
     let m: RegExpExecArray | null;
     if (allowStrong && (m = /^\*\*\*(?=\S)([^*]*?\S)\*\*\*/.exec(rest))) {
       flush();
-      out.push({ kind: "strong", children: [{ kind: "em", children: [{ kind: "text", text: m[1] }] }] });
+      out.push({
+        kind: "strong",
+        children: [{ kind: "em", children: splitPlainTextMentions(m[1], innerLead) }],
+      });
       i += m[0].length;
+      bufLead = "*";
       continue;
     }
     if (allowStrong && (m = /^\*\*(?=\S)([\s\S]*?\S)\*\*/.exec(rest)) && m[1].indexOf("**") < 0) {
       flush();
-      out.push({ kind: "strong", children: emph(m[1], false) });
+      out.push({ kind: "strong", children: emph(m[1], false, innerLead) });
       i += m[0].length;
+      bufLead = "*";
       continue;
     }
     if ((m = /^\*(?=[^\s*])([^*]*?[^\s*])\*(?!\*)/.exec(rest)) || (m = /^\*([^\s*])\*(?!\*)/.exec(rest))) {
       flush();
-      out.push({ kind: "em", children: [{ kind: "text", text: m[1] }] });
+      out.push({ kind: "em", children: splitPlainTextMentions(m[1], innerLead) });
       i += m[0].length;
+      bufLead = "*";
       continue;
     }
+    if (!buf) bufLead = curLead;
     buf += text.charAt(i);
     i++;
   }
@@ -154,7 +174,7 @@ const LINK_HEAD = /(?<!!)\[([^\[\]\n]+)\]\($/;
  * text 段裡的內嵌相片 `![alt](ns-att://<id>)` 與完整連結 `[字](網址)`。
  * 注意：外部圖片 `![alt](https://...)` 刻意不當成圖片載入（也不誤轉為缺 `!` 的連結），原樣保留為純文字以守住離線與隱私邊界。
  */
-function textWithLinksAndAttachments(text: string): MdInline[] {
+function textWithLinksAndAttachments(text: string, leadingChar = ""): MdInline[] {
   let out: MdInline[] = [];
   const re = /(!?)\[([^\[\]\n]*)\]\(([^)\s]+)\)/g;
   let pos = 0;
@@ -166,17 +186,17 @@ function textWithLinksAndAttachments(text: string): MdInline[] {
     if (bang) {
       const attId = parseNoteAttachmentUri(target);
       if (!attId) continue; // 非 ns-att:// 圖片一律原樣保留文字
-      if (m.index > pos) out = out.concat(emph(text.slice(pos, m.index), true));
+      if (m.index > pos) out = out.concat(emph(text.slice(pos, m.index), true, pos === 0 ? leadingChar : ")"));
       out.push({ kind: "attachment", type: "attachment", attId, alt: label });
       pos = m.index + m[0].length;
       continue;
     }
     if (!label || !isSafeHref(target)) continue;
-    if (m.index > pos) out = out.concat(emph(text.slice(pos, m.index), true));
+    if (m.index > pos) out = out.concat(emph(text.slice(pos, m.index), true, pos === 0 ? leadingChar : ")"));
     out.push({ kind: "link", text: label, href: target });
     pos = m.index + m[0].length;
   }
-  if (pos < text.length) out = out.concat(emph(text.slice(pos), true));
+  if (pos < text.length) out = out.concat(emph(text.slice(pos), true, pos === 0 ? leadingChar : ")"));
   return out;
 }
 
@@ -186,12 +206,13 @@ function inlineSegmentRaw(seg: InlineSegment): string {
 }
 
 /**
- * 只對 `text` 段做 `![alt](ns-att://id)`／`[文字](網址)`／`**粗**`／`*斜*`；`tag`／`code`／`url` 段原樣穿過。
+ * 只對 `text` 段做 `![alt](ns-att://id)`／`[文字](網址)`／`**粗**`／`*斜*`／`@日期`／`@路線`；`tag`／`code`／`url` 段原樣穿過。
  * P1：`inlineSegments` 先把網址切成 `url` 段，所以連結要跨段合併（排除前導 `!` 的外部圖片語法）。
  */
-export function parseInline(input: readonly InlineSegment[]): MdInline[] {
+export function parseInline(input: readonly InlineSegment[], leadingChar = ""): MdInline[] {
   const segs: InlineSegment[] = input.slice();
   let out: MdInline[] = [];
+  let prevChar = leadingChar;
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
 
@@ -221,8 +242,9 @@ export function parseInline(input: readonly InlineSegment[]): MdInline[] {
           j++;
         }
         if (matchedAtt) {
-          if (bangAt > 0) out = out.concat(textWithLinksAndAttachments(s.text.slice(0, bangAt)));
+          if (bangAt > 0) out = out.concat(textWithLinksAndAttachments(s.text.slice(0, bangAt), prevChar));
           out.push({ kind: "attachment", type: "attachment", attId: matchedAtt.attId, alt: altBuf });
+          prevChar = ")";
           if (matchedAtt.restText) {
             segs[matchedAtt.endIdx] = { kind: "text", text: matchedAtt.restText };
             i = matchedAtt.endIdx - 1;
@@ -251,8 +273,9 @@ export function parseInline(input: readonly InlineSegment[]): MdInline[] {
       const safe = href ? urlSegHref(href) : null;
       if (safe) {
         const hm = LINK_HEAD.exec(s.text) as RegExpExecArray;
-        out = out.concat(textWithLinksAndAttachments(s.text.slice(0, hm.index)));
+        out = out.concat(textWithLinksAndAttachments(s.text.slice(0, hm.index), prevChar));
         out.push({ kind: "link", text: hm[1], href: safe });
+        prevChar = ")";
         if (after !== null) {
           if (after) segs.splice(i + 2, 0, { kind: "text", text: after });
           i += 1;
@@ -263,8 +286,13 @@ export function parseInline(input: readonly InlineSegment[]): MdInline[] {
         continue;
       }
     }
-    if (s.kind === "text") out = out.concat(textWithLinksAndAttachments(s.text));
-    else out.push(s);
+    if (s.kind === "text") {
+      out = out.concat(textWithLinksAndAttachments(s.text, prevChar));
+      if (s.text.length > 0) prevChar = s.text.charAt(s.text.length - 1);
+    } else {
+      out.push(s);
+      prevChar = s.kind === "code" ? "`" : "a";
+    }
   }
   return out.filter((x) => !(x.kind === "text" && !x.text));
 }
@@ -406,9 +434,10 @@ function parseMarkdownLines(
   const inl = (line: string): MdInline[] => parseInline(split(line));
   const inlWith = (prefix: string, text: string): MdInline[] => {
     if (!prefix) return inl(text);
+    const trail = prefix.charAt(prefix.length - 1);
     const segs = split(prefix + text);
     const first = segs[0];
-    if (!first || first.kind !== "text" || first.text.indexOf(prefix) !== 0) return inl(text);
+    if (!first || first.kind !== "text" || first.text.indexOf(prefix) !== 0) return parseInline(split(text), trail);
     const n = prefix.length;
     const shifted: InlineSegment[] = [];
     for (let k = 0; k < segs.length; k++) {
@@ -420,7 +449,7 @@ function parseMarkdownLines(
         shifted.push({ kind: "tag", occ: { ...sg.occ, start: sg.occ.start - n, end: sg.occ.end - n } });
       } else shifted.push(sg);
     }
-    return parseInline(shifted);
+    return parseInline(shifted, trail);
   };
 
   const blocks: MdBlock[] = [];
@@ -959,6 +988,10 @@ export function inlinePlainText(nodes: readonly MdInline[]): string {
         break;
       case "tag":
         s += "#" + n.occ.raw;
+        break;
+      case "dateMention":
+      case "atMention":
+        s += n.raw;
         break;
       case "link":
         s += n.text;

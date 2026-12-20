@@ -30,8 +30,9 @@ import {
   moneyText,
   type AccountRow,
 } from "../../../domain/ticket";
-import { accountFlowParts, type AccountCard, type AccountFlow } from "../../../domain/ticketView";
+import type { AccountCard } from "../../../domain/ticketView";
 import { shortDayKey } from "../../common/DatePicker";
+import { AccountBalanceSparkChart, AccountStatementStrip } from "../parts/AccountBalanceStatement";
 import { IconPlus, IconRight } from "./mobileBits";
 import { useViewSwipe } from "./MobileViewBar";
 import { ContractsSection } from "../contracts/ContractsSection";
@@ -203,8 +204,12 @@ function Card({ account: a, card, archived = false }: { account: AccountRow; car
           </>
         )}
       </span>
-      {card && <Spark trend={card.trend.map((t) => t.balance)} />}
-      <span className="io">{card ? <FlowText flow={card.month.own} dec={dec} currency={a.currency} masked={masked} /> : null}</span>
+      <div className="sp-wrap">
+        <AccountBalanceSparkChart accountId={a.id} shell="mobile" />
+      </div>
+      <div className="io">
+        <AccountStatementStrip accountId={a.id} shell="mobile" />
+      </div>
       {isCard && (
         <div className="ns-tk-mac-cycle" onClick={(e) => e.stopPropagation()}>
           <div className="info">
@@ -245,53 +250,5 @@ function Card({ account: a, card, archived = false }: { account: AccountRow; car
         <IconRight size={13} />
       </span>
     </div>
-  );
-}
-
-/** 「本月 收 ＋X　支 Y　轉入 Z　轉出 W　調整 V」（accountFlowParts，同桌機）：沒有的那項不寫；收入＋金字（售票口收入的例外色） */
-function FlowText({ flow, dec, currency, masked }: { flow: AccountFlow; dec: number; currency: string; masked: boolean }) {
-  const parts = accountFlowParts(flow);
-  if (parts.length === 0) return <>本月沒有進出</>;
-  return (
-    <>
-      本月
-      {parts.map((p) => {
-        // 收入與調整是正的才加「＋」（收入退回多於收入時不寫成「＋−」）；金只給收入＋
-        const plus = (p.key === "income" || p.key === "adjust") && p.minor > 0;
-        return (
-          <span key={p.key} className="it">
-            {p.label}{" "}
-            <b className={!masked && plus && p.key === "income" ? "pos" : undefined}>
-              {masked ? maskedMoneyText(currency, { withSymbol: false }) : moneyText(p.minor, dec, plus ? { prefix: "＋" } : undefined)}
-            </b>
-          </span>
-        );
-      })}
-    </>
-  );
-}
-
-/** 近六個月月底餘額的小折線（96×30；同原型 sparkPath：上下各留 3px、全平＝底部一條虛線） */
-const SPARK_W = 96;
-const SPARK_H = 30;
-function Spark({ trend }: { trend: readonly number[] }) {
-  if (trend.length < 2) return null;
-  const mn = Math.min(...trend);
-  const mx = Math.max(...trend);
-  const flat = mx === mn;
-  const span = mx - mn || 1;
-  const pts = trend.map((v, i) => [(i * SPARK_W) / (trend.length - 1), flat ? SPARK_H - 2 : SPARK_H - 3 - ((v - mn) / span) * (SPARK_H - 6)]);
-  const last = pts[pts.length - 1];
-  return (
-    <svg className="sp" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" role="img" aria-label="近六個月月底餘額">
-      {flat ? (
-        <line className="base" x1={0} y1={last[1]} x2={SPARK_W} y2={last[1]} />
-      ) : (
-        <>
-          <path className="ln" d={"M" + pts.map((p) => p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" L")} />
-          <circle className="pt" cx={last[0]} cy={last[1]} r={2} />
-        </>
-      )}
-    </svg>
   );
 }

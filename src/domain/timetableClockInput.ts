@@ -27,13 +27,18 @@ export interface ClockInputBounds {
    * 到着停在日界線那一刻（過去那天的最後一段空白）時，dayKeyOf 會算成下一天，回頭打前一天下午就被 12 小時擋掉（真機代驗 D1）。
    */
   baseDay?: string;
+  /**
+   * 1A-4（v1.47）：跨日編輯「日期切換小膠囊」鎖定的目標日曆日（YYYY-MM-DD，選填）。
+   * 給定時，一般 00:00–23:59 輸入與錶盤格一律直接落在該日曆日（24:00+ 營業日表記照舊依 baseDay）。
+   */
+  calendarDay?: string;
 }
 
 /** range 的 side：最近的那個候選落在 hi 之後＝late、lo 之前＝early（錯誤訊息只寫綁住的那一側時用） */
 export type ClockInputResult = { ms: number } | { err: "bad" } | { err: "range"; side: "early" | "late" };
 
 /**
- * 打的字 → 毫秒（D-時-143）。空字串回 bad（呼叫端先把空字串當「還原」處理，不會叫到這支）。
+ * 打的字 → 毫秒（D-時-143；1A-4 跨日界線最短距離修正）。空字串回 bad（呼叫端先把空字串當「還原」處理，不會叫到這支）。
  * lo 不在整分上時（例：発車 08:30:20 ⇒ 到着的 lo＝08:31:20），打 08:31 會被拉到 lo——顯示的字一樣、範圍說明寫的也是 08:31。
  */
 export function resolveClockInput(raw: string, b: ClockInputBounds): ClockInputResult {
@@ -43,22 +48,75 @@ export function resolveClockInput(raw: string, b: ClockInputBounds): ClockInputR
     if (parseClockInput(raw, 0) !== null || parseClockInput(raw, 23) !== null) return { err: "range", side: "late" };
     return { err: "bad" };
   }
-  const base = b.baseDay ?? dayKeyOf(new Date(b.value).toISOString(), b.dayStartHour);
   const loFloor = Math.floor(b.lo / MIN) * MIN;
-  let best: number | null = null;
+  // 若呼叫端鎖定了歸屬日曆日（日期切換膠囊），標準 00:00–23:59 輸入直接落於該日曆日
+  const wallT = parseClockInput(raw, 0);
+  if (b.calendarDay && wallT !== null) {
+    let c = clockInstant(b.calendarDay, wallT);
+    if (c === null) return { err: "bad" };
+    if (c < b.lo && c >= loFloor) c = b.lo;
+    if (c >= b.lo && c <= b.hi) return { ms: c };
+    return { err: "range", side: c < b.lo ? "early" : "late" };
+  }
+
+  const base = b.baseDay ?? dayKeyOf(new Date(b.value).toISOString(), b.dayStartHour);
+  const valDay = dayKeyOf(new Date(b.value).toISOString(), b.dayStartHour);
+  const valCalDay = toDateKey(new Date(b.value));
+
+  const candDays: string[] = [];
+  const pushDay = (dk: string): void => {
+    if (!candDays.includes(dk)) candDays.push(dk);
+  };
+  for (const k of [0, -1, 1]) pushDay(addDays(base, k));
+  if (valDay !== base) {
+    for (const k of [0, -1, 1]) pushDay(addDays(valDay, k));
+  }
+
+  type Cand = { ms: number; isBase: boolean; distVal: number; fromLo: number };
+  const valid: Cand[] = [];
+  const seenMs = new Set<number>();
   let nearest: number | null = null;
-  for (const k of [0, -1, 1]) {
-    let c = clockInstant(addDays(base, k), t);
+
+  for (const dk of candDays) {
+    let c = clockInstant(dk, t);
     if (c === null) continue;
-    if (k !== 0 && Math.abs(c - b.value) > ADJACENT_MAX) continue;
+    const isBase = dk === base;
+    const isValDay = dk === valDay;
+    const sameCalAsVal = toDateKey(new Date(c)) === valCalDay;
+    if (!isBase && !isValDay && !sameCalAsVal && Math.abs(c - b.value) > ADJACENT_MAX) continue;
     if (nearest === null || Math.abs(c - b.value) < Math.abs(nearest - b.value)) nearest = c;
     if (c < b.lo && c >= loFloor) c = b.lo; // 跟 lo 同一分鐘
     if (c < b.lo || c > b.hi) continue;
-    if (k === 0) return { ms: c }; // 當天的在範圍裡＝就是它（營業日表記打的就是這一天）
-    if (best === null || Math.abs(c - b.value) < Math.abs(best - b.value)) best = c;
+    if (seenMs.has(c)) continue;
+    seenMs.add(c);
+    valid.push({ ms: c, isBase, distVal: Math.abs(c - b.value), fromLo: c - b.lo });
   }
-  if (best !== null) return { ms: best };
-  return { err: "range", side: nearest !== null && nearest < b.lo ? "early" : "late" };
+
+  if (valid.length === 0) {
+    return { err: "range", side: nearest !== null && nearest < b.lo ? "early" : "late" };
+  }
+  if (valid.length === 1) {
+    return { ms: valid[0].ms };
+  }
+
+  // 多個合法候選同時落於 [lo, hi]（禁止 k === 0 無條件早退）：
+  // 有明確起點下界時（lo > 0 且跨度 ≤ 7 天），優先取距離起點 < 24h 的合理候選（避免 02:00→03:00 暴增 25h），
+  // 再取離目前值最近者；無下界（lo === 0）則優先留在基準營業日 base，其次離目前值最近。
+  const boundedSpan = b.lo > 0 && b.hi - b.lo <= 7 * DAY;
+  valid.sort((a, z) => {
+    if (boundedSpan) {
+      const aShort = a.fromLo < DAY ? 0 : 1;
+      const zShort = z.fromLo < DAY ? 0 : 1;
+      if (aShort !== zShort) return aShort - zShort;
+      if (a.distVal !== z.distVal) return a.distVal - z.distVal;
+      if (a.isBase !== z.isBase) return a.isBase ? -1 : 1;
+      return a.ms - z.ms;
+    }
+    if (a.isBase !== z.isBase) return a.isBase ? -1 : 1;
+    if (a.distVal !== z.distVal) return a.distVal - z.distVal;
+    return a.ms - z.ms;
+  });
+  return { ms: valid[0].ms };
 }
 
 /** 錯在哪的說明（說明行用）。lo 離 hi 超過一天時只寫綁住的那一側 */
@@ -165,4 +223,103 @@ export const CLOCK_STEPS: readonly number[] = [-60, -15, -5, -1, 1, 5, 15, 60];
 export function clockStepLabel(d: number): string {
   const a = Math.abs(d);
   return (d < 0 ? "−" : "+") + (a === 60 ? "1h" : String(a));
+}
+
+/* ── 1A-4（v1.47）：跨日日期切換小膠囊純函式 ── */
+
+/**
+ * 列出合法區間 `[lo, hi]` 涵蓋的所有本地日曆日（YYYY-MM-DD，按時間先後）。
+ * 若跨度超過 `maxDays`（預設 7），僅回頭尾與含 `anchorMs` 在內的鄰近日以免膠囊暴增。
+ */
+export function clockCalendarDaysInRange(lo: number, hi: number, maxDays = 7): string[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi < lo) return [];
+  const first = toDateKey(new Date(lo));
+  const last = toDateKey(new Date(hi));
+  if (first === last) return [first];
+  const out: string[] = [];
+  let cur = first;
+  for (let i = 0; i < maxDays && cur <= last; i++) {
+    out.push(cur);
+    if (cur === last) break;
+    cur = addDays(cur, 1);
+  }
+  if (out[out.length - 1] !== last) out[out.length - 1] = last;
+  return out;
+}
+
+/**
+ * 將目前時刻 `ms` 切換至目標本地日曆日 `targetDay`（保留牆鐘 HH:MM），並夾回合法區間 `[lo, hi]`。
+ */
+export function shiftClockToCalendarDay(ms: number, targetDay: string, lo: number, hi: number): number {
+  const cur = new Date(ms);
+  const [y, m, d] = targetDay.split("-").map(Number);
+  const cand = new Date(y, m - 1, d, cur.getHours(), cur.getMinutes(), cur.getSeconds(), cur.getMilliseconds()).getTime();
+  return Math.max(lo, Math.min(cand, hi));
+}
+
+/** 日期切換膠囊的精簡短標（`YYYY-MM-DD` → `M/D`） */
+export function clockDayChipLabel(dateKey: string): string {
+  const [, m, d] = dateKey.split("-").map(Number);
+  return `${m}/${d}`;
+}
+
+/* ── 2B-2（v1.48 / D-1.47-5）：補記／編輯時間塊起訖日期自由選擇純函式 ── */
+
+/** 運行中改出發時間預設可往前挑選的最大天數（超過 12h 統一走 longBlockAsk 二次確認） */
+export const LIVE_START_MAX_PAST_DAYS = 14;
+
+/**
+ * 運行中改出發時間的合法下界（ms）：放寬至往前 14 天（若該班原出發時間更早，仍保留至原出發時間以免夾壞舊紀錄）。
+ */
+export function liveStartLowerBound(
+  initStart: number,
+  startHi: number,
+  maxPastDays = LIVE_START_MAX_PAST_DAYS,
+): number {
+  return Math.max(0, Math.min(initStart, startHi - maxPastDays * DAY));
+}
+
+/**
+ * 補記／編輯已結束時間塊：將発車切換至任意目標日曆日 `targetDay`（保留原牆鐘 HH:MM），保證 `lo <= start < end <= endHi` 零死胡同：
+ * - 若新発車時刻早於目前到着 `end` ⇒ 只改 `start`，`end` 不動（例：從週日往前選週五，直接形成跨多日區間）。
+ * - 若 `targetDay` 晚於目前到着日曆日（但 ≤ `endHi` 所在日）⇒ 貼心依原時長順推 `end` 並夾於 `[nextStart + 1m, endHi]`。
+ * - 若 `targetDay` 與目前到着同一天但時分 ≥ `end` ⇒ 保留 `end` 不動，將 `start` 安全夾至 `end - 1m`。
+ */
+export function pickSpanStartDay(
+  start: number,
+  end: number,
+  targetDay: string,
+  lo: number,
+  endHi: number,
+): { start: number; end: number } {
+  const maxStart = Math.max(lo, endHi - MIN);
+  const cand = shiftClockToCalendarDay(start, targetDay, lo, maxStart);
+  if (cand < end) return { start: cand, end };
+
+  const endDay = toDateKey(new Date(end));
+  if (targetDay > endDay) {
+    const dur = Math.max(MIN, end - start);
+    const nextEnd = Math.min(endHi, cand + dur);
+    if (nextEnd - cand >= MIN) return { start: cand, end: nextEnd };
+    const safeStart = Math.max(lo, nextEnd - MIN);
+    return { start: safeStart, end: Math.max(safeStart + MIN, nextEnd) };
+  }
+  return { start: Math.max(lo, end - MIN), end };
+}
+
+/**
+ * 補記／編輯已結束時間塊：將到着切換至目標日曆日 `targetDay`（保留原牆鐘 HH:MM），並夾回 `[start + 1m, endHi]`。
+ */
+export function pickSpanEndDay(start: number, end: number, targetDay: string, endHi: number): number {
+  return shiftClockToCalendarDay(end, targetDay, start + MIN, endHi);
+}
+
+/**
+ * 相鄰跨午夜（恰好 2 個候選日曆日）時回傳「非目前日」的另一天 key，供單鍵快捷切換而不重複顯示當前日；否則回 null。
+ */
+export function adjacentOtherDay(days: readonly string[], currentDay: string): string | null {
+  if (days.length !== 2) return null;
+  if (days[0] === currentDay) return days[1];
+  if (days[1] === currentDay) return days[0];
+  return null;
 }

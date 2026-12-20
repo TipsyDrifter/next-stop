@@ -236,10 +236,116 @@
   }
 }
 
+/* ═══ 四、桌機 `@` 路線／日期即時補完浮層（useInlineMentionSuggest） ═══ */
+.ns-mention-menu {
+  position: fixed;
+  z-index: 1205;
+  width: 308px;
+  max-height: 296px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-card);
+  background: var(--float-bg);
+  backdrop-filter: var(--float-blur);
+  -webkit-backdrop-filter: var(--float-blur);
+  box-shadow: var(--shadow-card-hover), var(--glass-hi);
+}
+.ns-mention-head {
+  padding: 2px 6px 5px;
+  border-bottom: 1px dashed var(--color-line);
+  font-size: var(--fs-micro);
+  letter-spacing: .08em;
+  color: var(--color-ink-faint);
+}
+.ns-mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 4px;
+  overflow-y: auto;
+}
+.ns-mention-rowwrap.is-cut {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-line);
+}
+.ns-mention-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.ns-mention-item.is-active,
+.ns-mention-item:hover {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+.ns-mention-dateico {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--color-paper-high) 70%, transparent);
+  color: var(--color-ink-soft);
+}
+.ns-mention-item.is-active .ns-mention-dateico,
+.ns-mention-item:hover .ns-mention-dateico {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--color-line));
+  color: var(--sel-fg);
+}
+.ns-mention-roundel {
+  flex: none;
+  margin: 0 2px;
+}
+.ns-mention-main {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: .03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-mention-token {
+  flex: none;
+  max-width: 112px;
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--color-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-mention-item.is-active .ns-mention-token {
+  color: var(--sel-fg);
+  opacity: .85;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-note-toc-toggle,
   .ns-note-toc-btn,
-  .ns-slash-item {
+  .ns-slash-item,
+  .ns-mention-item {
     transition: none;
   }
 }

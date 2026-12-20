@@ -1,0 +1,728 @@
+/* ─────────────────────────────────────────────────────
+ * diary-stream.css — 旅客筆記・日記「連續時間流手札」（v1.49 第三梯 3A-1～3A-3；D-1.47-6）
+ *
+ * 規範遵守（docs/視覺規範.md v2.3）：
+ *   1. 全面引用 src/styles/theme.css 語意層 CSS Token，零裸色碼字面值（#hex／rgb／rgba）。
+ *   2. 朱紅專屬於済章，本檔絕不使用朱色或紙面燙金字；選中／作用中／跳轉高亮一律走 --accent／--sel-*。
+ *   3. 單層書頁紙面展開各日付區段，不疊卡中卡陰影、不加單側粗色條、不套大圓角塑膠感。
+ *   4. 手機殼規則一律掛 [data-shell="mobile"] 前綴，觸控目標 ≥ 44px；完整支援 prefers-reduced-motion: reduce。
+ * ───────────────────────────────────────────────────── */
+
+/* ═══ 一、桌機版連續時間流手札 ═══ */
+
+/* 1. 頂端「今日書寫引導信箋列」（今天尚無日記、但下方已有歷史手札時之輕盈留白入口，約 72–82px 高） */
+.ns-notes .ns-diary-todayprompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  min-height: 74px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 2.5%, transparent);
+  scroll-margin-top: var(--sp-4);
+  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-notes .ns-diary-todayprompt:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--color-dash));
+  background: color-mix(in srgb, var(--color-ink) 4%, transparent);
+}
+
+.ns-notes .ns-diary-todayprompt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.ns-notes .ns-diary-todayprompt-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .14em;
+  color: var(--color-ink-soft);
+}
+
+.ns-notes .ns-diary-todayprompt-hint {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  letter-spacing: .04em;
+  color: var(--color-ink-faint);
+}
+
+.ns-notes .ns-diary-todayprompt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+/* 2. 日期區段與跨日分隔（同日多篇以虛線相接；跨日之間以實線與舒展留白換章） */
+.ns-notes .ns-diary-daysec {
+  position: relative;
+  border-radius: var(--radius-card);
+  scroll-margin-top: var(--sp-4);
+}
+
+.ns-notes .ns-diary-todayprompt + .ns-diary-daysec,
+.ns-notes .ns-diary-daysec + .ns-diary-daysec {
+  margin-top: 38px;
+  padding-top: var(--sp-6);
+  border-top: 1px solid var(--color-line);
+}
+
+/* 3. 日付標頭列（日期大字 M月D日、週X、跨年 YYYY年、昨／前天輕巧標記、右側 運行實績 ›） */
+.ns-notes .ns-diary-dayhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-4);
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--color-line);
+}
+
+.ns-notes .ns-diary-daytitle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ns-notes .ns-diary-year {
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: .08em;
+  color: var(--color-ink-faint);
+}
+
+.ns-notes .ns-diary-datetext {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .06em;
+  color: var(--color-ink);
+}
+
+.ns-notes .ns-diary-daysec.is-focused-day .ns-diary-datetext {
+  color: var(--color-ink);
+}
+
+.ns-notes .ns-diary-weekday {
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  letter-spacing: .12em;
+  color: var(--color-ink-soft);
+}
+
+.ns-notes .ns-diary-relbadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-badge);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: .14em;
+  color: var(--color-ink-faint);
+}
+
+.ns-notes .ns-diary-relbadge.is-today {
+  padding: 2px 7px;
+  border-radius: var(--radius-ctl);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--sel-bg);
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--sel-fg);
+}
+
+.ns-notes .ns-diary-relsep {
+  color: var(--color-ink-faint);
+  opacity: var(--dim);
+  user-select: none;
+}
+
+.ns-notes .ns-diary-reportlink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .08em;
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.ns-notes .ns-diary-reportlink:hover {
+  color: var(--accent);
+  background: var(--hover-bg);
+  border-color: var(--color-line);
+}
+
+.ns-notes .ns-diary-reportlink:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 4. 同日篇尾「＋ 再記一篇」入口（3A-2） */
+.ns-notes .ns-diary-addmore {
+  display: flex;
+  align-items: center;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--color-line);
+}
+
+/* 5. 過去空日單純翻日（‹ / ›）之溫和補記引導卡（不強搶鍵盤焦點） */
+.ns-notes .ns-diary-backfillcard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-4);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 2%, transparent);
+}
+
+.ns-notes .ns-diary-backfillcard-text {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+}
+
+/* 6. 搜尋展開中瀏覽單日時間流時的返回搜尋結果提示列（桌機） */
+.ns-notes .ns-diary-hitsback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.ns-notes .ns-diary-hitsback:hover {
+  background: var(--hover-bg);
+}
+
+.ns-notes .ns-diary-hitsback:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 7. 時間流底端續載哨兵與按鈕 */
+.ns-notes .ns-diary-loadmore {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-4);
+  border-top: 1px dashed var(--color-line);
+}
+
+/* 8. 選日／搜尋命中跳轉之 1.4 秒溫和選中色淡入淡出高亮（3A-3） */
+@keyframes nsDiaryJumpHighlight {
+  0% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+  18% {
+    background-color: var(--sel-bg);
+    box-shadow: 0 0 0 8px var(--sel-bg);
+  }
+  58% {
+    background-color: var(--sel-bg);
+    box-shadow: 0 0 0 8px var(--sel-bg);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.ns-notes .is-jump-highlight {
+  border-radius: var(--radius-card);
+  animation: nsDiaryJumpHighlight 1.4s var(--ease-soft);
+}
+
+
+/* ═══ 二、手機版連續時間流手札（一律掛 [data-shell="mobile"] 前綴） ═══ */
+
+[data-shell="mobile"] .ns-diary-todayprompt {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  min-height: 76px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 2.5%, transparent);
+  scroll-margin-top: 96px;
+}
+
+[data-shell="mobile"] .ns-diary-todayprompt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+[data-shell="mobile"] .ns-diary-todayprompt-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--color-ink-soft);
+}
+
+[data-shell="mobile"] .ns-diary-todayprompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+[data-shell="mobile"] .ns-diary-todayprompt-hint {
+  margin: 0;
+  flex: 1 1 12em;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  letter-spacing: .03em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-diary-daysec {
+  position: relative;
+  border-radius: var(--radius-card);
+  scroll-margin-top: 96px;
+}
+
+[data-shell="mobile"] .ns-diary-todayprompt + .ns-diary-daysec,
+[data-shell="mobile"] .ns-diary-daysec + .ns-diary-daysec {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid var(--color-line);
+}
+
+[data-shell="mobile"] .ns-diary-dayhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-3);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px dashed var(--color-line);
+}
+
+[data-shell="mobile"] .ns-diary-daytitle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+[data-shell="mobile"] .ns-diary-year {
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-diary-datetext {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .05em;
+  color: var(--color-ink);
+}
+
+[data-shell="mobile"] .ns-diary-weekday {
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .1em;
+  color: var(--color-ink-soft);
+}
+
+[data-shell="mobile"] .ns-diary-relbadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-badge);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: .12em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-diary-relbadge.is-today {
+  padding: 2px 7px;
+  border-radius: var(--radius-ctl);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--sel-bg);
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--sel-fg);
+}
+
+[data-shell="mobile"] .ns-diary-relsep {
+  color: var(--color-ink-faint);
+  opacity: var(--dim);
+  user-select: none;
+}
+
+[data-shell="mobile"] .ns-diary-reportlink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 觸控目標上下外擴至 44px */
+[data-shell="mobile"] .ns-diary-reportlink::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+[data-shell="mobile"] .ns-diary-reportlink:active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--hover-bg);
+}
+
+[data-shell="mobile"] .ns-diary-reportlink:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+[data-shell="mobile"] .ns-diary-addmore {
+  display: flex;
+  align-items: center;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--color-dash);
+}
+
+[data-shell="mobile"] .ns-diary-backfillcard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-ink) 2%, transparent);
+}
+
+[data-shell="mobile"] .ns-diary-backfillcard-text {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  letter-spacing: .05em;
+  color: var(--color-ink-faint);
+}
+
+[data-shell="mobile"] .ns-diary-loadmore {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px dashed var(--color-line);
+}
+
+[data-shell="mobile"] .is-jump-highlight {
+  border-radius: var(--radius-card);
+  animation: nsDiaryJumpHighlight 1.4s var(--ease-soft);
+}
+
+/* ═══ 三、桌機書封〈日記〉12 週方格區間標頭 ＆ 兩層「目次・手札」（3A-6 · D-1.47-9） ═══
+ * 注意：以下全數限定於書封唯一深面（.cover），依視覺規範法則 01/02 使用書封語意色（--color-book-* / --color-gold*）。
+ * 紙面（.ns-notes / [data-shell="mobile"]）嚴禁使用 --color-gold*。 */
+
+.cover .ns-notes-weekhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 16px;
+  padding: 0 10px 8px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--color-book-ink) 18%, transparent);
+  margin-bottom: 2px;
+}
+
+[data-theme="dark"] .cover .ns-notes-weekhead {
+  border-bottom-color: color-mix(in srgb, var(--color-book-ink) 16%, transparent);
+}
+
+.cover .ns-notes-weekhead > h2.sub {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.cover .ns-notes-weekcap {
+  letter-spacing: .12em;
+}
+
+.cover .ns-notes-weekback {
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--color-gold) 38%, transparent);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  letter-spacing: .08em;
+  color: var(--color-gold-soft);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft),
+    border-color var(--dur-fast) var(--ease-soft);
+}
+
+.cover .ns-notes-weekback:hover {
+  color: var(--color-book-ink);
+  border-color: var(--color-gold);
+  background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+}
+
+.cover .ns-notes-weekback:focus-visible {
+  outline: 1px solid var(--color-gold);
+  outline-offset: 1px;
+}
+
+.cover .ns-diary-toc {
+  padding-bottom: var(--sp-3);
+}
+
+.cover .ns-diary-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.cover .ns-diary-toc-group + .ns-diary-toc-group {
+  margin-top: 2px;
+}
+
+.cover .ns-diary-toc-month {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 10px 5px 8px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: .08em;
+  color: var(--book-muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-soft),
+    background-color var(--dur-fast) var(--ease-soft);
+}
+
+.cover .ns-diary-toc-month.is-open {
+  color: color-mix(in srgb, var(--color-book-ink) 92%, transparent);
+}
+
+.cover .ns-diary-toc-month:hover {
+  color: var(--color-book-ink);
+  background: var(--color-book-hover);
+}
+
+.cover .ns-diary-toc-month:focus-visible {
+  outline: 1px solid var(--color-gold);
+  outline-offset: -1px;
+}
+
+.cover .ns-diary-toc-caret {
+  width: 11px;
+  flex: none;
+  font-family: var(--font-latin);
+  font-size: var(--fs-micro);
+  color: var(--color-gold-soft);
+  opacity: .78;
+  text-align: center;
+}
+
+.cover .ns-diary-toc-mlabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cover .ns-diary-toc-month .n {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--book-muted);
+  opacity: .76;
+}
+
+.cover .ns-diary-toc-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px 0 3px;
+}
+
+.cover .ns-notes-aux .line-item.ns-diary-toc-item {
+  position: relative;
+  gap: 7px;
+  padding: 4px 10px 4px 18px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  letter-spacing: .04em;
+  color: var(--book-muted);
+}
+
+.cover .ns-notes-aux .line-item.ns-diary-toc-item:hover {
+  color: var(--color-book-ink);
+  background: var(--color-book-hover);
+}
+
+.cover .ns-notes-aux .line-item.ns-diary-toc-item.active {
+  color: var(--color-book-ink);
+  background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+}
+
+.cover .ns-notes-aux .line-item.ns-diary-toc-item.active::before {
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0;
+  background: var(--color-gold);
+  transform: rotate(45deg);
+}
+
+.cover .ns-diary-toc-day {
+  width: 17px;
+  flex: none;
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--book-muted);
+  opacity: .85;
+}
+
+.cover .ns-notes-aux .line-item.ns-diary-toc-item.active .ns-diary-toc-day {
+  color: var(--color-gold-soft);
+  opacity: 1;
+}
+
+.cover .ns-diary-toc-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ═══ 四、減量動態（prefers-reduced-motion: reduce） ═══ */
+@media (prefers-reduced-motion: reduce) {
+  .ns-notes .ns-diary-todayprompt,
+  .ns-notes .ns-diary-reportlink,
+  .ns-notes .is-jump-highlight,
+  .cover .ns-notes-weekback,
+  .cover .ns-diary-toc-month,
+  .cover .ns-notes-aux .line-item.ns-diary-toc-item,
+  [data-shell="mobile"] .ns-diary-reportlink,
+  [data-shell="mobile"] .is-jump-highlight {
+    animation: none !important;
+    transition: none !important;
+  }
+  .ns-notes .is-jump-highlight,
+  [data-shell="mobile"] .is-jump-highlight {
+    background-color: var(--sel-bg);
+    box-shadow: 0 0 0 4px var(--sel-bg);
+  }
+}

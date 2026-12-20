@@ -32,6 +32,7 @@ import { matches } from "../shell/hotkeys";
 import {
   NoteEditorToolbar,
   NoteToc,
+  useInlineMentionSuggest,
   useNotePhotoInsert,
   useSlashMenu,
   type InsertPhotoRange,
@@ -61,6 +62,7 @@ export interface DiaryEntryProps {
   item: NoteListItem;
   selected: boolean;
   editing: boolean;
+  jumpHighlighted?: boolean;
   today: string;
   dayStartHour: number;
   /** 「改日期」小浮層開著（只會開在一篇上） */
@@ -77,6 +79,7 @@ export function DiaryEntry({
   item,
   selected,
   editing,
+  jumpHighlighted = false,
   today,
   dayStartHour,
   datePopOpen,
@@ -215,6 +218,12 @@ export function DiaryEntry({
     },
   });
 
+  const mentionSug = useInlineMentionSuggest(taRef, (next) => {
+    latestLocalRef.current = { ...latestLocalRef.current, body: next };
+    setBody(next);
+    queue({ body: next });
+  });
+
   const slashMenu = useSlashMenu({
     taRef,
     setText: (nextText) => {
@@ -223,6 +232,7 @@ export function DiaryEntry({
       queue({ body: nextText });
     },
     onInsertPhoto: photoInsert.openFilePicker,
+    onTriggerMention: mentionSug.update,
   });
 
   const tagSug = useInlineTagSuggest(taRef, (next) => {
@@ -265,8 +275,13 @@ export function DiaryEntry({
     [ext.hasConflictRef, flush, id, queue],
   );
 
-  const startEditing = () => {
+  const focusThisEntry = () => {
     st().selectDiaryEntry(id);
+    if (item.entry_date) st().focusDiaryDayQuiet(item.entry_date);
+  };
+
+  const startEditing = () => {
+    focusThisEntry();
     st().setDiaryEditing(id);
   };
 
@@ -275,6 +290,7 @@ export function DiaryEntry({
    */
   const leaveEditing = (focusRead: boolean) => {
     slashMenu.close();
+    mentionSug.close();
     tagSug.close();
     const local = { title, body };
     if (focusRead) focusReadNext.current = true;
@@ -310,10 +326,10 @@ export function DiaryEntry({
 
   return (
     <div
-      className={`ns-notes-entry${selected ? " is-sel" : ""}`}
+      className={`ns-notes-entry${selected ? " is-sel" : ""}${jumpHighlighted ? " is-jump-highlight" : ""}`}
       data-did={id}
       onMouseDown={() => {
-        if (!selected) st().selectDiaryEntry(id);
+        if (!selected || st().diaryDay !== item.entry_date) focusThisEntry();
       }}
     >
       <div className="ns-notes-entrymeta">
@@ -377,7 +393,7 @@ export function DiaryEntry({
         placeholder="標題（可不寫）"
         aria-label="日記標題"
         autoComplete="off"
-        onFocus={() => st().selectDiaryEntry(id)}
+        onFocus={focusThisEntry}
         onChange={(e) => {
           latestLocalRef.current = { ...latestLocalRef.current, title: e.target.value };
           setTitle(e.target.value);
@@ -402,11 +418,14 @@ export function DiaryEntry({
       <div className="ns-notes-bodywrap">
         {photoInsert.fileInput}
         {slashMenu.popup}
+        {mentionSug.popup}
         {tagSug.popup}
         {editing ? (
           <>
             <NoteEditorToolbar
               onInsertSnippet={slashMenu.insertSnippet}
+              onInsertMention={mentionSug.insertToken}
+              onTriggerMention={mentionSug.triggerAtCaret}
               onInsertPhoto={() => photoInsert.openFilePicker()}
               photoBusy={photoInsert.busy}
               menuOpenRef={toolbarMenuOpenRef}
@@ -416,7 +435,7 @@ export function DiaryEntry({
               ref={taRef}
               className="ns-notes-ta"
               value={body}
-              placeholder="寫點什麼…"
+              placeholder="寫點什麼…（輸入 @ 可標註路線或日期）"
               aria-label="日記內文"
               onChange={(e) => {
                 latestLocalRef.current = { ...latestLocalRef.current, body: e.target.value };
@@ -424,14 +443,17 @@ export function DiaryEntry({
                 queue({ body: e.target.value });
               }}
               onSelect={() => {
+                mentionSug.bind.onSelect();
                 tagSug.bind.onSelect();
                 slashMenu.bind.onSelect();
               }}
               onKeyUp={() => {
+                mentionSug.bind.onKeyUp();
                 tagSug.bind.onKeyUp();
                 slashMenu.bind.onKeyUp();
               }}
               onClick={() => {
+                mentionSug.bind.onClick();
                 tagSug.bind.onClick();
                 slashMenu.bind.onClick();
               }}
@@ -444,6 +466,7 @@ export function DiaryEntry({
               }}
               onKeyDown={(e) => {
                 if (slashMenu.onKeyDown(e)) return;
+                if (mentionSug.onKeyDown(e)) return;
                 if (tagSug.onKeyDown(e)) return;
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Escape") {
@@ -464,7 +487,7 @@ export function DiaryEntry({
               role="textbox"
               aria-readonly="true"
               aria-label={`日記內文（按 ${capsOf("notes.open")} 編輯）`}
-              onFocus={() => st().selectDiaryEntry(id)}
+              onFocus={focusThisEntry}
               onClick={startEditing}
             >
               <MdBody
@@ -543,10 +566,13 @@ export function DiaryDraft({
   const taRef = externalTaRef ?? internalTaRef;
   const toolbarMenuOpenRef = useRef(false);
 
+  const mentionSug = useInlineMentionSuggest(taRef, (next) => onChange({ title, body: next }));
+
   const slashMenu = useSlashMenu({
     taRef,
     setText: (next) => onChange({ title, body: next }),
     onInsertPhoto,
+    onTriggerMention: mentionSug.update,
   });
 
   const tagSug = useInlineTagSuggest(taRef, (next) => onChange({ title, body: next }));
@@ -598,9 +624,12 @@ export function DiaryDraft({
       />
       <div className="ns-notes-bodywrap">
         {slashMenu.popup}
+        {mentionSug.popup}
         {tagSug.popup}
         <NoteEditorToolbar
           onInsertSnippet={slashMenu.insertSnippet}
+          onInsertMention={mentionSug.insertToken}
+          onTriggerMention={mentionSug.triggerAtCaret}
           onInsertPhoto={onInsertPhoto ? () => onInsertPhoto() : undefined}
           photoBusy={photoBusy}
           menuOpenRef={toolbarMenuOpenRef}
@@ -614,14 +643,17 @@ export function DiaryDraft({
           aria-label="日記內文"
           onChange={(e) => onChange({ title, body: e.target.value })}
           onSelect={() => {
+            mentionSug.bind.onSelect();
             tagSug.bind.onSelect();
             slashMenu.bind.onSelect();
           }}
           onKeyUp={() => {
+            mentionSug.bind.onKeyUp();
             tagSug.bind.onKeyUp();
             slashMenu.bind.onKeyUp();
           }}
           onClick={() => {
+            mentionSug.bind.onClick();
             tagSug.bind.onClick();
             slashMenu.bind.onClick();
           }}
@@ -631,10 +663,12 @@ export function DiaryDraft({
           onBlur={() => {
             if (toolbarMenuOpenRef.current) return;
             slashMenu.close();
+            mentionSug.close();
             tagSug.close();
           }}
           onKeyDown={(e) => {
             if (slashMenu.onKeyDown(e)) return;
+            if (mentionSug.onKeyDown(e)) return;
             if (tagSug.onKeyDown(e)) return;
             onKeyDown(e);
           }}

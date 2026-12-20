@@ -13,6 +13,13 @@ import { msOf, type BlockLink, type TimeBlockRow } from "./timetable.ts";
 /** 能連的節點種類（〈開工決定〉✎二-1；v1.29 D-時-191 擴充支線 branch）：車票、列車、車廂、支線（路線用 route_id；不連車站、幹線） */
 export const LINKABLE_KINDS: readonly string[] = ["ticket", "train", "car", "branch"];
 
+/** 2B-1（D-1.47-5）：車票在 time_plans 上的額外排定時段（僅留有明確起訖時刻者） */
+export interface LinkPlanSlot {
+  day: string;
+  startHm: string;
+  endHm: string;
+}
+
 /** store.linkInfo 的一格（節點與路線共用；② 契約 0-16） */
 export interface LinkInfo {
   id: string;
@@ -30,6 +37,20 @@ export interface LinkInfo {
   deleted: boolean;
   /** getNode 回 null */
   missing: boolean;
+  /** 2B-1（D-1.47-5）：預定乘車日（YYYY-MM-DD；選填，向下相容既有建構器） */
+  scheduledOn?: string | null;
+  /** 2B-1（D-1.47-5）：期間訖日（YYYY-MM-DD；選填） */
+  scheduledEnd?: string | null;
+  /** 2B-1（D-1.47-5）：是否連續多日乘車日（選填） */
+  isMultiDay?: boolean;
+  /** 2B-1（D-1.47-5）：預定開始時刻（營業日表記 'HH:MM'；選填） */
+  scheduledTime?: string | null;
+  /** 2B-1（D-1.47-5）：定期券逐班覆寫 JSON（node_time_overrides 摺回；選填） */
+  timeOverrides?: string | null;
+  /** 2B-1（D-1.47-5）：重複規則字串（選填） */
+  repeatRule?: string | null;
+  /** 2B-1（D-1.47-5）：time_plans 當日額外排定場次（選填） */
+  planSlots?: readonly LinkPlanSlot[];
 }
 
 /** 連到的東西被刪掉時的顯示（② 契約 0-15、§5.13 `LINK_DELETED`／`LINK_MISSING`；store 的 TT_TEXT 轉出這兩個） */

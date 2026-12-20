@@ -47,6 +47,8 @@ import { PhotoAttachmentField } from "../../common/attachments/PhotoAttachmentFi
 import type { AttachmentDraft } from "../../../domain/attachments";
 import { useBackLayer } from "../../mobile/backStack";
 import { shortDayKey } from "../../common/DatePicker";
+import { formatCalendarDayHeader } from "../../../domain/ticketCalendarDay";
+import { useCalFocus } from "../view/TicketCalendar";
 import {
   atOf,
   bareName,
@@ -270,14 +272,13 @@ function EditEntry({ row }: { row: EntryRow }) {
     }
     busy.current = true;
     try {
-      if (Object.keys(patch).length > 0) {
-        const before = useTicketStore.getState().savedAt;
-        await updateEntry(row.id, patch);
-        // updateEntry 失敗只吐 toast、不改 savedAt：成功才往下，失敗留著讓主人改
-        if (useTicketStore.getState().savedAt === before) return;
+      if (Object.keys(patch).length > 0 || names !== null) {
+        const receipt = await updateEntry(row.id, patch, {
+          tags: names ?? undefined,
+          showUndoToast: !wantRepeat,
+        });
+        if (!receipt) return;
       }
-      // 荷札：tagStore.setTags 一次寫完（它自己 toast「已掛上／摘下…」＋復原）；失敗它也自己說，帳已經存好就不回捲
-      if (names !== null) await useTagStore.getState().setTags(TK_TAG_ENTRY, row.id, names);
       // 定期：從這筆（已存好的樣子）建規則、從下一班起、帶這筆的荷札；toast「已設定期：…」
       if (wantRepeat) await setEntryRepeatQuick(row.id, wantRepeat);
       closePanel();
@@ -445,6 +446,9 @@ function FormShell({
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const today = todayKey(dayStartHour);
   const masked = useTicketStore(isTicketAmountMasked);
+  const view = useTicketStore((s) => s.view);
+  const calOpenDay = useCalFocus((s) => s.openDay);
+  const calBackHeader = view === "calendar" && calOpenDay !== null ? formatCalendarDayHeader(calOpenDay) : null;
 
   const [sheet, setSheet] = useState<"currency" | "date" | "newCat" | "instDelete" | null>(null);
   // 磨光①（主線手機殼契約 §1.5、§9.3）：返回鍵＝「取消」（新帳 requestEscape：有內容先問；舊帳 closePanel）——丙-5 起由 MFullPage
@@ -678,7 +682,16 @@ function FormShell({
   };
 
   return (
-    <MFullPage title={isNew ? "記一筆" : "這一筆"} left={{ label: "取消", onClick: onCancel }} right={{ label: "存", onClick: () => onSave(false) }} backId="ticket.form">
+    <MFullPage
+      title={isNew ? "記一筆" : "這一筆"}
+      left={
+        calBackHeader !== null
+          ? { label: calBackHeader.backLabel, back: true, onClick: onCancel }
+          : { label: "取消", onClick: onCancel }
+      }
+      right={{ label: "存", onClick: () => onSave(false) }}
+      backId="ticket.form"
+    >
     <div ref={rootRef} className="ns-tk-mform" data-kind={adjust ? "adjust" : kind}>
       <div className="ns-tk-mf-scroll">
         {/* 售票口④ D-票-68：常用票種小卡（只在新票；點了整張填好、只差存檔） */}

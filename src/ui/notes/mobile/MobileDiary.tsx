@@ -1,31 +1,17 @@
 /**
- * MobileDiary——旅客筆記手機分頁的第三段「日記」（車次②契約 §5.3；D-筆-10／11／20／24／27；原型 app.js mobDiary）。
+ * MobileDiary——旅客筆記手機分頁的第三段「日記」（v1.49 升級「連續時間流手札」3A-1～3A-3；D-1.47-6）。
  *
- * 由上而下：月份記號條（MobileDiaryStrip）→ 大日期列（‹ 大日期 › 今天）→ 搜尋框
- *   → 本文（一張攤開的頁：當天各篇 MobileDiaryEntry＋草稿＋空狀態＋「再寫一篇」；搜尋有字時換成跨日結果列）
- *   → 當天足跡（MobileFootprints，可收合）。
- * 手機頁首（MobileTopBand）右上角不放任何東西（主人拍板：之後每頁右上角是 ⋯，售票口線做）——本頁的控制全在頁內。
- *
- * 狀態全在 notesStore（桌機同一份）：日、各篇、草稿開關、搜尋、足跡、月份記號；本元件只讀、呼叫動作。
- * 本地 state 只有三樣：足跡區展開（己-2 B4 起記本機 `notes_diary_fp_open_mobile`，原本切 tab 回來就重設為展開）、日期面板開著、搜尋框打到一半的字。
- *
- * 翻日（箭頭／月份條／今天／日期面板／搜尋結果）前的兩件事：
- *   1. 草稿有字 ⇒ 先存再翻（saveDiaryDraft；toast 帶復原）。store.setDiaryDay 會關草稿，不先存就丟了主人打的字。
- *   2. 打字中的那一篇：它卸載時自己把去抖中的那筆送出（MobileDiaryEntry），這裡不必管。
- * 「今天」跟著日界線（useTodayKey；設定一變就重算、每分鐘看一次）；跨過日界線不替主人換掉正在看的日子（契約 0-6）。
- *
- * 搜尋：注音組字中不送，去抖 150ms 呼叫 store.setDiaryQuery；點一則＝openDiaryHit（跳到那天、選中那篇並捲進視野），
- *   此時搜尋字保留在框裡、本文換回日視圖，框下一行「回到「…」的結果」可再叫回清單；清除鈕或刪空字＝回日視圖。
- *
- * UI 丙-6（契約 §1 E16、S9）：搜尋沒結果＝共用 EmptyState nores＋「清除搜尋」；這天沒日記＝EmptyState first＋次鈕
- *   「✎ 寫日記／✎ 補記」（頁內只有這一個寫日記入口；有篇時的「＋ 再寫一篇」手機照留＝手機沒有頁首 add，P9）。
- *   日期面板給 `backId`＝殼換 MSheet、跟本檔登記的那層合併（返回鍵按一次只關面板）。
+ * 由上而下：月份記號條（MobileDiaryStrip）→ 大日期導覽列（‹ 大日期 › 今天 · 運行實績 ›）→ 搜尋框
+ *   → 連續時間流手札（頂端今日書寫區／輕盈引導列 ＋ 下方按日期 DESC 展開的有日記過去日區段、同日「＋ 再記一篇」、過去空日補記信箋與底端自動續載）。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentEntityKey } from "../../../domain/attachments";
 import { extractNoteAttachmentIds } from "../../../domain/markdown";
 import {
+  buildDiaryStreamView,
+  diaryDayHeading,
   diaryEmptyText,
+  fmtCompactMonthDay,
   fmtMonthDay,
   fmtShortDay,
   isBackfilled,
@@ -42,15 +28,28 @@ import { EmptyState } from "../../common/EmptyState";
 import { MobileDatePicker } from "../../common/MobileDatePicker";
 import { useBackLayer } from "../../mobile/backStack";
 import { openReportDaySpread } from "../../report/reportJumps";
+import { notesFlush } from "../notesFlush";
 import { useDiaryPickMarks } from "../useDiaryPickMarks";
 import {
+  cleanupDraftAttachments,
   clearMobileDiaryDraftMemo,
   MobileDiaryDraft,
   MobileDiaryEntry,
   type DraftHandle,
 } from "./MobileDiaryEntry";
 import { MobileDiaryStrip } from "./MobileDiaryStrip";
-import { IconLeft, IconPen, IconPlus, IconRight, IconSearch, IconX, highlight, useTodayKey } from "./mobileDiaryBits";
+import {
+  IconLeft,
+  IconPen,
+  IconPlus,
+  IconRight,
+  IconSearch,
+  IconX,
+  highlight,
+  reducedMotion,
+  useTodayKey,
+} from "./mobileDiaryBits";
+import "../diary-stream.css";
 
 function stripDiaryAttSyntax(body: string): string {
   if (!body || !body.includes("ns-att://")) return body;
@@ -65,6 +64,11 @@ function stripDiaryAttSyntax(body: string): string {
 export function MobileDiary() {
   const diaryDay = useNotesStore((s) => s.diaryDay);
   const allEntries = useNotesStore((s) => s.diaryEntries);
+  const hasMore = useNotesStore((s) => s.diaryHasMore);
+  const loadingMore = useNotesStore((s) => s.diaryLoadingMore);
+  const draftDay = useNotesStore((s) => s.diaryDraftDay);
+  const jumpTick = useNotesStore((s) => s.diaryJumpTick);
+  const selectedId = useNotesStore((s) => s.diarySelectedId);
   const loading = useNotesStore((s) => s.diaryLoading);
   const draftOpen = useNotesStore((s) => s.diaryDraftOpen);
   const diaryQuery = useNotesStore((s) => s.diaryQuery);
@@ -79,26 +83,34 @@ export function MobileDiary() {
   const dayStartHour = useUiStore((s) => s.dayStartHour);
   const attCounts = useAttachmentStore((s) => s.counts);
   const today = useTodayKey();
-  // 剛翻日、新的一天還沒載回來時，store 裡仍是前一天的篇：只畫屬於這一天的（與桌機 NotesDiary 同法，免得閃一下）
-  const entries = useMemo(() => allEntries.filter((n) => n.entry_date === diaryDay), [allEntries, diaryDay]);
+
+  const streamView = useMemo(
+    () =>
+      buildDiaryStreamView({
+        entries: allEntries,
+        today,
+        diaryDay,
+        draftOpen,
+        draftDay,
+        hasMore,
+      }),
+    [allEntries, today, diaryDay, draftOpen, draftDay, hasMore],
+  );
 
   const [pickDay, setPickDay] = useState(false);
-  // 磨光① 返回層：日期面板＝同「取消」
-  //   UI 丙-6 S9：日期面板傳同一個 id＋kind（backId／backKind）⇒ MSheet 殼合併成這一層
   useBackLayer("notes.diary.pickDay", pickDay, () => setPickDay(false), "sheet");
-  /** 日期面板的自畫月格記號（車次③ 0-6 甲、D-筆-46 修訂「手機版同一套」） */
   const pickMarks = useDiaryPickMarks();
   const [q, setQ] = useState(diaryQuery);
-  /** 搜尋字還在、但主人點了某一則跳過去了 ⇒ 先看日視圖 */
+  /** 搜尋字還在、但主人點了某一則或選日跳過去了 ⇒ 先看時間流視圖 */
   const [hitsHidden, setHitsHidden] = useState(false);
   const composing = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const draft = useRef<DraftHandle>({ title: "", body: "" });
-  const draftEntityId = useMemo(() => (draftOpen ? uuid() : ""), [draftOpen, diaryDay]);
-  const scrollTo = useRef<string | null>(null);
+  const draftEntityId = useMemo(() => (draftOpen ? uuid() : ""), [draftOpen, draftDay]);
   const rootRef = useRef<HTMLDivElement>(null);
+  const moreSentinelRef = useRef<HTMLDivElement>(null);
 
-  // 進頁：以 store 目前的日把資料補一次（切 tab 回來時別台可能已改過）
+  // 進頁：以 store 目前狀態把時間流與記號補一次
   useEffect(() => {
     const st = useNotesStore.getState();
     void useAttachmentStore.getState().loadCounts("notes:note");
@@ -107,8 +119,18 @@ export function MobileDiary() {
     return () => window.clearTimeout(timer.current);
   }, []);
 
-  /** 翻日前：草稿有字先存（store.setDiaryDay 會關草稿；一併傳入預配 id 確保內嵌相片附件對齊） */
-  const leaveDay = async (go: () => void) => {
+  const entryFlushesRef = useRef<Map<string, () => Promise<void>>>(new Map());
+  const registerFlush = useCallback((id: string, fn: () => Promise<void>) => {
+    entryFlushesRef.current.set(id, fn);
+    return () => {
+      if (entryFlushesRef.current.get(id) === fn) {
+        entryFlushesRef.current.delete(id);
+      }
+    };
+  }, []);
+
+  /** 換日／開別日草稿／跨頁跳荷札前：目前開著的草稿若有字先存到原草稿日（帶預配 id 確保內嵌相片對齊），空草稿則清理孤兒附件並收起 */
+  const flushDraftBeforeLeave = useCallback(async (): Promise<boolean> => {
     const st = useNotesStore.getState();
     if (st.diaryDraftOpen && (draft.current.title.trim() || draft.current.body.trim())) {
       const cur = draft.current;
@@ -116,14 +138,66 @@ export function MobileDiary() {
         id: cur.entityId,
         title: cur.title,
         body: cur.body,
+        day: st.diaryDraftDay,
       });
-      if (!id && useNotesStore.getState().diaryDraftOpen) return; // 存檔失敗：草稿留著、不翻
+      if (!id && useNotesStore.getState().diaryDraftOpen) return false;
+      cur.settled = true;
       clearMobileDiaryDraftMemo();
-      draft.current = { title: "", body: "", entityId: uuid() };
+      draft.current = { title: "", body: "", entityId: uuid(), settled: true };
+    } else if (st.diaryDraftOpen) {
+      const orphanId = draft.current.entityId;
+      draft.current.settled = true;
+      clearMobileDiaryDraftMemo();
+      if (orphanId) void cleanupDraftAttachments(orphanId);
+      st.cancelDiaryDraft();
     }
+    return true;
+  }, []);
+
+  useEffect(() => {
+    const fn = async () => {
+      await Promise.all([...entryFlushesRef.current.values()].map((flushFn) => flushFn()));
+      await flushDraftBeforeLeave();
+    };
+    notesFlush.fn = fn;
+    return () => {
+      if (notesFlush.fn === fn) notesFlush.fn = null;
+    };
+  }, [flushDraftBeforeLeave]);
+
+  const leaveDay = async (go: () => void) => {
+    await Promise.all([...entryFlushesRef.current.values()].map((flushFn) => flushFn()));
+    if (!(await flushDraftBeforeLeave())) return;
     go();
   };
-  const goDay = (d: string) => void leaveDay(() => setDiaryDay(d));
+
+  /** 明確從月份條或日期挑選器選日：過去空日自動展開「補記 M月D日」草稿 */
+  const goPickDay = (d: string) =>
+    void leaveDay(() => {
+      setHitsHidden(true);
+      void setDiaryDay(d, { openBackfillIfEmpty: d < today });
+    });
+
+  /** 頁首 ‹ / › 單純翻日或「今天」：過去空日顯示輕巧補記引導卡，不強彈軟鍵盤 */
+  const goStepDay = (d: string) =>
+    void leaveDay(() => {
+      setHitsHidden(true);
+      void setDiaryDay(d);
+    });
+
+  const openDraftAt = (d: string) => {
+    const cur = useNotesStore.getState();
+    if (cur.diaryDraftOpen && cur.diaryDraftDay === d) {
+      const ta = rootRef.current?.querySelector<HTMLTextAreaElement>(".ns-notes-mentry.is-draft textarea");
+      ta?.focus();
+      ta?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" });
+      return;
+    }
+    void leaveDay(() => {
+      setHitsHidden(true);
+      openDiaryDraft(d);
+    });
+  };
 
   /* 搜尋 */
   const pushQuery = (text: string) => {
@@ -141,32 +215,75 @@ export function MobileDiary() {
     void setDiaryQuery("");
   };
   const showHits = !!diaryQuery.trim() && !hitsHidden;
+  const hitQ = diaryQuery.trim();
+  useBackLayer("notes.diary.search", !!hitQ && !hitsHidden, clearQuery, "page");
+  useBackLayer("notes.diary.searchBrowse", !!hitQ && hitsHidden, () => setHitsHidden(false), "page");
 
   const openHit = (id: string, day: string) =>
     void leaveDay(() => {
-      scrollTo.current = id;
       setHitsHidden(true);
-      openDiaryHit(id, day);
+      void openDiaryHit(id, day);
     });
 
-  // 搜尋字被 store 清掉（同步 wiped／別處清空）⇒ 框也清
   useEffect(() => {
     if (!diaryQuery) setQ((cur) => (composing.current ? cur : ""));
   }, [diaryQuery]);
 
-  // 跳到搜尋結果的那一篇：載到之後捲進視野
-  useLayoutEffect(() => {
-    const id = scrollTo.current;
-    if (!id || showHits) return;
-    const el = rootRef.current?.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
-    if (!el) return;
-    scrollTo.current = null;
-    el.scrollIntoView({ block: "start" });
-  }, [entries, showHits]);
+  /* ── 明確選日／搜尋命中跳轉捲動定位與 1.4 秒溫和高亮（3A-3） ── */
+  const lastScrolledTick = useRef(diaryDay < today || selectedId !== null ? -1 : jumpTick);
+  const [jumpHi, setJumpHi] = useState<{ day: string; entryId: string | null; tick: number } | null>(null);
+  useEffect(() => {
+    if (showHits) return;
+    if (jumpTick === lastScrolledTick.current) return;
+    if (loading && !allEntries.some((n) => n.entry_date === diaryDay) && !(draftOpen && draftDay === diaryDay)) return;
+    lastScrolledTick.current = jumpTick;
+    if (jumpTick <= 0 && diaryDay === today && !selectedId) return;
+
+    const curSel = useNotesStore.getState().diarySelectedId;
+    const selOnDay = curSel && allEntries.some((n) => n.id === curSel && n.entry_date === diaryDay) ? curSel : null;
+    const container = rootRef.current;
+    if (container) {
+      const targetEl = selOnDay
+        ? container.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(selOnDay)}"]`)
+        : container.querySelector<HTMLElement>(`[data-diary-day="${CSS.escape(diaryDay)}"]`);
+      if (targetEl) {
+        targetEl.scrollIntoView({
+          behavior: reducedMotion() ? "auto" : "smooth",
+          block: selOnDay ? "center" : "start",
+        });
+      }
+    }
+    setJumpHi({ day: diaryDay, entryId: selOnDay, tick: jumpTick });
+  }, [jumpTick, showHits, loading, allEntries, diaryDay, today, selectedId, draftOpen, draftDay]);
+
+  useEffect(() => {
+    if (!jumpHi) return;
+    const t = window.setTimeout(() => {
+      setJumpHi((cur) => (cur && cur.tick === jumpHi.tick ? null : cur));
+    }, 1450);
+    return () => window.clearTimeout(t);
+  }, [jumpHi]);
+
+  /* ── 時間流底端 IntersectionObserver 自動續載 ── */
+  useEffect(() => {
+    const el = moreSentinelRef.current;
+    if (!el || !hasMore || showHits || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (obsEntries) => {
+        if (!obsEntries.some((e) => e.isIntersecting)) return;
+        const cur = useNotesStore.getState();
+        if (cur.diaryLoadingMore || !cur.diaryHasMore) return;
+        void cur.loadMoreDiary();
+      },
+      { root: el.closest(".m-page"), rootMargin: "0px 0px 180px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, allEntries.length, showHits]);
 
   const isToday = diaryDay === today;
-  const empty = diaryEmptyText(isToday);
-  const hitQ = diaryQuery.trim();
+  const empty = diaryEmptyText(true);
+  const todayHead = diaryDayHeading(today, today);
 
   return (
     <div className="ns-notes-mdiary" ref={rootRef}>
@@ -176,11 +293,17 @@ export function MobileDiary() {
         today={today}
         diaryMarks={diaryMarks}
         footprintDays={footprintDays}
-        onPick={goDay}
+        onPick={goPickDay}
+        onStepMonth={goStepDay}
       />
 
       <div className="ns-notes-mdateline">
-        <button type="button" className="ns-notes-marrow" aria-label="前一天" onClick={() => goDay(addDays(diaryDay, -1))}>
+        <button
+          type="button"
+          className="ns-notes-marrow"
+          aria-label="前一天"
+          onClick={() => goStepDay(addDays(diaryDay, -1))}
+        >
           <IconLeft />
         </button>
         <button
@@ -197,12 +320,16 @@ export function MobileDiary() {
           className="ns-notes-marrow"
           aria-label="後一天"
           disabled={diaryDay >= today}
-          onClick={() => goDay(addDays(diaryDay, 1))}
+          onClick={() => goStepDay(addDays(diaryDay, 1))}
         >
           <IconRight />
         </button>
-        {/* 一律可按、看今天時只標 aria-current（跟桌機 DateNav 的「今天」同，DiaryHeader 10-22 裁定；UI 丙-6 回修） */}
-        <button type="button" className="ns-notes-mtodaybtn" aria-current={isToday ? "date" : undefined} onClick={() => { if (!isToday) goDay(today); }}>
+        <button
+          type="button"
+          className="ns-notes-mtodaybtn"
+          aria-current={isToday ? "date" : undefined}
+          onClick={() => goStepDay(today)}
+        >
           今天
         </button>
         <button
@@ -284,32 +411,149 @@ export function MobileDiary() {
         )
       ) : (
         <article className="ns-notes-msheetpage ns-notes-mdiarypage">
-          {entries.map((n) => (
-            <MobileDiaryEntry key={n.id} n={n} today={today} />
-          ))}
-          {draftOpen ? (
-            <MobileDiaryDraft
-              key={`${diaryDay}:${draftEntityId}`}
-              day={diaryDay}
-              today={today}
-              handle={draft}
-              initialEntityId={draftEntityId}
-            />
-          ) : entries.length === 0 && !loading ? (
+          {streamView.isFirstEmpty && !loading ? (
             <EmptyState
               tone="first"
               stamp={null}
               className="ns-notes-mnodiary"
               title={empty.text}
-              action={{ label: empty.button, icon: <IconPen />, onClick: openDiaryDraft }}
+              action={{ label: empty.button, icon: <IconPen />, onClick: () => openDraftAt(today) }}
             />
           ) : (
-            <div className="ns-notes-mmorebtn">
-              <button type="button" className="ns-notes-mbtn ns-btn btn-ghost" onClick={openDiaryDraft}>
-                <IconPlus />
-                再寫一篇
-              </button>
-            </div>
+            <>
+              {streamView.showTodayCompactPrompt && (
+                <section
+                  className={`ns-diary-todayprompt${jumpHi?.day === today && !jumpHi.entryId ? " is-jump-highlight" : ""}`}
+                  data-diary-day={today}
+                  aria-label={`今天 · ${todayHead.dateText}`}
+                >
+                  <div className="ns-diary-todayprompt-top">
+                    <div className="ns-diary-todayprompt-meta">
+                      <span className="ns-diary-relbadge is-today">今天</span>
+                      <span>
+                        {todayHead.dateText} {todayHead.weekdayText}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ns-diary-reportlink"
+                      aria-label={`前往 ${todayHead.dateText} 一日運行專頁`}
+                      onClick={() => void leaveDay(() => openReportDaySpread(today, "mobile"))}
+                    >
+                      運行實績 ›
+                    </button>
+                  </div>
+                  <div className="ns-diary-todayprompt-row">
+                    <p className="ns-diary-todayprompt-hint">記下今天的一段風景或心情…</p>
+                    <button
+                      type="button"
+                      className="ns-notes-mbtn ns-btn btn-ghost"
+                      onClick={() => openDraftAt(today)}
+                    >
+                      <IconPen />
+                      寫今天的日記
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {streamView.sections.map((sec) => {
+                const head = diaryDayHeading(sec.day, today);
+                const secHighlighted = jumpHi?.day === sec.day && !jumpHi.entryId;
+                return (
+                  <section
+                    key={sec.day}
+                    className={`ns-diary-daysec${sec.day === diaryDay ? " is-focused-day" : ""}${secHighlighted ? " is-jump-highlight" : ""}`}
+                    data-diary-day={sec.day}
+                    aria-label={`${head.yearText ? head.yearText + " " : ""}${head.dateText} 日記`}
+                  >
+                    <header className="ns-diary-dayhead">
+                      <div className="ns-diary-daytitle">
+                        {sec.isToday && (
+                          <>
+                            <span className="ns-diary-relbadge is-today">今天</span>
+                            <span className="ns-diary-relsep" aria-hidden="true">
+                              ·
+                            </span>
+                          </>
+                        )}
+                        {head.yearText && <span className="ns-diary-year">{head.yearText}</span>}
+                        <h2 className="ns-diary-datetext">{head.dateText}</h2>
+                        <span className="ns-diary-weekday">{head.weekdayText}</span>
+                        {!sec.isToday && head.relBadge && (
+                          <span className="ns-diary-relbadge">{head.relBadge}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="ns-diary-reportlink"
+                        aria-label={`前往 ${head.dateText} 一日運行專頁`}
+                        onClick={() => void leaveDay(() => openReportDaySpread(sec.day, "mobile"))}
+                      >
+                        運行實績 ›
+                      </button>
+                    </header>
+
+                    {sec.entries.map((n) => (
+                      <MobileDiaryEntry
+                        key={n.id}
+                        n={n}
+                        today={today}
+                        jumpHighlighted={jumpHi?.entryId === n.id}
+                        registerFlush={registerFlush}
+                      />
+                    ))}
+
+                    {sec.hasDraft ? (
+                      <MobileDiaryDraft
+                        key={`${sec.day}:${draftEntityId}`}
+                        day={sec.day}
+                        today={today}
+                        existingCount={sec.entries.length}
+                        handle={draft}
+                        initialEntityId={draftEntityId}
+                      />
+                    ) : sec.entries.length > 0 ? (
+                      <div className="ns-diary-addmore">
+                        <button
+                          type="button"
+                          className="ns-notes-mbtn ns-btn btn-ghost"
+                          onClick={() => openDraftAt(sec.day)}
+                        >
+                          <IconPlus />
+                          再記一篇
+                        </button>
+                      </div>
+                    ) : sec.isEmptyBackfillPrompt ? (
+                      <div className="ns-diary-backfillcard">
+                        <p className="ns-diary-backfillcard-text">這一天沒有留下日記</p>
+                        <button
+                          type="button"
+                          className="ns-notes-mbtn ns-btn btn-ghost"
+                          onClick={() => openDraftAt(sec.day)}
+                        >
+                          <IconPen />
+                          補記 {fmtCompactMonthDay(sec.day)}
+                        </button>
+                      </div>
+                    ) : null}
+                  </section>
+                );
+              })}
+
+              {hasMore && (
+                <div ref={moreSentinelRef} className="ns-diary-loadmore">
+                  <button
+                    type="button"
+                    className="ns-notes-mbtn ns-btn btn-ghost"
+                    disabled={loadingMore}
+                    onClick={() => void useNotesStore.getState().loadMoreDiary()}
+                  >
+                    {loadingMore ? "載入更早的手札…" : "載入更早的手札"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </article>
       )}
@@ -328,7 +572,7 @@ export function MobileDiary() {
           ]}
           onPick={(d) => {
             setPickDay(false);
-            if (d !== diaryDay) goDay(d);
+            goPickDay(d);
           }}
           onClose={() => setPickDay(false)}
           backId="notes.diary.pickDay"

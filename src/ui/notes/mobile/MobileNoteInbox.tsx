@@ -322,47 +322,53 @@ function NoteCard({
           {...hold.bind}
         >
           {selecting && <SelectCheck picked={picked} />}
-          <UketsukeSeal day={stampDay} size={42} />
-          <span className="ns-notes-mslip-text">{text}</span>
-          <span className="ns-notes-mmeta">
-            <span className="ns-notes-mkind">未整理的筆記</span>
-            <span className="sep">・</span>
-            <span>
-              {shortDay(day)} {hhmm(at)}
-              {inboxSort === "updated" && n.updated_at !== n.noted_at ? " 修改" : ""}
+          <span className="ns-notes-mslip-main">
+            <span className="ns-notes-mslip-text">{text}</span>
+            <span className="ns-notes-mmeta">
+              <span className="ns-notes-mkind">未整理的筆記</span>
+              <span className="sep">・</span>
+              <span>
+                {shortDay(day)} {hhmm(at)}
+                {inboxSort === "updated" && n.updated_at !== n.noted_at ? " 修改" : ""}
+              </span>
+              {lines > 1 && (
+                <>
+                  <span className="sep">・</span>
+                  <span>{lines} 行</span>
+                </>
+              )}
             </span>
-            {lines > 1 && (
-              <>
-                <span className="sep">・</span>
-                <span>{lines} 行</span>
-              </>
-            )}
+            <EntityTagPills
+              entityType="note"
+              entityId={n.id}
+              max={3}
+              compact
+              onPick={selecting ? false : undefined}
+              className="ns-notes-mitags"
+            />
           </span>
-          <EntityTagPills
-            entityType="note"
-            entityId={n.id}
-            max={3}
-            compact
-            onPick={selecting ? false : undefined}
-            className="ns-notes-mitags"
-          />
+          <span className="ns-notes-mslip-stamp">
+            <UketsukeSeal day={stampDay} size={42} />
+          </span>
         </div>
-        {sel && (
-          <div className="ns-notes-mdest is-four" role="group" aria-label="去處">
-            <button type="button" className="ns-notes-mact" onClick={() => openPreviewFromNote(n.id)}>
-              變待辦
-            </button>
-            <button type="button" className="ns-notes-mact" onClick={() => void keepNote(n.id)}>
-              留作筆記
-            </button>
-            <button type="button" className="ns-notes-mact" onClick={() => void noteToDiary(n.id)}>
-              記成日記
-            </button>
-            <button type="button" className="ns-notes-mact quiet ns-btn-danger" onClick={() => void deleteNote(n.id)}>
-              刪除
-            </button>
+        <div className="ns-notes-mdest-wrap" inert={!sel}>
+          <div className="ns-notes-mdest-clip">
+            <div className="ns-notes-mdest is-four" role="group" aria-label="去處">
+              <button type="button" className="ns-notes-mact" onClick={() => openPreviewFromNote(n.id)}>
+                變待辦
+              </button>
+              <button type="button" className="ns-notes-mact" onClick={() => void keepNote(n.id)}>
+                留作筆記
+              </button>
+              <button type="button" className="ns-notes-mact" onClick={() => void noteToDiary(n.id)}>
+                記成日記
+              </button>
+              <button type="button" className="ns-notes-mact quiet ns-btn-danger" onClick={() => void deleteNote(n.id)}>
+                刪除
+              </button>
+            </div>
           </div>
-        )}
+        </div>
       </div>
     </li>
   );
@@ -433,6 +439,8 @@ function TicketCard({
             <span className="fare">臨時券</span>
             <span className="ns-notes-mtk-title">{t.name}</span>
             <span className="ns-notes-mmeta">
+              <span className="ns-notes-mkind">臨時車票</span>
+              <span className="sep">・</span>
               <span>沒有日期</span>
               <span className="sep">・</span>
               <span>
@@ -452,23 +460,25 @@ function TicketCard({
             <UketsukeSeal day={stampDay} size={42} />
           </span>
         </div>
-        {sel && (
-          // 己-2 A5（D-主-414）：面上留排日期的三顆＋「更多」；掛進列車、掛上路線、荷札、刪除收進「更多」的動作清單
-          <div className="ns-notes-mdest is-four" role="group" aria-label="去處">
-            <button type="button" className="ns-notes-mact" onClick={() => void scheduleTicket(t.id, today)}>
-              排今天
-            </button>
-            <button type="button" className="ns-notes-mact" onClick={() => void scheduleTicket(t.id, addDays(today, 1))}>
-              排明天
-            </button>
-            <button type="button" className="ns-notes-mact" onClick={() => onPop("someday")}>
-              挑日期
-            </button>
-            <button type="button" className="ns-notes-mact" aria-haspopup="dialog" onClick={() => onPop("more")}>
-              更多…
-            </button>
+        {/* 己-2 A5（D-主-414）＋ 3A-4：面上留排日期的三顆＋「更多」；常駐 DOM 搭配 grid-template-rows: 0fr -> 1fr 與 inert 平滑過渡 */}
+        <div className="ns-notes-mdest-wrap" inert={!sel}>
+          <div className="ns-notes-mdest-clip">
+            <div className="ns-notes-mdest is-four" role="group" aria-label="去處">
+              <button type="button" className="ns-notes-mact" onClick={() => void scheduleTicket(t.id, today)}>
+                排今天
+              </button>
+              <button type="button" className="ns-notes-mact" onClick={() => void scheduleTicket(t.id, addDays(today, 1))}>
+                排明天
+              </button>
+              <button type="button" className="ns-notes-mact" onClick={() => onPop("someday")}>
+                挑日期
+              </button>
+              <button type="button" className="ns-notes-mact" aria-haspopup="dialog" onClick={() => onPop("more")}>
+                更多…
+              </button>
+            </div>
           </div>
-        )}
+        </div>
         {more && (
           <MSheet list title={t.name} onClose={onCloseMore} backId="notes.inbox.more" backKind="sheet">
             <MSheetItem

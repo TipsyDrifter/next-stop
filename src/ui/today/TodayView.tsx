@@ -188,7 +188,7 @@ export function TodayView() {
   }, [runOverrides]);
 
   const hasSeatSlots = useMemo(
-    () => c.rows.some((r) => !r.seated_into && canActAsSeatSlot(r, isSettled(r))),
+    () => c.rows.some((r) => Boolean(r.is_placeholder) && !r.seated_into && canActAsSeatSlot(r, isSettled(r))),
     [c.rows],
   );
 

@@ -10,7 +10,8 @@
 .ns-tk,
 .ns-tk-m,
 .ns-tk-side,
-.ns-tk-dialog {
+.ns-tk-dialog,
+.ns-tk-pop {
   --ns-tk-hover: var(--hover-bg);
   --ns-tk-sel: var(--sel-bg);
 }
@@ -21,7 +22,8 @@
    UI 丙-1：值指回語意層 --glass-edge／--float-bg／--glass-hi（兩主題由 theme.css 換值，原本的銀河覆寫區塊刪掉）。 */
 .ns-tk,
 .ns-tk-side,
-.ns-tk-dialog {
+.ns-tk-dialog,
+.ns-tk-pop {
   --ns-tk-glass: var(--glass-edge);
   --ns-tk-float: var(--float-bg);
   --ns-tk-hi: var(--glass-hi); /* 粉彩是零陰影（不是 none），串在陰影清單裡才不會整條失效 */
@@ -279,8 +281,70 @@
 .ns-tk-bigticket, .ns-tk-acctcard { position: relative; animation: nsTkRise .22s cubic-bezier(.2, .9, .3, 1.08); }
 @keyframes nsTkRise { from { opacity: 0; transform: translateY(6px); } }
 
-/* 票根（上）：類型 Segmented＋票號；右邊讓出紙右上的 ×（P1 A 案）。撕線另畫（.ns-tk-bt-tear，T2 區） */
-.ns-tk-bt-stub { height: 44px; display: flex; align-items: center; gap: 10px; padding-right: 34px; }
+/* 票頭身分（D-1.47-2）：新記一筆（清爽素箋新票眉標＋標題）vs 帳目詳情（低一階溫潤用過紙襯＋原交易日時與票號） */
+.ns-tk-bt-head {
+  display: grid;
+  gap: 3px;
+  padding: 2px 34px 10px 0;
+  margin-bottom: 4px;
+}
+.ns-tk-bt-head.is-new {
+  border-bottom: 1px dashed var(--color-line);
+  margin-bottom: 8px;
+}
+.ns-tk-bt-head.is-new .techo-overline { color: var(--accent); }
+.ns-tk-bt-head.is-entry {
+  margin: -11px -26px 6px;
+  padding: 12px 54px 10px 26px;
+  background: color-mix(in srgb, var(--color-paper-used) 65%, transparent);
+  border-bottom: 1px solid var(--color-line);
+}
+.ns-tk-bt-titleline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ns-tk-bt-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .12em;
+  color: var(--color-ink);
+}
+.ns-tk-bt-dirty {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-badge);
+  background: var(--sel-bg);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  letter-spacing: .08em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.ns-tk-bt-meta {
+  margin: 1px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.ns-tk-bt-meta .dot { color: var(--color-ink-faint); }
+.ns-tk-bt-meta .ns-tk-serial { margin-left: 0; }
+
+/* 票根（上）：類型 Segmented＋票號；票頭已避開右上 ×，票根可自然撐滿全寬 */
+.ns-tk-bt-stub { height: 40px; display: flex; align-items: center; gap: 10px; }
+.ns-tk-serial.is-stamp-note { color: var(--stamp-ink); letter-spacing: .1em; }
 /* 精算的鎖定章（大票票根；可選的類型是 Segmented） */
 .ns-tk-kind { display: inline-grid; grid-auto-flow: column; border: 1px solid var(--color-line); border-radius: var(--radius-ctl); overflow: hidden; }
 .ns-tk-kind.is-locked { padding: 4px 12px; font-family: var(--font-display); font-weight: 600; font-size: 12.5px; letter-spacing: .3em; color: var(--stamp-ink); border-style: dashed; } /* 字面值：印章家族照原型 */
@@ -318,8 +382,9 @@
   font-family: var(--font-display); font-weight: 600; font-size: 12px; color: var(--color-ink); /* 字面值：帳本金額襯線（含幣別小字）照原型 */
 }
 
-/* 検印位（右上）：支出＝虛線空欄；收入＝領収（朱圓）；轉帳＝振替、校正＝精算（墨角印） */
+/* 検印位（右上）：支出＝虛線空欄；收入＝領収（朱圓）；轉帳＝振替、校正＝精算（墨角印）；新票未入帳時淡墨預覽 */
 .ns-tk-bt-seal { position: absolute; top: 10px; right: 0; width: 62px; height: 62px; display: grid; place-items: center; pointer-events: none; }
+.ns-tk-bt-seal.is-preview { opacity: .45; }
 .ns-tk-bt-seal .ns-tk-kakuin { font-size: 13px; padding: 5px 8px 4px 11px; letter-spacing: .3em; } /* 字面值：印章家族照原型 */
 
 /* 欄位列（panel.css .field／.lbl 同值；本線自己寫一份，不靠 panel.css 的載入） */
@@ -358,13 +423,20 @@ textarea.ns-tk-textin, .ns-tk-notewrap textarea { resize: none; line-height: 1.6
 }
 .ns-tk-datechip:hover, .ns-tk-datechip[aria-expanded="true"] { border-color: var(--accent); color: var(--color-ink); }
 .ns-tk-datechip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.ns-tk-datepop { left: 0; top: calc(100% + 4px); }
+.ns-datepick.anchored.ns-tk-datepop { z-index: 62; }
 .ns-tk-toamt { display: flex; align-items: baseline; gap: 6px; }
 .ns-tk-toamt small { font-family: var(--font-latin); font-size: 10px; letter-spacing: .08em; color: var(--color-ink-soft); } /* 字面值：帳本金額襯線（含幣別小字）照原型 */
 
 /* 操作列：黏在紙底（margin-top:auto＋T2 區的捲動區 flex 欄）、虛線橫跨整張紙 */
 .ns-tk-bt-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: auto -26px 0; padding: 10px 20px 14px; border-top: 1px dashed var(--color-dash); }
-.ns-tk-bt-foot .ns-tk-btn { padding-inline: 8px; gap: 5px; letter-spacing: .06em; } /* 存並再記／存檔／Esc 放棄 一行放得下（側板 340）：只收左右內距與字距，高度照 .ns-btn */
+.ns-tk-bt-foot.is-confirm {
+  background: color-mix(in srgb, var(--color-paper-used) 55%, var(--color-paper));
+  border-top-style: solid;
+  border-top-color: var(--color-line);
+}
+.ns-tk-bt-foot .ns-tk-btn { padding-inline: 8px; gap: 5px; letter-spacing: .06em; } /* 存並再記／入帳／Esc 放棄 一行放得下（側板 340）：只收左右內距與字距，高度照 .ns-btn */
+.ns-tk-bt-foot .ns-tk-bt-saveedit,
+.ns-tk-bt-foot .ns-tk-bt-del { margin-left: auto; }
 .ns-tk-saved { margin-left: auto; font-size: var(--fs-xs); letter-spacing: .2em; color: var(--color-ink-faint); transition: color .3s; }
 .ns-tk-saved.flash { color: var(--accent); }
 [data-theme="dark"] .ns-tk-saved.flash { color: var(--color-gold); } /* 金＝銀河規則：「已存」閃一下（銀河作用中＝金，同 --accent） */
@@ -532,7 +604,13 @@ textarea.ns-tk-textin, .ns-tk-notewrap textarea { resize: none; line-height: 1.6
 .ns-tk-found { margin-left: auto; font-size: var(--fs-sm); letter-spacing: .06em; color: var(--color-ink-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ns-tk-found.is-hint { font-size: 11.5px; opacity: .85; } /* 字面值：11.5px 不在桌機字階，照原型 */
 .ns-tk-found + .ns-tk-btn { margin-left: 2px; }
-.ns-tk-fpop { left: 0; top: calc(100% + 4px); min-width: 220px; }
+.ns-tk-pop.ns-tk-fpop {
+  position: fixed;
+  z-index: 60;
+  min-width: 220px;
+  background: color-mix(in srgb, var(--ns-tk-float) 90%, var(--color-paper));
+}
+[data-theme="dark"] .ns-tk-pop.ns-tk-fpop { background: var(--ns-tk-float); }
 .ns-tk-fpop.is-tall { max-height: 440px; width: 260px; max-width: 260px; }
 .ns-tk-fpop .opt .roundel { margin-right: 2px; }
 .ns-tk-fpop .opt .unc { color: var(--color-ink-soft); }
@@ -962,7 +1040,7 @@ textarea.ns-tk-textin, .ns-tk-notewrap textarea { resize: none; line-height: 1.6
    同一天沒有說明行（dateLabel="other" 不寫日期）——說明行沒字時不佔高度，打字預覽／錯字／跨天赭字才出現 */
 .ns-tk-clock { display: block; min-width: 0; }
 .ns-tk-clock .ns-clock { align-items: flex-start; }
-.ns-tk-clock .ns-clock-foot { justify-content: flex-start; padding-left: 42px; }
+.ns-tk-clock .ns-clock-foot { justify-content: flex-start; padding-left: 0; }
 .ns-tk-clock .ns-clock-inwrap .techo-input.ns-clock-in { display: inline-block; width: 76px; padding: 0; }
 .ns-tk-clock .ns-clock-foot:not(.is-ok):not(.is-err):not(:has(.ns-clock-date)) { display: none; }
 /* 錯字說明（「看不懂，例：0830、8:30、25:00」）比 −15 右邊的空間長：靠值欄左緣、可折行，不衝出紙 */
@@ -972,7 +1050,7 @@ textarea.ns-tk-textin, .ns-tk-notewrap textarea { resize: none; line-height: 1.6
 /* F2 定期帳規則編輯器的時刻：同一支 ClockInput compact；說明行只在打錯時出現（dateLabel={false}） */
 .ns-tk-re-clock { display: block; min-width: 0; }
 .ns-tk-re-clock .ns-clock { align-items: flex-start; }
-.ns-tk-re-clock .ns-clock-foot { justify-content: flex-start; padding-left: 42px; }
+.ns-tk-re-clock .ns-clock-foot { justify-content: flex-start; padding-left: 0; }
 .ns-tk-re-clock .ns-clock-inwrap .techo-input.ns-clock-in { display: inline-block; width: 76px; padding: 0; }
 .ns-tk-re-clock .ns-clock-foot:not(.is-err) { display: none; }
 /* 打錯時說明行長出來：欄名留在第一行（不跟著置中往下掉） */

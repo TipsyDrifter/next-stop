@@ -13,9 +13,20 @@
  *
  * 守則：比較用中性 ▲▼（不用紅綠）；圖表墨色；朱只給済；赭只給誤點與締切；日記只標寫了的日子。
  */
-import { type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { NodeRow } from "../../domain";
 import {
+  buildReportTrendModel,
   deltaText,
   formatReportMoney,
   formatReportMoneyDelta,
@@ -24,6 +35,7 @@ import {
   type ReportPeriodSpec,
   type ReportRow,
   type ReportSumRow,
+  type ReportTrendMetric,
 } from "../../domain/report";
 import { fmtDur } from "../../domain/timetable";
 import { fmtDelta } from "../../domain/timetableStats";
@@ -31,6 +43,7 @@ import { useReportStore, type ReportDays } from "../../store/reportStore";
 import { isTicketAmountMasked, useTicketStore } from "../../store/ticketStore";
 import { IconChevron } from "../common/icons";
 import { RouteRoundel } from "../common/RouteRoundel";
+import { Segmented, type SegmentedOption } from "../common/Segmented";
 import { GNAV_ICONS } from "../sidebar/gnavIcons";
 import { DateSeal, SealDone } from "../stamps";
 import { ReportFilterBar, ReportPeriodControls } from "./ReportFilterBar";
@@ -330,6 +343,273 @@ function DueCard({ r, shell, routes }: { r: OperationReport; shell: ReportShellK
         </div>
       )}
     </Card>
+  );
+}
+
+/* ═══════════ 4B-3：區間運行趨勢直條圖（與時刻表 TrendChart 同套座標軸骨架，素雅墨色語彙） ═══════════ */
+
+function useBoxWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setW(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
+export function ReportTrendChart({
+  r,
+  shell,
+  masked,
+  onOpenDay,
+}: {
+  r: OperationReport;
+  shell: ReportShellKind;
+  masked: boolean;
+  onOpenDay: (day: string) => void;
+}) {
+  const desktop = shell === "desktop";
+  const [metric, setMetric] = useState<ReportTrendMetric>("seals");
+  const [hover, setHover] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [boxRef, W] = useBoxWidth<HTMLDivElement>();
+
+  const metricOptions = useMemo<SegmentedOption<ReportTrendMetric>[]>(() => {
+    const opts: SegmentedOption<ReportTrendMetric>[] = [{ value: "seals", label: "車票済" }];
+    if (r.time !== null) opts.push({ value: "time", label: "投入時數" });
+    if (r.money !== null) opts.push({ value: "money", label: "相關支出" });
+    return opts;
+  }, [r.time, r.money]);
+
+  const effectiveMetric: ReportTrendMetric = metricOptions.some((o) => o.value === metric) ? metric : "seals";
+  const dec = r.money?.decimals ?? 0;
+
+  useEffect(() => {
+    setHover(null);
+    setPicked(null);
+  }, [r.range.from, r.range.to, effectiveMetric]);
+
+  const model = useMemo(
+    () => buildReportTrendModel(r.days, effectiveMetric, { decimals: dec, masked }),
+    [r.days, effectiveMetric, dec, masked],
+  );
+
+  const n = r.days.length;
+  if (n < 2) return null;
+
+  const sel = hover ?? (picked !== null && picked < n ? picked : n - 1);
+  const selDay = r.days[sel] ?? r.days[n - 1];
+
+  const H = desktop ? 172 : 156;
+  const padL = effectiveMetric === "money" ? 44 : 36;
+  const padB = 22;
+  const padT = 12;
+  const ih = H - padB - padT;
+  const iw = Math.max(0, W - padL - 4);
+  const slot = n ? iw / n : 0;
+  const bw = Math.max(1.4, Math.min(26, slot * 0.62));
+  const yOfRatio = (ratio: number): number => padT + ih - ratio * ih;
+  const every = !desktop && n > 10 ? Math.max(2, Math.ceil(n / 7)) : n > 16 ? Math.ceil(n / 12) : 1;
+
+  const onBarActivate = (idx: number, day: string) => {
+    if (desktop) {
+      setPicked(idx);
+      onOpenDay(day);
+      return;
+    }
+    if (sel === idx) {
+      onOpenDay(day);
+    } else {
+      setPicked(idx);
+    }
+  };
+
+  const onBarKeyDown = (e: KeyboardEvent<SVGRectElement>, idx: number, day: string) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    setPicked(idx);
+    onOpenDay(day);
+  };
+
+  return (
+    <section className="ns-rp-trend" aria-label="區間運行趨勢">
+      <div className="ns-rp-trend-ch">
+        <div className="ns-rp-trend-title">
+          <h4>區間運行趨勢</h4>
+          <span className="ns-rp-trend-sub">
+            {r.range.label} · 共 {n} 日
+          </span>
+        </div>
+        {metricOptions.length > 1 && (
+          <Segmented
+            options={metricOptions}
+            value={effectiveMetric}
+            onChange={setMetric}
+            compact
+            aria-label="趨勢圖指標切換"
+            className="ns-rp-trend-seg"
+          />
+        )}
+      </div>
+
+      {selDay && (
+        <div className="ns-rp-trend-det" aria-live="polite">
+          <span className="ns-rp-trend-dlbl">
+            <b className="num">{md(selDay.day)}</b>
+            <small>（週{wd(selDay.day)}）</small>
+            {selDay.isToday && <em>今天</em>}
+          </span>
+
+          <span className={"ns-rp-trend-ditem" + (effectiveMetric === "seals" ? " is-active" : "")}>
+            車票済 <b className="num">{selDay.seals}</b>
+            {selDay.late > 0 && <span className="late">誤點 {selDay.late}</span>}
+          </span>
+
+          {selDay.timeMs !== null && (
+            <span className={"ns-rp-trend-ditem" + (effectiveMetric === "time" ? " is-active" : "")}>
+              投入 <b className="num">{fmtDur(selDay.timeMs)}</b>
+            </span>
+          )}
+
+          {selDay.spent !== null && (
+            <span className={"ns-rp-trend-ditem" + (effectiveMetric === "money" ? " is-active" : "")}>
+              支出 <b className="amt">{formatReportMoney(selDay.spent, dec, masked)}</b>
+            </span>
+          )}
+
+          {selDay.notes !== null && (selDay.notes > 0 || selDay.diary) && (
+            <span className="ns-rp-trend-ditem">
+              筆記 <b className="num">{selDay.notes}</b>
+              {selDay.diary && <span className="dia-txt">· 日記</span>}
+            </span>
+          )}
+
+          <button
+            type="button"
+            className="ns-rp-trend-open"
+            onClick={() => onOpenDay(selDay.day)}
+            aria-label={`開啟 ${md(selDay.day)} 一日運行專頁`}
+          >
+            一日專頁 <span aria-hidden="true">›</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        className="ns-rp-trend-box"
+        ref={boxRef}
+        onMouseLeave={desktop ? () => setHover(null) : undefined}
+      >
+        {W > 0 && (
+          <svg
+            className="ns-rp-trend-svg"
+            width={W}
+            height={H}
+            viewBox={`0 0 ${W} ${H}`}
+            role="group"
+            aria-label={`區間運行趨勢（${metricOptions.find((o) => o.value === effectiveMetric)?.label ?? ""}）`}
+          >
+            {model.ticks.map((tk, idx) => {
+              const y = yOfRatio(tk.ratio);
+              return (
+                <g key={idx}>
+                  <line
+                    className={"tr-grid" + (tk.isBase ? " is-base" : "")}
+                    x1={padL}
+                    x2={W - 2}
+                    y1={y}
+                    y2={y}
+                  />
+                  <text className="tr-y" x={padL - 6} y={y + 3.5} textAnchor="end">
+                    {tk.label}
+                  </text>
+                </g>
+              );
+            })}
+
+            {model.bars.map((bp, i) => {
+              const cx = padL + slot * i + slot / 2;
+              const x = cx - bw / 2;
+              const y0 = yOfRatio(0);
+              const yt = yOfRatio(bp.ratio);
+              const barH = bp.ratio > 0 ? Math.max(1.2, y0 - yt) : 0;
+              const hitPad = slot >= 6 ? 1 : 0;
+              const showTick = (n - 1 - i) % every === 0;
+              const dayObj = r.days[i];
+              const ariaText = `${md(bp.day)}（週${wd(bp.day)}）：${bp.formattedValue}`;
+              return (
+                <g key={bp.day}>
+                  <rect
+                    className={"tr-hit" + (i === sel ? " is-sel" : "")}
+                    x={padL + slot * i + hitPad}
+                    y={padT - 8}
+                    width={Math.max(1, slot - hitPad * 2)}
+                    height={ih + 8}
+                    rx={2}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={ariaText}
+                    onMouseEnter={desktop ? () => setHover(i) : undefined}
+                    onFocus={() => setPicked(i)}
+                    onClick={() => onBarActivate(i, bp.day)}
+                    onKeyDown={(e) => onBarKeyDown(e, i, bp.day)}
+                  />
+                  {barH > 0 && (
+                    <rect
+                      className={"tr-bar" + (bp.masked ? " is-masked" : "") + (i === sel ? " is-sel" : "")}
+                      x={x}
+                      y={y0 - barH}
+                      width={bw}
+                      height={barH}
+                      rx={1}
+                      pointerEvents="none"
+                    />
+                  )}
+                  {bp.isToday && barH > 0 && !bp.masked && (
+                    <rect
+                      className="tr-cur"
+                      x={x - 2}
+                      y={y0 - barH - 2}
+                      width={bw + 4}
+                      height={barH + 2}
+                      rx={1.5}
+                      pointerEvents="none"
+                    />
+                  )}
+                  {bp.isToday && barH > 0 && !bp.masked && (
+                    <line
+                      className="tr-live"
+                      x1={x - 3}
+                      x2={x + bw + 3}
+                      y1={y0 - barH - 5}
+                      y2={y0 - barH - 5}
+                      pointerEvents="none"
+                    />
+                  )}
+                  {showTick && dayObj && (
+                    <text
+                      className={"tr-x" + (dayObj.isToday ? " is-cur" : "")}
+                      x={cx}
+                      y={H - 6}
+                      textAnchor="middle"
+                      pointerEvents="none"
+                    >
+                      {md(bp.day)}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -636,6 +916,9 @@ export function ReportBody({
         range={r.range}
         onChange={onPeriodChange}
       />
+      {r.days.length >= 2 && (
+        <ReportTrendChart r={r} shell={shell} masked={amountMasked} onOpenDay={handleOpenDay} />
+      )}
       <ReportTable r={r} shell={shell} masked={amountMasked} onOpenDay={handleOpenDay} />
 
       <RouteRankSection r={r} shell={shell} masked={amountMasked} />

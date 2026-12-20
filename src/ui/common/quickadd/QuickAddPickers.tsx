@@ -24,6 +24,7 @@ import { Segmented } from "../Segmented";
 import { clockBounds, clockSeed, clockToMs, msToClock } from "../../panel/clockValue";
 import type { QuickAddApi } from "./useQuickAdd";
 import { NO_DEST, PRIORITY_TEXT, type QuickChipKey } from "./quickAddModel";
+import { QuickRepeatFooter } from "./QuickRepeatFooter";
 import "../../notes/notes.css";
 
 export interface QuickPickersProps {
@@ -111,16 +112,18 @@ export function QuickPickers({ api, open, anchor, onClose, onDismiss, refocus }:
           onClose={dismiss}
         />
       );
-    case "date":
+    case "date": {
+      const canRepeat = api.target.kind !== "branch";
+      const hasRepeat = canRepeat && Boolean(v.repeatRule);
       return (
         <DatePicker
           anchor={anchor}
           className="ns-qa-pop"
-          label="乘車日"
+          label={hasRepeat ? "乘車日（定期起算）" : "乘車日"}
           value={v.scheduledOn}
-          endValue={v.scheduledEnd}
-          isMultiDay={v.isMultiDay}
-          allowRange
+          endValue={hasRepeat ? null : v.scheduledEnd}
+          isMultiDay={hasRepeat ? false : v.isMultiDay}
+          allowRange={!hasRepeat}
           markValue
           min={api.today}
           today={api.today}
@@ -138,9 +141,21 @@ export function QuickPickers({ api, open, anchor, onClose, onDismiss, refocus }:
             done();
           }}
           clearLabel="無日期"
+          footer={
+            canRepeat ? (
+              <QuickRepeatFooter
+                variant="desk"
+                value={v.repeatRule}
+                anchorDay={v.scheduledOn ?? api.today}
+                onChange={api.setRepeatRule}
+                onDone={done}
+              />
+            ) : undefined
+          }
           onClose={dismiss}
         />
       );
+    }
     case "due": {
       const syncAnchor = v.scheduledEnd ?? v.scheduledOn;
       const dueQuick = dueQuickSet(api.today, { scheduledOn: syncAnchor, weekStart });

@@ -29,9 +29,13 @@ function mk(init) {
 }
 `;
 const FAKE_UI = `${MINI_STORE}
+globalThis.__tkTestToasts = [];
 export const useUiStore = mk({
   dayStartHour: 0, weekStart: 1, toasts: [],
-  showToast(t) { useUiStore.setState({ toasts: useUiStore.getState().toasts.concat([t]) }); },
+  showToast(t) {
+    globalThis.__tkTestToasts.push(t);
+    useUiStore.setState({ toasts: useUiStore.getState().toasts.concat([t]) });
+  },
   async askConfirm() { return true; },
 });
 `;
@@ -48,10 +52,24 @@ export const settingsRepo = {
 };
 `;
 const FAKE_TAG_REPO = `
+globalThis.__tkTestTags = globalThis.__tkTestTags ?? new Map();
 const empty = () => ({ createdTagIds: [], createdTaggingIds: [], tagsBefore: [], taggingsBefore: [], notesBefore: [] });
 export const tagRepo = {
-  async listTagsOf() { return []; },
-  async setTags() { return { receipt: empty(), created: [] }; },
+  async listTagsOf(type, id) {
+    const arr = globalThis.__tkTestTags.get(type + ":" + id) ?? [];
+    return arr.map((name, i) => ({ id: "tag-" + i, name }));
+  },
+  async setTags(type, id, names) {
+    const key = type + ":" + id;
+    const prev = globalThis.__tkTestTags.get(key) ?? [];
+    const next = Array.from(names);
+    globalThis.__tkTestTags.set(key, next);
+    const changed = prev.join("\\0") !== next.join("\\0");
+    return {
+      receipt: changed ? { ...empty(), createdTaggingIds: ["tg-1"] } : empty(),
+      created: [],
+    };
+  },
 };
 `;
 const FAKE_TAG_STORE = `${MINI_STORE}
@@ -90,6 +108,9 @@ registerHooks({
       if (specifier === "./syncRepository") return { url: dataUrl(FAKE_SYNC), shortCircuit: true };
       if (specifier === "@tauri-apps/api/core") return { url: dataUrl(FAKE_CORE), shortCircuit: true };
       if (specifier === "../data") return { url: dataUrl(FAKE_DATA), shortCircuit: true };
+      if (parent.includes("/src/store/editUndoStore") && specifier === "./uiStore") {
+        return { url: dataUrl(FAKE_UI), shortCircuit: true };
+      }
       if (parent.includes("/src/store/ticketStore")) {
         if (specifier === "../data/ticketRepository") return { url: dataUrl(FAKE_REPO), shortCircuit: true };
         if (specifier === "./uiStore") return { url: dataUrl(FAKE_UI), shortCircuit: true };
@@ -106,7 +127,7 @@ registerHooks({
   },
 });
 
-const { ticketId } = await import("../domain/ticket.ts");
+const { applyEntryPatch, buildEntryRow, ticketId } = await import("../domain/ticket.ts");
 const { DEFAULT_ENTRY_SORT, EMPTY_FILTER, isInMonthFilterActive, matchesQuery, newestFirst } = await import("../domain/ticketView.ts");
 
 const NOW = "2026-11-15T09:00:00.000Z";
@@ -172,12 +193,46 @@ const repo = {
   async hasAnyEntry() { return true; },
   async listEntries(from: string, toExcl: string, accountId: string | null) {
     return ALL_ENTRIES
+      .filter((e) => e.deleted_at === null)
       .filter((e) => e.occurred_on >= from && e.occurred_on < toExcl)
       .filter((e) => !accountId || e.account_id === accountId || e.to_account_id === accountId)
       .sort(newestFirst);
   },
   async queryEntries(q: Parameters<typeof matchesQuery>[1]) {
-    return ALL_ENTRIES.filter((e) => matchesQuery(e, q)).sort(newestFirst);
+    return ALL_ENTRIES.filter((e) => e.deleted_at === null && matchesQuery(e, q)).sort(newestFirst);
+  },
+  async getEntry(id: string) {
+    return ALL_ENTRIES.find((e) => e.id === id) ?? null;
+  },
+  async createEntry(input: Parameters<typeof buildEntryRow>[0]) {
+    const ctx = {
+      accById: Object.fromEntries(ACCOUNTS.map((a) => [a.id, a])),
+      catById: Object.fromEntries(CATS.map((c) => [c.id, c])),
+      curByCode: Object.fromEntries(CURRENCIES.map((c) => [c.code, c])),
+    };
+    const row = buildEntryRow(input, ctx, { id: `e-${Date.now()}-${Math.random()}`, nowIso: new Date().toISOString() });
+    ALL_ENTRIES.push(row);
+    return row;
+  },
+  async updateEntry(id: string, patch: Parameters<typeof applyEntryPatch>[1]) {
+    const idx = ALL_ENTRIES.findIndex((e) => e.id === id);
+    if (idx < 0) throw new RangeError("這一筆已經刪除了");
+    const ctx = {
+      accById: Object.fromEntries(ACCOUNTS.map((a) => [a.id, a])),
+      catById: Object.fromEntries(CATS.map((c) => [c.id, c])),
+      curByCode: Object.fromEntries(CURRENCIES.map((c) => [c.code, c])),
+    };
+    const { row } = applyEntryPatch(ALL_ENTRIES[idx], patch, ctx, new Date().toISOString());
+    ALL_ENTRIES[idx] = row;
+    return row;
+  },
+  async softDeleteEntry(id: string) {
+    const row = ALL_ENTRIES.find((e) => e.id === id);
+    if (row) row.deleted_at = new Date().toISOString();
+  },
+  async restoreEntry(id: string) {
+    const row = ALL_ENTRIES.find((e) => e.id === id);
+    if (row) row.deleted_at = null;
   },
   async listBudgets() { return []; },
   async listRepeats() { return []; },
@@ -425,5 +480,165 @@ describe("ticketStore v1.32（2B-1a & 2B-2）", async () => {
       if (prevLocalStorage === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
       else (globalThis as { localStorage?: Storage }).localStorage = prevLocalStorage;
     }
+  });
+
+  test("1B-1（D-1.47-2）：updateEntry 拍下改前完整快照並彈出 6 秒「已修改帳目 · 復原」Toast，復原無損還原外幣折算、手續費、分期與荷札；新增／修改／刪除皆拋出 Ctrl+Z 收據", async () => {
+    const { TK_TEXT, registerTicketUndoSink } = await import("./ticketStore.ts");
+    const toasts = (globalThis as unknown as { __tkTestToasts: { message: string; actionLabel?: string; onAction?: () => void }[] }).__tkTestToasts;
+    const tagMap = (globalThis as unknown as { __tkTestTags: Map<string, string[]> }).__tkTestTags;
+
+    await st().setMonth("2026-11");
+    await st().setFilter(null);
+
+    // 準備一筆帶有外幣自訂折算額、手續費、分期群組與荷札的既有帳目
+    const targetIdx = ALL_ENTRIES.findIndex((e) => e.id === "nov_a1_2");
+    const originalSnapshot = { ...ALL_ENTRIES[targetIdx] };
+    try {
+      ALL_ENTRIES[targetIdx] = makeEntry({
+        id: "nov_a1_2",
+        occurred_on: "2026-11-12",
+        account_id: "a1",
+        currency: "USD",
+        amount_minor: 1000, // US$ 10.00
+        main_minor: 31550, // 自訂折算 NT$ 315.50（非匯率 32 的 320.00）
+        account_minor: 31550,
+        fee_minor: 1500, // NT$ 15.00 手續費
+        fee_main_minor: 1500,
+        installment_group_id: "inst-g1",
+        installment_index: 1,
+        installment_total: 3,
+        item: "東海書房",
+        note: "日文書教材",
+      });
+      tagMap.set("ticket:entry:nov_a1_2", ["學習/日文", "書單"]);
+      await st().setMonth("2026-11");
+
+      const capturedReceipts: { kind: string; label: string; entryId: string }[] = [];
+      const unreg = registerTicketUndoSink((r) => {
+        capturedReceipts.push({ kind: r.kind, label: r.label, entryId: r.entryId });
+      });
+
+      try {
+        toasts.length = 0;
+        const receipt = await st().updateEntry(
+          "nov_a1_2",
+          {
+            amountMinor: 2500,
+            currency: "TWD",
+            accountId: "a2",
+            feeMinor: null,
+            item: "誤改的店名",
+            note: "誤改的備註",
+          },
+          {
+            tags: ["誤掛荷札"],
+            showUndoToast: true,
+          },
+        );
+
+        assert.ok(receipt);
+        assert.equal(receipt.kind, "update");
+        assert.equal(st().lastUndo?.entryId, "nov_a1_2");
+        assert.equal(capturedReceipts.length, 1);
+        assert.deepEqual(capturedReceipts[0], { kind: "update", label: TK_TEXT.updated, entryId: "nov_a1_2" });
+
+        // 驗證已寫入新值並彈出「已修改帳目 · 復原」Toast
+        const edited = st().entries.find((e) => e.id === "nov_a1_2")!;
+        assert.equal(edited.amount_minor, 2500);
+        assert.equal(edited.currency, "TWD");
+        assert.equal(edited.account_id, "a2");
+        assert.equal(edited.fee_minor, null);
+        assert.equal(edited.item, "誤改的店名");
+        assert.deepEqual(tagMap.get("ticket:entry:nov_a1_2"), ["誤掛荷札"]);
+
+        const lastToast = toasts[toasts.length - 1];
+        assert.equal(lastToast?.message, "已修改帳目");
+        assert.equal(lastToast?.actionLabel, "復原");
+        assert.equal(typeof lastToast?.onAction, "function");
+
+        // 執行復原閉包：外幣自訂折算額 31550、手續費 1500、分期資訊、品項備註與原荷札 100% 無損還原
+        const undone = await receipt.undo();
+        assert.equal(undone, true);
+        const restored = st().entries.find((e) => e.id === "nov_a1_2")!;
+        assert.equal(restored.currency, "USD");
+        assert.equal(restored.amount_minor, 1000);
+        assert.equal(restored.main_minor, 31550);
+        assert.equal(restored.account_minor, 31550);
+        assert.equal(restored.account_id, "a1");
+        assert.equal(restored.fee_minor, 1500);
+        assert.equal(restored.installment_group_id, "inst-g1");
+        assert.equal(restored.installment_index, 1);
+        assert.equal(restored.installment_total, 3);
+        assert.equal(restored.item, "東海書房");
+        assert.equal(restored.note, "日文書教材");
+        assert.deepEqual(tagMap.get("ticket:entry:nov_a1_2"), ["學習/日文", "書單"]);
+
+        // 驗證新增（saveDraft）與刪除（deleteEntry）同樣產出可一鍵 Ctrl+Z 執行之復原收據
+        st().openNew({ dayKey: "2026-11-14", accountId: "a1", categoryId: "c1", amountText: "180", item: "熱拿鐵" });
+        const savedOk = await st().saveDraft({ again: false });
+        assert.equal(savedOk, true);
+        const createReceipt = st().lastUndo!;
+        assert.equal(createReceipt.kind, "create");
+        assert.ok(st().entries.some((e) => e.id === createReceipt.entryId));
+
+        const delReceipt = await st().deleteEntry(createReceipt.entryId);
+        assert.ok(delReceipt);
+        assert.equal(delReceipt.kind, "delete");
+        assert.equal(st().entries.some((e) => e.id === createReceipt.entryId), false);
+
+        // Ctrl+Z 先復原刪除 → 再復原新增
+        await delReceipt.undo();
+        assert.equal(st().entries.some((e) => e.id === createReceipt.entryId), true);
+        await createReceipt.undo();
+        assert.equal(st().entries.some((e) => e.id === createReceipt.entryId), false);
+      } finally {
+        unreg();
+      }
+    } finally {
+      const idx = ALL_ENTRIES.findIndex((e) => e.id === "nov_a1_2");
+      if (idx >= 0) ALL_ENTRIES[idx] = originalSnapshot;
+      tagMap.delete("ticket:entry:nov_a1_2");
+    }
+  });
+
+  test("1B-2（D-1.47-2）：售票口修改／新增／刪除自動接入全域 Ctrl+Z（useEditUndoStore），且點按 Toast「復原」後同步移出堆疊不重複復原", async () => {
+    const { useEditUndoStore, undoLastEdit } = await import("./editUndoStore.ts");
+    const toasts = (globalThis as unknown as { __tkTestToasts: { message: string; actionLabel?: string; onAction?: () => void }[] }).__tkTestToasts;
+
+    useEditUndoStore.getState().clearEditUndo();
+    await st().setMonth("2026-11");
+    await st().setFilter(null);
+
+    const beforeAmt = st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor;
+
+    // Step 1：第一次修改帳目（800 -> 1200）
+    await st().updateEntry("nov_a1_1", { amountMinor: 1200 }, { showUndoToast: true });
+    assert.equal(st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor, 1200);
+    assert.equal(useEditUndoStore.getState().stack.length, 1);
+
+    // Step 2：第二次修改帳目（1200 -> 1999），使用者點按第二次 Toast 的「復原」鈕
+    toasts.length = 0;
+    await st().updateEntry("nov_a1_1", { amountMinor: 1999 }, { showUndoToast: true });
+    assert.equal(st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor, 1999);
+    assert.equal(useEditUndoStore.getState().stack.length, 2);
+
+    const secondToast = toasts[toasts.length - 1];
+    assert.equal(secondToast?.actionLabel, "復原");
+    secondToast.onAction!();
+    // 等待非同步復原完成
+    for (let i = 0; i < 10 && st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor !== 1200; i++) {
+      await tick();
+    }
+    assert.equal(st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor, 1200);
+    // 第二筆已被 Toast 消費並從 Ctrl+Z 堆疊移除，且還原過程未把自身重新壓入堆疊（剩餘第一筆）
+    assert.equal(useEditUndoStore.getState().stack.length, 1);
+
+    // Step 3：按下 Ctrl+Z（undoLastEdit）應直接復原第一筆（1200 -> beforeAmt 800），並彈出「已復原：已修改帳目」Toast
+    toasts.length = 0;
+    const ok = await undoLastEdit();
+    assert.equal(ok, true);
+    assert.equal(st().entries.find((e) => e.id === "nov_a1_1")!.amount_minor, beforeAmt);
+    assert.equal(useEditUndoStore.getState().stack.length, 0);
+    assert.equal(toasts[toasts.length - 1]?.message, "已復原：已修改帳目");
   });
 });

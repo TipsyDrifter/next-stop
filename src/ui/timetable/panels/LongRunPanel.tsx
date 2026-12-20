@@ -24,10 +24,15 @@ import {
   msOf,
   toSpan,
 } from "../../../domain/timetable";
+import { clockCalendarDaysInRange, shiftClockToCalendarDay } from "../../../domain/timetableClockInput";
 import { linkLabelOf, taskEstimateOf } from "../../../domain/timetableLink";
+import { resolveBlockSchedule } from "../../../domain/timetableScheduledEnd";
+import { toDateKey } from "../../../lib/date";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
+import { useUiStore } from "../../../store/uiStore";
 import { CategoryGrid } from "../parts/CategoryGrid";
 import {
+  DaySwitchChips,
   Opt,
   Opts,
   Row,
@@ -50,23 +55,27 @@ export function LongRunPanel(_props: PanelProps) {
   const longRunMaxMin = useTimetableStore((s) => s.longRunMaxMin);
   const resolveLongRun = useTimetableStore((s) => s.resolveLongRun);
   const linkInfo = useTimetableStore((s) => s.linkInfo);
+  const dayStartHour = useUiStore((s) => s.dayStartHour);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const clockRef = useRef<ClockInputHandle | null>(null);
 
   const cat = block ? (catById[block.category_id] ?? null) : null;
   const span = block ? toSpan(block) : null;
+  const ended = block !== null && block.ended_at !== null;
+  const sched = block && !ended ? resolveBlockSchedule(block, linkInfo, dayStartHour) : null;
+  const effTaskEst = block ? (sched ? sched.durationMin : taskEstimateOf(block, linkInfo)) : null;
   const th = block
     ? blockThresholdOf(
-        block.ended_at !== null,
+        ended,
         block.estimate_min,
         cat,
         longRunMaxMin,
-        taskEstimateOf(block, linkInfo),
+        effTaskEst,
       )
     : null;
   const threshold = th?.min ?? null;
-  const ended = block !== null && block.ended_at !== null;
+  const effSchedEnd = !ended && th?.source === "task" ? (sched?.scheduledEndMs ?? null) : null;
   const cap = block ? (block.ended_at !== null ? msOf(block.ended_at) : now) : now;
   const lo = span ? span.start + MIN : 0;
   const hi = Math.max(lo, cap - MIN);
@@ -75,14 +84,28 @@ export function LongRunPanel(_props: PanelProps) {
     span
       ? clamp(
           threshold !== null
-            ? longRunDefaultEnd(span, threshold, now)
+            ? longRunDefaultEnd(span, threshold, now, effSchedEnd)
             : Math.round((span.start + cap) / 2 / MIN) * MIN,
           lo,
           hi,
         )
       : 0,
   );
+  const [pinnedEndDay, setPinnedEndDay] = useState<string | null>(null);
   const refDay = usePanelRefDay(span ? span.start : now);
+  const endDays = clockCalendarDaysInRange(lo, hi);
+  const activeEndDay = toDateKey(new Date(end));
+  const setEndSynced = (next: number): void => {
+    const clamped = clamp(next, lo, hi);
+    setEnd(clamped);
+    if (pinnedEndDay && toDateKey(new Date(clamped)) !== pinnedEndDay) {
+      setPinnedEndDay(null);
+    }
+  };
+  const pickEndDay = (dk: string): void => {
+    setEnd(shiftClockToCalendarDay(end, dk, lo, hi));
+    setPinnedEndDay(dk);
+  };
 
   if (!block || !span) {
     return (
@@ -107,7 +130,12 @@ export function LongRunPanel(_props: PanelProps) {
             ? `「${name}」平時約 ${thText}，這班已累計 ${elapsedText}`
             : `這班已連續記錄 ${elapsedText}`;
 
-  const estEnd = threshold !== null ? span.start + threshold * MIN : null;
+  const estEnd =
+    threshold !== null
+      ? effSchedEnd !== null
+        ? Math.max(effSchedEnd, span.start + threshold * MIN)
+        : span.start + threshold * MIN
+      : null;
   const showEstQuick = estEnd !== null && estEnd >= lo && estEnd <= hi;
   const t30 = cap - 30 * MIN;
   const show30m = t30 >= lo && t30 <= hi;
@@ -156,25 +184,27 @@ export function LongRunPanel(_props: PanelProps) {
           value={end}
           lo={lo}
           hi={hi}
-          onChange={setEnd}
+          onChange={setEndSynced}
           label="到站時刻"
           refDay={refDay}
+          calendarDay={pinnedEndDay ?? undefined}
           handleRef={clockRef}
         />
+        <DaySwitchChips days={endDays} currentDay={activeEndDay} onPickDay={pickEndDay} label="到站日期" />
         {(showEstQuick || show30m || show60m) && (
           <Opts>
             {showEstQuick && estEnd !== null && (
-              <Opt solid dropDraft on={end === estEnd} onClick={() => setEnd(estEnd)}>
+              <Opt solid dropDraft on={end === estEnd} onClick={() => setEndSynced(estEnd)}>
                 依預估 {fmtClock(estEnd)}
               </Opt>
             )}
             {show30m && (
-              <Opt solid dropDraft on={end === t30} onClick={() => setEnd(t30)}>
+              <Opt solid dropDraft on={end === t30} onClick={() => setEndSynced(t30)}>
                 30 分前
               </Opt>
             )}
             {show60m && (
-              <Opt solid dropDraft on={end === t60} onClick={() => setEnd(t60)}>
+              <Opt solid dropDraft on={end === t60} onClick={() => setEndSynced(t60)}>
                 1 小時前
               </Opt>
             )}

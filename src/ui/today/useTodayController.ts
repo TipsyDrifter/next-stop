@@ -35,7 +35,7 @@ import { TIME_FIXED_ORDER_MSG, manualOrderIds, timeOfRow } from "../../domain/sc
 import { dayCount, type DayCountItem } from "../../domain/dayCount";
 import { RETIRED_RUN_MSG, isRetiredRunRow } from "../../domain/retiredRun";
 import { REPEAT_ONLY_MSG, REPEAT_RESCHEDULE_MSG, type TodayRow } from "../../data";
-import { scheduleSnapshot, useNodeStore, type ScheduleSnapshot } from "../../store/nodeStore";
+import { bindNodeToastUndo, scheduleSnapshot, useNodeStore, type ScheduleSnapshot } from "../../store/nodeStore";
 import { useUiStore } from "../../store/uiStore";
 import { confirmAndDeleteNode } from "../common/deleteNodeFlow";
 import { addDays, todayKey } from "../../lib/date";
@@ -43,13 +43,11 @@ import { lineTodayHotkey } from "../../lines/runtime";
 import { requestMoveTo } from "../common/moveTo";
 import { moveRunFlow, toggleStopoverFlow } from "../outline/nodeFlows";
 import { rowsOf, type PopMenuItem } from "../common/PopMenu";
-import { canActAsSeatSlot, releaseSeatedFlow } from "../common/seating";
 import type { TodayKeyActions } from "./useTodayKeyboard";
 import type { TodayRowActions } from "./TodayRow";
 import { useSelectionStore } from "../../store/selectionStore";
 import { clearIfAny, extendBy, pickClick, selectAll } from "../common/selection/desktopSelection";
 import { armOpenOnClick } from "../common/selection/openOnClick";
-import { copyTicketLink } from "../external/externalBridge";
 
 /** 建票列的開關狀態；kind＝today（Enter 排今天）／inbox（Shift+Enter 無日期票），TodayView 拿它挑建票列的預設 */
 export interface TodayDraft {
@@ -146,10 +144,11 @@ export function showRescheduleToast(
   useUiStore.getState().showToast({
     message: `已推遲到 ${whenText(next)}`,
     actionLabel: "復原",
-    onAction: () =>
-      void useNodeStore
+    onAction: bindNodeToastUndo(() =>
+      useNodeStore
         .getState()
         .updateNode(id, prev),
+    ),
   });
 }
 
@@ -388,7 +387,7 @@ export function useTodayController(containerRef: RefObject<HTMLDivElement | null
           ui().showToast({
             message: "已排進今天",
             actionLabel: "復原",
-            onAction: () => void ns().updateNode(r.id, { scheduled_on: prevOn, scheduled_end: prevEnd }),
+            onAction: bindNodeToastUndo(() => ns().updateNode(r.id, { scheduled_on: prevOn, scheduled_end: prevEnd })),
           });
         }
       });
@@ -609,17 +608,7 @@ export function useTodayController(containerRef: RefObject<HTMLDivElement | null
     },
   };
 
-  /* ───────── 列的 ⋯ 選單（UI 丙-3 A5） ───────── */
-  /**
-   * 項目順序＝契約 A5：発車・推遲・選日期…・移動到…・記乘務記錄・運休・詳情・刪除（赭、最後、虛線隔開）。
-   * 依列的情形增減，讓一張卡最多 7 項（規範 §2.4 PopMenu ≤7）：
-   *   発車  ＝有線登記 `timetable.today.depart` 才有（時刻表沒通車＝沒有這項）；已交代（済／運休）停用。
-   *   推遲  ＝誤點／締切段給「推遲到今天」（T），今天的票給「推遲到明天」（Shift+T）——同一張票只給一項，另一項在「選日期…」裡。
-   *           已交代（済／運休）的推遲與「選日期…」都不給（要先取消）。
-   *           定期券改的是這一班（⑥ D-主-295）：字換成「這一班改到今天／明天」「這一班改到…」，後面緊接「運休／取消運休」（U）。
-   *   移動到…＝選中＋開側板＋側板開挑選器（requestMoveTo，挑選器只有側板一個家）。
-   * 每一項先選中該列、焦點交回今日容器，再走鍵盤表同一條路（大綱 run() 模式）；會開覆蓋層的（記錄列、推遲小卡、側板）由覆蓋層自己搶焦點。
-   */
+  /* ───────── 列的 ⋯ 選單（D-1.47-3：≤6 項一步調度捷徑） ───────── */
   const menuFor = (r: TodayRow, anchor: HTMLElement | null): PopMenuItem[] => {
     const run = (fn: () => void) => () => {
       ui().select(r.id);
@@ -627,21 +616,19 @@ export function useTodayController(containerRef: RefObject<HTMLDivElement | null
       fn();
     };
     const teiki = parseRule(r.repeat_rule) !== null;
+    const settled = isSettledRow(r);
     const items: PopMenuItem[] = [];
     const depart = lineTodayHotkey(DEPART_HOTKEY);
-    if (depart) {
+    if (depart && !settled) {
       items.push({
         key: "depart",
         label: "発車",
         hotkeyId: DEPART_HOTKEY,
-        disabled: isSettledRow(r),
-        why: "這張已經交代了",
         onSelect: run(() => depart(r.id)),
       });
     }
-    // 已交代（済／運休）的不給改期項——跟手機 pickDay、行程表 ⋯ 同一把尺（主人真機抓過「蓋済章了還能推遲到明天」）
     const isRange = !teiki && isRangeTicket(r);
-    if (!isSettledRow(r)) {
+    if (!settled) {
       if (isRange) {
         items.push(
           { key: "pull-today", label: "排今天", onSelect: run(() => pullToToday(r)) },
@@ -657,89 +644,38 @@ export function useTodayController(containerRef: RefObject<HTMLDivElement | null
         );
       }
     }
-    const railDate = r.occurrence?.due_on ?? r.scheduled_on;
-    if (r.seated_into) {
-      const s = r.seated_into;
-      items.push({
-        key: "release-seat",
-        label: "釋出預留席",
-        group: "編排",
-        onSelect: run(() => void releaseSeatedFlow(s.slotNodeId, s.dueOn, r.id)),
-      });
-    } else if (canActAsSeatSlot(r, isSettledRow(r)) && railDate) {
-      items.push({
-        key: "seat-into",
-        label: "配對待辦入座…",
-        group: "編排",
-        onSelect: () => openSeatPicker(r.id, r.custom_title || r.name, railDate, anchor),
-      });
-    }
     if (teiki) {
       items.push({
         key: "suspend",
-        label: r.occurrence?.status === "skipped" ? "取消運休" : "運休",
+        label: r.occurrence?.status === "skipped" ? "取消運休" : "本班運休",
         hotkeyId: "today.suspend",
         onSelect: run(() => suspendRow(r)),
       });
-    }
-    // v1.31 D-1.31-4：途中下車為第二種結案印記，不上日常票面膠囊列，保留在右鍵／⋯ 選單、看板與詳情面板
-    if (!isDoneRow(r) && r.occurrence?.status !== "skipped") {
+      if (r.status === "paused" || (!depart && !isDoneRow(r) && r.occurrence?.status !== "skipped")) {
+        items.push({
+          key: "stopover",
+          label: r.status === "paused" ? "解除途中下車" : "途中下車",
+          onSelect: run(() => void toggleStopoverFlow(r.id)),
+        });
+      }
+    } else if (!isDoneRow(r)) {
       items.push({
         key: "stopover",
         label: r.status === "paused" ? "解除途中下車" : "途中下車",
         onSelect: run(() => void toggleStopoverFlow(r.id)),
       });
     }
-    // 回饋甲 D-主-134：補「上移／下移」（鏡射 Alt+↑↓；手機票卡 sheet 有，拖曳是加速）——
-    // 跟「移動到…」收成「編排 ▾」（手機 sheet 同一組）；做不到時淡掉、滑過看理由（同 reorderWhy）
-    const upWhy = reorderWhy(r, -1);
-    const downWhy = reorderWhy(r, 1);
     items.push(
-      { key: "move", label: "移動到…", group: "編排", onSelect: () => requestMoveTo(r.id) },
-      {
-        key: "up",
-        label: "上移",
-        hotkeyId: "today.reorder.up",
-        group: "編排",
-        disabled: upWhy !== null,
-        why: upWhy ?? undefined,
-        onSelect: run(() => keys.reorderSelected(-1)),
-      },
-      {
-        key: "down",
-        label: "下移",
-        hotkeyId: "today.reorder.down",
-        group: "編排",
-        disabled: downWhy !== null,
-        why: downWhy ?? undefined,
-        onSelect: run(() => keys.reorderSelected(1)),
-      },
-      // ⑬ 外部入口：這張票的連結。頂層已經貼著 ≤7，放進「編排 ▾」不多佔一列
-      { key: "copy-link", label: "複製連結", group: "編排", onSelect: () => void copyTicketLink(r.id) },
+      { key: "move", label: "移動到…", onSelect: () => requestMoveTo(r.id) },
       { key: "log", label: "記乘務記錄", hotkeyId: "today.log", onSelect: run(() => openLog(r.id)) },
-      // 回饋乙：多選的可點入口（Ctrl／Shift＋點是加速）；已在多選中＝把這張加進去
-      {
-        key: "pick",
-        label: "選取",
-        onSelect: run(() => {
-          const sel = useSelectionStore.getState();
-          if (sel.scope === "today" && sel.ids.length) {
-            if (!sel.ids.includes(r.id)) sel.toggle("today", r.id, visibleIds());
-          } else sel.start("today", r.id);
-        }),
-      },
-      { key: "panel", label: "詳情", hotkeyId: "today.panel", onSelect: () => row.openPanel(r.id) },
       { key: "del", label: "刪除", hotkeyId: "today.delete", cut: true, danger: true, onSelect: run(() => deleteRow(r.id)) },
     );
-    // 規範 §2.4 一層 ≤7：超過時（有発車又能推遲的票＝8 列）把改期的兩項收進「改期 ▾」群組（PopMenu group，同大綱「編排 ▾」）。
-    // 算的是頂層列數（群組算一列）。定期券多一項運休：有発車時收完還超過，就跟著收進去（它緊接在改期兩項後面，群組連得起來）
-    if (rowsOf(items).length > 7) {
+    if (rowsOf(items).length > 6) {
       for (const it of items) {
         if (it.key === "tomorrow" || it.key === "today" || it.key === "pull-today" || it.key === "pick-date") {
           it.group = "改期";
         }
       }
-      if (rowsOf(items).length > 7) for (const it of items) if (it.key === "suspend" || it.key === "stopover") it.group = "改期";
     }
     return items;
   };

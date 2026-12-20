@@ -16,6 +16,7 @@ import { addDays, dayKeyOf, dayWindow } from "../lib/date.ts";
 import { WINDOW_CATEGORY_LABEL, type IdealReflectionRow, type WindowPromptCategory } from "./idealTecho.ts";
 import { isUnder, keyOf } from "./tags.ts";
 import { MASK_STARS, formatDisplayMoney, moneyText } from "./ticket.ts";
+import { fmtDur } from "./timetable.ts";
 import { slicePreparedTime, topFourCats, type ReportPreparedSpan } from "./reportTime.ts";
 
 /* ═══════════ 期間與跨模組篩選型別（v1.33 3A-2 ＋ v1.40 D-1.40-4 五段大一統） ═══════════ */
@@ -481,6 +482,11 @@ export interface SingleDaySpreadFacts {
 
 /* ── 3A-2：路線實績排行卡與已完成車票歷史明細流 ── */
 
+export interface ReportRouteRankTicket extends ReportDaySealItem {
+  /** 歸屬營業日 YYYY-MM-DD */
+  day: string;
+}
+
 export interface ReportRouteRankRow {
   /** null＝未掛路線／臨時車票 */
   routeId: string | null;
@@ -491,6 +497,40 @@ export interface ReportRouteRankRow {
   seals: number;
   timeMs: number | null;
   spent: number | null;
+  /** 4B-2：本期該路線（或未掛路線臨時車票）完成之車票明細（依營業日倒序、日內時刻新→舊） */
+  completedItems?: readonly ReportRouteRankTicket[];
+}
+
+/* ── 4B-3：運行報告「區間運行趨勢直條圖」純運算模型 ── */
+
+export type ReportTrendMetric = RouteRankSort;
+
+export interface ReportTrendTick {
+  /** 0..1 正規化高度（0＝基準線，1＝頂端格線） */
+  ratio: number;
+  /** Y 軸參考刻度字樣（支出開啟隱私遮罩時一律為 `****`） */
+  label: string;
+  isBase: boolean;
+}
+
+export interface ReportTrendBarPoint {
+  day: string;
+  isToday: boolean;
+  /** 0..1 正規化直條高度（支出開啟隱私遮罩時統一為固定常數高度，絕不洩漏高低差與零值日） */
+  ratio: number;
+  /** 原始數值（支出遮罩時歸 0 不外洩） */
+  rawValue: number;
+  /** 單項指標顯示字串 */
+  formattedValue: string;
+  masked: boolean;
+}
+
+export interface ReportTrendModel {
+  metric: ReportTrendMetric;
+  masked: boolean;
+  topValue: number;
+  ticks: readonly ReportTrendTick[];
+  bars: readonly ReportTrendBarPoint[];
 }
 
 export interface ReportCompletedDayGroup {
@@ -511,6 +551,8 @@ export interface OperationReport {
   due: ReportDueCard;
   yearAgo: { day: string; text: string } | null;
   rows: readonly ReportRow[];
+  /** 4B-3：區間內逐日實績列（由舊到新升冪，供區間運行趨勢直條圖與 `r.days.length >= 2` 判斷） */
+  days: readonly ReportDayRow[];
   /** 3A-1：區間內各營業日的完整展開明細 */
   dayDetails: Readonly<Record<string, ReportDayDetail>>;
   /** 3A-2：區間內各路線的實績排行（預設依 seals 排序；前端可用 `sortRouteRanks` 秒切排序基準） */
@@ -1290,8 +1332,9 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
     };
   }
 
-  /* ── 3A-2：區間內路線實績排行卡 ── */
+  /* ── 3A-2 ＋ 4B-2：區間內路線實績排行卡（含各路線與未掛路線臨時車票之本期完成明細） ── */
   const rankMap = new Map<string | null, { seals: number; timeMs: number; spent: number }>();
+  const rankTicketsMap = new Map<string | null, ReportRouteRankTicket[]>();
   const ensureRank = (rId: string | null) => {
     const norm = rId !== null && f.routes[rId] ? rId : null;
     let rec = rankMap.get(norm);
@@ -1302,8 +1345,18 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
     return rec;
   };
 
-  for (const list of sealItemsByDay.values()) {
-    for (const s of list) ensureRank(s.routeId).seals += 1;
+  for (let d = range.to; d >= range.from; d = addDays(d, -1)) {
+    const list = sealItemsByDay.get(d);
+    if (!list || list.length === 0) continue;
+    const desc = list.slice().sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : 0));
+    for (const s of desc) {
+      const norm = s.routeId !== null && f.routes[s.routeId] ? s.routeId : null;
+      ensureRank(norm).seals += 1;
+      const ticketItem: ReportRouteRankTicket = { ...s, routeId: norm, day: d };
+      const arr = rankTicketsMap.get(norm);
+      if (arr) arr.push(ticketItem);
+      else rankTicketsMap.set(norm, [ticketItem]);
+    }
   }
   if (slicedTime) {
     for (const [rKey, ms] of Object.entries(slicedTime.byRouteInRange)) {
@@ -1329,6 +1382,7 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
       seals: agg.seals,
       timeMs: f.time ? agg.timeMs : null,
       spent: f.money ? agg.spent : null,
+      completedItems: rankTicketsMap.get(routeId) ?? [],
     });
   }
   const routeRanks = sortRouteRanks(rawRanks, "seals");
@@ -1349,6 +1403,7 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
   }
 
   const dayRows = rows.filter((r): r is ReportDayRow => r.kind === "day");
+  const days = dayRows.slice().reverse();
   const max = {
     seals: Math.max(0, ...dayRows.map((r) => r.seals)),
     timeMs: Math.max(0, ...dayRows.map((r) => r.timeMs ?? 0)),
@@ -1372,6 +1427,7 @@ export function buildOperationReport(f: ReportFacts, now: number): OperationRepo
     due,
     yearAgo: f.yearAgo,
     rows,
+    days,
     dayDetails,
     routeRanks,
     completedGroups,
@@ -1423,6 +1479,162 @@ export function formatReportMoney(minor: number, decimals: number, masked = fals
 export function formatReportMoneyDelta(cmp: number, decimals: number, masked = false): string {
   if (masked) return MASK_STARS;
   return deltaText(cmp, (n) => moneyText(n, decimals, { whole: true }));
+}
+
+/* ═══════════ 4B-3：區間運行趨勢直條圖刻度與隱私遮罩純函式 ═══════════ */
+
+const REPORT_TREND_HOUR = 3_600_000;
+const MASKED_UNIFORM_BAR_RATIO = 0.36;
+
+function fmtMoneyAxisLabel(vMajor: number, vMinor: number, decimals: number): string {
+  if (vMajor <= 0) return "0";
+  if (vMajor >= 10_000) {
+    const wan = vMajor / 10_000;
+    return Number.isInteger(wan) ? `${wan}萬` : `${Number(wan.toFixed(1))}萬`;
+  }
+  return moneyText(vMinor, decimals, { whole: true });
+}
+
+/**
+ * 計算運行報告「區間運行趨勢直條圖」的 Y 軸參考刻度與各日正規化高度：
+ * - `seals`：整數張數刻度（0..N），絕不出現小數張數；
+ * - `time`：與時刻表 `TrendChart` 一致的小時整數刻度（`0`、`1h`、`2h`…）；
+ * - `money`：主幣別整數刻度（破萬簡寫 `N萬`）；當 `masked === true` 時，Y 軸所有刻度與讀數一律遮罩為 `****`，
+ *   且所有日期直條強制使用同一固定高度比例 `MASKED_UNIFORM_BAR_RATIO`，絕不洩漏各日支出高低差與零值日。
+ */
+export function buildReportTrendModel(
+  days: readonly Pick<ReportDayRow, "day" | "isToday" | "seals" | "timeMs" | "spent">[],
+  metric: ReportTrendMetric,
+  opts: { decimals?: number; masked?: boolean } = {},
+): ReportTrendModel {
+  const decimals = opts.decimals ?? 0;
+  const isMoneyMasked = metric === "money" && !!opts.masked;
+
+  if (isMoneyMasked) {
+    return {
+      metric,
+      masked: true,
+      topValue: 1,
+      ticks: [
+        { ratio: 0, label: MASK_STARS, isBase: true },
+        { ratio: 0.5, label: MASK_STARS, isBase: false },
+        { ratio: 1, label: MASK_STARS, isBase: false },
+      ],
+      bars: days.map((d) => ({
+        day: d.day,
+        isToday: d.isToday,
+        ratio: days.length > 0 ? MASKED_UNIFORM_BAR_RATIO : 0,
+        rawValue: 0,
+        formattedValue: MASK_STARS,
+        masked: true,
+      })),
+    };
+  }
+
+  if (metric === "time") {
+    const vals = days.map((d) => Math.max(0, d.timeMs ?? 0));
+    const maxV = Math.max(REPORT_TREND_HOUR, ...vals);
+    const stepH =
+      [1, 2, 3, 5, 10, 20, 30, 50, 100, 200].find((s) => maxV / REPORT_TREND_HOUR / s <= 3) ?? 300;
+    const steps = Math.max(1, Math.ceil(maxV / REPORT_TREND_HOUR / stepH));
+    const top = steps * stepH * REPORT_TREND_HOUR;
+    const ticks: ReportTrendTick[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const v = i * stepH * REPORT_TREND_HOUR;
+      ticks.push({
+        ratio: top > 0 ? v / top : 0,
+        label: i === 0 ? "0" : `${i * stepH}h`,
+        isBase: i === 0,
+      });
+    }
+    return {
+      metric,
+      masked: false,
+      topValue: top,
+      ticks,
+      bars: days.map((d, idx) => ({
+        day: d.day,
+        isToday: d.isToday,
+        ratio: top > 0 ? Math.min(1, vals[idx] / top) : 0,
+        rawValue: vals[idx],
+        formattedValue: fmtDur(d.timeMs ?? 0),
+        masked: false,
+      })),
+    };
+  }
+
+  if (metric === "money") {
+    const scale = 10 ** decimals;
+    const valsMinor = days.map((d) => Math.max(0, d.spent ?? 0));
+    const maxMajor = Math.max(0, ...valsMinor) / scale;
+    let stepMajor = 500;
+    let steps = 2;
+    if (maxMajor > 0) {
+      const mag = 10 ** Math.floor(Math.log10(Math.max(1, maxMajor / 3)));
+      const mult = [1, 2, 2.5, 5, 10, 20, 25, 50].find((m) => Math.ceil(maxMajor / Math.max(1, Math.round(mag * m))) <= 4) ?? 100;
+      stepMajor = Math.max(1, Math.round(mag * mult));
+      steps = Math.max(2, Math.ceil(maxMajor / stepMajor));
+    }
+    const topMajor = steps * stepMajor;
+    const topMinor = Math.round(topMajor * scale);
+    const ticks: ReportTrendTick[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const vMajor = i * stepMajor;
+      const vMinor = Math.round(vMajor * scale);
+      ticks.push({
+        ratio: topMinor > 0 ? vMinor / topMinor : 0,
+        label: fmtMoneyAxisLabel(vMajor, vMinor, decimals),
+        isBase: i === 0,
+      });
+    }
+    return {
+      metric,
+      masked: false,
+      topValue: topMinor,
+      ticks,
+      bars: days.map((d, idx) => ({
+        day: d.day,
+        isToday: d.isToday,
+        ratio: topMinor > 0 ? Math.min(1, valsMinor[idx] / topMinor) : 0,
+        rawValue: d.spent ?? 0,
+        formattedValue: formatReportMoney(d.spent ?? 0, decimals, false),
+        masked: false,
+      })),
+    };
+  }
+
+  // metric === "seals"
+  const vals = days.map((d) => Math.max(0, d.seals));
+  const maxV = Math.max(0, ...vals);
+  const baseTarget = Math.max(2, maxV);
+  const step =
+    [1, 2, 3, 5, 10, 20, 25, 50, 100, 200, 500].find((s) => baseTarget / s <= 4) ??
+    Math.max(1, Math.ceil(baseTarget / 4));
+  const steps = Math.max(2, Math.ceil(baseTarget / step));
+  const top = steps * step;
+  const ticks: ReportTrendTick[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const v = i * step;
+    ticks.push({
+      ratio: top > 0 ? v / top : 0,
+      label: String(v),
+      isBase: i === 0,
+    });
+  }
+  return {
+    metric: "seals",
+    masked: false,
+    topValue: top,
+    ticks,
+    bars: days.map((d, idx) => ({
+      day: d.day,
+      isToday: d.isToday,
+      ratio: top > 0 ? Math.min(1, vals[idx] / top) : 0,
+      rawValue: vals[idx],
+      formattedValue: `${d.seals} 張済`,
+      masked: false,
+    })),
+  };
 }
 
 /* ═══════════ 一日運行專頁（手帳跨頁 Daily Spread）純函式 ═══════════ */

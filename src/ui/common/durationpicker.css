@@ -166,131 +166,9 @@
   opacity: 0.78;
 }
 
-/* ── 底部列：智慧時長輸入框 ＋ 清除／不設 ＋ 呼叫端附加鈕 ── */
-.ns-dur-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ns-dur-inwrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1 1 96px;
-  min-width: 0;
-  max-width: 176px;
-}
-
-.ns-dur.is-compact .ns-dur-inwrap {
-  max-width: 152px;
-}
-
-.ns-dur.is-goal .ns-dur-inwrap {
-  max-width: 196px;
-}
-
-/* 提高特異度蓋過 panel.css 的 `.panel input { width: 100%; display: block }` */
-.ns-dur input.techo-input.ns-dur-in {
-  display: inline-block;
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  height: var(--ctl-h-sm);
-  margin: 0;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border: 0;
-  border-bottom: 1px solid var(--color-dash);
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--font-latin);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  color: var(--color-ink);
-  outline: none;
-  transition: border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
-}
-
-.ns-dur.is-compact input.techo-input.ns-dur-in {
-  font-size: var(--fs-xs);
-}
-
-[data-shell="mobile"] .ns-dur input.techo-input.ns-dur-in {
-  height: var(--ctl-h-sm);
-  font-size: var(--fs-body);
-}
-
-.ns-dur input.techo-input.ns-dur-in::placeholder {
-  font-family: var(--font-latin);
-  font-weight: 400;
-  font-size: var(--fs-xs);
-  color: var(--color-ink-faint);
-}
-
-.ns-dur input.techo-input.ns-dur-in:focus {
-  border-bottom-color: var(--accent);
-}
-
-.ns-dur input.techo-input.ns-dur-in.is-custom:not(:focus) {
-  color: var(--sel-fg);
-  border-bottom-style: solid;
-  border-bottom-color: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.ns-dur input.techo-input.ns-dur-in[aria-invalid="true"] {
-  border-bottom-color: var(--color-late);
-  background: var(--danger-bg);
-}
-
 @keyframes nsDurShake {
   20%, 60% { transform: translateX(-3px); }
   40%, 80% { transform: translateX(3px); }
-}
-
-.ns-dur input.techo-input.ns-dur-in.is-shake {
-  animation: nsDurShake 220ms var(--ease);
-}
-
-.ns-dur-clear {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  height: var(--ctl-h-sm);
-  margin: 0;
-  padding: 0 7px;
-  border: 1px dashed var(--color-dash);
-  border-radius: var(--radius-ctl);
-  background: transparent;
-  font-family: var(--font-body);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.06em;
-  color: var(--color-ink-faint);
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
-}
-
-[data-shell="mobile"] .ns-dur-clear {
-  padding: 0 10px;
-  font-size: var(--fs-sm);
-}
-
-.ns-dur-clear:hover {
-  color: var(--color-ink);
-  border-color: var(--accent);
-  background: var(--hover-bg);
-}
-
-.ns-dur-clear:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
 }
 
 .ns-dur-err {
@@ -314,10 +192,11 @@
   max-width: none;
 }
 
-/* ── v1.40 D-1.40-2：「時、分」雙數字格＋點擊即開快選選單（DurationField / collapsible） ── */
+/* ── v1.40 D-1.40-2 / v1.47 1A-5：「時、分」雙純數字格＋快選矩陣 ── */
 .ns-dur-fbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   width: 100%;
   min-width: 0;
@@ -381,6 +260,24 @@
 
 .ns-dur input.techo-input.ns-dur-slot.is-m {
   width: 28px;
+}
+
+/* 目標大尺度模式小時格加寬（容納 3–4 位數如 100h） */
+.ns-dur.is-goal input.techo-input.ns-dur-slot.is-h {
+  width: 38px;
+}
+
+[data-shell="mobile"] .ns-dur input.techo-input.ns-dur-slot {
+  width: 34px;
+  font-size: var(--fs-body);
+}
+
+[data-shell="mobile"] .ns-dur input.techo-input.ns-dur-slot.is-m {
+  width: 36px;
+}
+
+[data-shell="mobile"] .ns-dur.is-goal input.techo-input.ns-dur-slot.is-h {
+  width: 46px;
 }
 
 .ns-dur input.techo-input.ns-dur-slot::placeholder {
@@ -452,6 +349,10 @@
   font-size: var(--fs-title);
 }
 
+.ns-dur.is-goal .ns-dur-msheet-body input.techo-input.ns-dur-slot.is-h {
+  width: 52px;
+}
+
 .ns-dur-mhint {
   margin: 0;
   text-align: center;
@@ -488,13 +389,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ns-dur-cell,
-  .ns-dur input.techo-input.ns-dur-in,
   .ns-dur input.techo-input.ns-dur-slot,
-  .ns-dur-hm,
-  .ns-dur-clear {
+  .ns-dur-hm {
     transition: none;
   }
-  .ns-dur input.techo-input.ns-dur-in.is-shake,
   .ns-dur-hm.is-shake {
     animation: none;
   }

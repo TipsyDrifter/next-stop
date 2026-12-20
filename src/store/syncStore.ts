@@ -89,9 +89,12 @@ import {
 } from "../domain/syncMerge";
 import {
   SYNC_STRIP_DELAY_MS,
+  SYNC_STRIP_EXIT_MS,
+  SYNC_STRIP_MIN_VISIBLE_MS,
   SYNC_STRIP_OFFLINE_AUTO_HIDE_MS,
   SYNC_STRIP_SLOW_MS,
   SYNC_STRIP_UPDATED_MS,
+  computeFinishHoldMs,
   isResumeEligible,
   shouldShowActivityForTrigger,
   type SyncActivityPhase,
@@ -576,6 +579,8 @@ export interface SyncStore {
   activityUpdatedObjects: number;
   /** β-1：目前微提示是否因確定離線觸發 */
   activityOffline: boolean;
+  /** v1.47 D-1.47-1：微提示正在平滑淡出卸載中 */
+  activityLeaving: boolean;
   /** β-1：手動收起微提示條 */
   dismissActivityStrip: () => void;
 
@@ -772,11 +777,13 @@ export function registerMergesOnScreen(): () => void {
  */
 let lastMergeToast: object | null = null;
 
-/** β-1：開機與切回前景「同步感知防重記」微提示計時器與冷卻追蹤（全部於 detachSchedule／收起時清乾淨） */
+/** β-1 / D-1.47-1：開機與切回前景「同步感知防重記」微提示計時器、最短停留基準與冷卻追蹤 */
 let lastCycleCompletedAt = 0;
+let activityShownAt: number | null = null;
 let activityDelayTimer: number | null = null;
 let activitySlowTimer: number | null = null;
 let activityHideTimer: number | null = null;
+let activityExitTimer: number | null = null;
 
 function clearActivityTimers(): void {
   if (activityDelayTimer !== null) {
@@ -791,32 +798,82 @@ function clearActivityTimers(): void {
     clearTimeout(activityHideTimer);
     activityHideTimer = null;
   }
+  if (activityExitTimer !== null) {
+    clearTimeout(activityExitTimer);
+    activityExitTimer = null;
+  }
 }
 
 function resetActivityStrip(): void {
   clearActivityTimers();
+  activityShownAt = null;
   const s = useSyncStore.getState();
-  if (s.activityPhase !== "idle" || s.activityUpdatedObjects !== 0 || s.activityOffline) {
-    useSyncStore.setState({ activityPhase: "idle", activityUpdatedObjects: 0, activityOffline: false });
+  if (s.activityPhase !== "idle" || s.activityUpdatedObjects !== 0 || s.activityOffline || s.activityLeaving) {
+    useSyncStore.setState({
+      activityPhase: "idle",
+      activityUpdatedObjects: 0,
+      activityOffline: false,
+      activityLeaving: false,
+    });
+  }
+}
+
+/** 安排微提示於 delayMs 後平滑淡出，並在動畫結束（SYNC_STRIP_EXIT_MS）後真正卸載 */
+function scheduleActivityFadeOut(delayMs: number): void {
+  if (activityHideTimer !== null) {
+    clearTimeout(activityHideTimer);
+    activityHideTimer = null;
+  }
+  if (activityExitTimer !== null) {
+    clearTimeout(activityExitTimer);
+    activityExitTimer = null;
+  }
+  const runFade = () => {
+    const cur = useSyncStore.getState().activityPhase;
+    if (cur === "idle" || cur === "pending") {
+      resetActivityStrip();
+      return;
+    }
+    useSyncStore.setState({ activityLeaving: true });
+    activityExitTimer = window.setTimeout(() => {
+      activityExitTimer = null;
+      resetActivityStrip();
+    }, SYNC_STRIP_EXIT_MS);
+  };
+  if (delayMs <= 0) {
+    runFade();
+  } else {
+    activityHideTimer = window.setTimeout(() => {
+      activityHideTimer = null;
+      runFade();
+    }, delayMs);
   }
 }
 
 function startActivityWatch(trigger: SyncActivityTrigger): boolean {
   if (!shouldShowActivityForTrigger(trigger)) return false;
   clearActivityTimers();
-  useSyncStore.setState({ activityPhase: "pending", activityUpdatedObjects: 0, activityOffline: false });
+  activityShownAt = null;
+  useSyncStore.setState({
+    activityPhase: "pending",
+    activityUpdatedObjects: 0,
+    activityOffline: false,
+    activityLeaving: false,
+  });
   activityDelayTimer = window.setTimeout(() => {
     activityDelayTimer = null;
     if (useSyncStore.getState().activityPhase === "pending") {
-      useSyncStore.setState({ activityPhase: "syncing" });
+      activityShownAt = Date.now();
+      useSyncStore.setState({ activityPhase: "syncing", activityLeaving: false });
     }
   }, SYNC_STRIP_DELAY_MS);
   activitySlowTimer = window.setTimeout(() => {
     activitySlowTimer = null;
     const cur = useSyncStore.getState().activityPhase;
     if (cur === "pending" || cur === "syncing") {
+      if (activityShownAt === null) activityShownAt = Date.now();
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline });
+      useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline, activityLeaving: false });
     }
   }, SYNC_STRIP_SLOW_MS);
   return true;
@@ -826,31 +883,35 @@ function finishActivityWatch(watched: boolean, ok: boolean, pulledObjects: numbe
   if (!watched) return;
   clearActivityTimers();
   const cur = useSyncStore.getState().activityPhase;
+  const now = Date.now();
   if (!ok) {
+    if (activityShownAt === null) activityShownAt = now;
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-    useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline });
-    activityHideTimer = window.setTimeout(() => {
-      activityHideTimer = null;
-      resetActivityStrip();
-    }, SYNC_STRIP_OFFLINE_AUTO_HIDE_MS);
+    useSyncStore.setState({ activityPhase: "slow_offline", activityOffline: offline, activityLeaving: false });
+    scheduleActivityFadeOut(Math.max(SYNC_STRIP_OFFLINE_AUTO_HIDE_MS, SYNC_STRIP_MIN_VISIBLE_MS));
     return;
   }
-  // 250ms 內秒速拉齊且沒有把微提示亮出來時：若拉到遠端新紀錄也不必刻意閃動，
-  // 但若微提示已經亮出（syncing / slow_offline）則短暫顯示「已更新最新紀錄」後平滑收起。
+  // 500ms 內快速完成且無遠端變更（pulledObjects === 0）：完全靜默不閃現。
+  // 若已浮現（syncing / slow_offline）或快速拉取到遠端新紀錄（pulledObjects > 0），
+  // 一律進入 updated 收尾態並保證自首次浮現起算最少停留 1500ms 後平滑淡出。
   if (cur === "syncing" || cur === "slow_offline") {
-    if (pulledObjects > 0) {
-      useSyncStore.setState({
-        activityPhase: "updated",
-        activityUpdatedObjects: pulledObjects,
-        activityOffline: false,
-      });
-      activityHideTimer = window.setTimeout(() => {
-        activityHideTimer = null;
-        resetActivityStrip();
-      }, SYNC_STRIP_UPDATED_MS);
-    } else {
-      resetActivityStrip();
-    }
+    if (activityShownAt === null) activityShownAt = now;
+    useSyncStore.setState({
+      activityPhase: "updated",
+      activityUpdatedObjects: pulledObjects,
+      activityOffline: false,
+      activityLeaving: false,
+    });
+    scheduleActivityFadeOut(computeFinishHoldMs(activityShownAt, now, pulledObjects));
+  } else if (cur === "pending" && pulledObjects > 0) {
+    activityShownAt = now;
+    useSyncStore.setState({
+      activityPhase: "updated",
+      activityUpdatedObjects: pulledObjects,
+      activityOffline: false,
+      activityLeaving: false,
+    });
+    scheduleActivityFadeOut(Math.max(SYNC_STRIP_UPDATED_MS, SYNC_STRIP_MIN_VISIBLE_MS));
   } else {
     resetActivityStrip();
   }
@@ -858,11 +919,14 @@ function finishActivityWatch(watched: boolean, ok: boolean, pulledObjects: numbe
 
 function showOfflineActivityOnce(): void {
   clearActivityTimers();
-  useSyncStore.setState({ activityPhase: "slow_offline", activityUpdatedObjects: 0, activityOffline: true });
-  activityHideTimer = window.setTimeout(() => {
-    activityHideTimer = null;
-    resetActivityStrip();
-  }, SYNC_STRIP_OFFLINE_AUTO_HIDE_MS);
+  activityShownAt = Date.now();
+  useSyncStore.setState({
+    activityPhase: "slow_offline",
+    activityUpdatedObjects: 0,
+    activityOffline: true,
+    activityLeaving: false,
+  });
+  scheduleActivityFadeOut(Math.max(SYNC_STRIP_OFFLINE_AUTO_HIDE_MS, SYNC_STRIP_MIN_VISIBLE_MS));
 }
 
 function detachSchedule(): void {
@@ -1423,9 +1487,11 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
   activityPhase: "idle",
   activityUpdatedObjects: 0,
   activityOffline: false,
+  activityLeaving: false,
 
   dismissActivityStrip() {
-    resetActivityStrip();
+    clearActivityTimers();
+    scheduleActivityFadeOut(0);
   },
 
   async boot(nextShell) {

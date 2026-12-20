@@ -220,7 +220,6 @@
 [data-shell="mobile"] .ns-rm-clock-item { justify-content: space-between; align-items: center; min-height: 56px; }
 [data-shell="mobile"] .ns-rm-clock-item + .ns-rm-clock-item { border-top: 1px dashed var(--color-line); }
 [data-shell="mobile"] .ns-rm-clock-k { font-size: var(--fs-body); line-height: 1.4; color: var(--color-ink); letter-spacing: .06em; }
-[data-shell="mobile"] .ns-rm-clock .ns-clock .step { min-width: 44px; min-height: var(--ctl-h); }
 
 [data-shell="mobile"] .ns-rm-recent { padding-top: 0; border-top: 0; }
 [data-shell="mobile"] .ns-rm-recent-k {

@@ -583,7 +583,5 @@ async function goNote(id: string, onOpenNote: (id: string) => void): Promise<voi
 }
 
 function goDiary(id: string, day: string): void {
-  const ns = useNotesStore.getState();
-  ns.openDiaryAt(day);
-  ns.selectDiaryEntry(id);
+  void useNotesStore.getState().openDiaryAt(day, id);
 }

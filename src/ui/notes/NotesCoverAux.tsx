@@ -28,11 +28,13 @@ import { useTagStore } from "../../store/tagStore";
 import { RouteRoundel } from "../common/RouteRoundel";
 import { IconX } from "./notesBits";
 import { notesFlush } from "./notesFlush";
+import { DiaryTocAux } from "./DiaryTocAux";
 import { SideWeeks } from "./SideWeeks";
 import { TagTree } from "./tags/TagTree";
 import { useCollapsedSet } from "../sidebar/useCollapsedSet";
 import "./notes-tags.css";
 import "./notes-md.css";
+import "./diary-stream.css";
 
 async function goSection(s: NotesSection): Promise<void> {
   await notesFlush.fn?.();
@@ -155,7 +157,15 @@ export function NotesCoverAux() {
           </div>
         )}
 
-        {section === "diary" && <SideWeeks />}
+        {section === "diary" && (
+          <>
+            <SideWeeks />
+            <DiaryTocAux
+              folded={collapsedAux.has("diary_toc")}
+              onToggleFold={() => toggleAuxFold("diary_toc")}
+            />
+          </>
+        )}
 
         {section === "tags" && (
           <>

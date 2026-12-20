@@ -18,6 +18,7 @@
 import { useEffect } from "react";
 import { useUiStore } from "../../store/uiStore";
 import { useNavHistoryStore } from "../../store/navHistoryStore";
+import { useEditUndoStore } from "../../store/editUndoStore";
 import { IS_MAC, isEditableTarget, matchChord, resolveHotkey } from "./hotkeys";
 import { loadHotkeyOverrides } from "./hotkeyOverrides";
 import { pageOfNavHotkey } from "./pages";
@@ -134,6 +135,31 @@ export function useGlobalHotkeys(enabled = true) {
           e.preventDefault();
           useNavHistoryStore.getState().goForward();
           break;
+        case "global.undo": {
+          // v1.47 D-1.47-2 嚴格守門：焦點位於輸入框／可編輯區時 100% 放行給瀏覽器原生文字輸入復原，絕不攔截
+          if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+          // 任何模態對話框／完成卡／指引疊層／下拉浮層開啟時不誤撤背景資料（右側常駐側板為 aside 不受影響）
+          if (
+            ui.confirm ||
+            ui.settingsOpen ||
+            ui.quickJumpOpen ||
+            ui.routeDialog ||
+            ui.completeCardFor ||
+            ui.hotkeyGuideOpen
+          )
+            return;
+          if (
+            typeof document !== "undefined" &&
+            document.querySelector(
+              '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], .ns-dialog, .ns-popmenu, .ns-datepick, .ns-timepick, .ns-select-pop',
+            ) !== null
+          )
+            return;
+          if (useEditUndoStore.getState().stack.length === 0) return;
+          e.preventDefault();
+          void useEditUndoStore.getState().undoLastEdit();
+          break;
+        }
         case "global.guide": {
           // 第二條是 IME 備援（預設 Ctrl+/，鍵可自訂）；第一條是導航模式那一條（預設 ?）
           if (matchChord(e, hit.chords[1], hit.ignoreMods)) {

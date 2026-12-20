@@ -53,6 +53,7 @@ import { useBackLayer } from "../../mobile/backStack";
 import { NoteToc, applyNoteSnippet, useNotePhotoInsert, type NoteSnippetKind } from "../editor";
 import { resolveLeaveNote } from "../leaveSync";
 import { NoteExternalUpdateBar } from "../NoteExternalUpdateBar";
+import { notesFlush } from "../notesFlush";
 import { useNoteExternalUpdate } from "../useNoteExternalUpdate";
 import { shiftIsoToDay } from "./dayKeys";
 import { MobileMdBody } from "./MobileMdBody";
@@ -356,15 +357,17 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
     },
   });
 
-  // 卸載（切到別的 tab）＝立即送出還在去抖的那一筆（若有未決外部衝突則零掉字合併）
-  useEffect(
-    () => () => {
+  // 掛載期間將本頁 flush 接上 notesFlush（閱讀態點擊 @路線／@日期 跨頁前自動存妥未送出修改），卸載立即送出
+  useEffect(() => {
+    const fn = () => flushOrResolveLeave();
+    notesFlush.fn = fn;
+    return () => {
+      if (notesFlush.fn === fn) notesFlush.fn = null;
       window.clearTimeout(timer.current);
       if (!leaving.current) void flushOrResolveLeave();
-    },
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  }, []);
 
   // 變待辦確定後這則已被 soft delete：store.confirmPreview 收預覽時把 selectedNoteId 清成 null（契約 §3.6 實作），
   // 取消則原樣留著 ⇒ 預覽關掉時選取已不是那則、或列表裡已沒它 ＝ 回列表
@@ -718,7 +721,7 @@ export function MobileNotePage({ onBack, onOpenTag }: MobileNotePageProps) {
               onCompositionEnd={() => {
                 composing.current = false;
               }}
-              placeholder="寫點什麼…"
+              placeholder="寫點什麼…（輸入 @ 可標註路線或日期）"
               aria-label="內文"
               spellCheck={false}
             />

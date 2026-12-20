@@ -58,6 +58,7 @@ import {
   PROGRESS_OPTIONS,
   fareModeOf,
   fareOptionsOf,
+  parentProgressViewOf,
   unifiedStampViewOf,
   type FareMode,
   type ProgressStatus,
@@ -828,16 +829,21 @@ function ExecutionScheduleSection({
 
 function FootprintSection({ node }: { node: NodeRow }) {
   const tree = useNodeStore((s) => s.tree);
+  const today = useNodeStore((s) => s.today.byId[node.id]);
   const updateNode = useNodeStore((s) => s.updateNode);
   const logCount = useNodeStore(
     (s) => s.workLogs[node.id]?.filter((l) => l.event === null).length ?? 0,
   );
   const isParentTask = isTaskKind(node.kind);
-  const auto = isParentTask ? autoProgress(tree, node.id) : null;
-  const total = isParentTask ? descendantCount(tree, node.id) : 0;
-  const doneCount = isParentTask ? total - openDescendantCount(tree, node.id) : 0;
-  const carsWord =
-    total && (tree.childrenOf[node.id] ?? []).every((id) => tree.byId[id]?.kind === "ticket") ? "車票" : "子項";
+  const inTree = tree.byId[node.id] !== undefined;
+  const total = isParentTask ? (inTree ? descendantCount(tree, node.id) : (today?.child_total ?? 0)) : 0;
+  const doneCount = isParentTask ? (inTree ? total - openDescendantCount(tree, node.id) : (today?.child_done ?? 0)) : 0;
+  const auto = isParentTask ? (inTree ? autoProgress(tree, node.id) : total > 0 ? Math.round((doneCount / total) * 100) : null) : null;
+  const allDirectTickets =
+    inTree &&
+    (tree.childrenOf[node.id] ?? []).length > 0 &&
+    (tree.childrenOf[node.id] ?? []).every((id) => tree.byId[id]?.kind === "ticket");
+  const progressView = auto !== null ? parentProgressViewOf(node.kind, total, doneCount, allDirectTickets) : null;
   const hasLineAmount = isParentTask && lineFieldsFor(node, "amount").length > 0;
 
   return (
@@ -867,40 +873,27 @@ function FootprintSection({ node }: { node: NodeRow }) {
           <LineRows node={node} section="footprint" filter={(f) => f.id.startsWith("timetable.")} />
         )}
 
-        {isParentTask && (
+        {progressView && (
           <FieldRow label="進度">
-            {auto !== null ? (
-              <div className="meta" style={{ marginTop: 0 }}>
-                {total <= 6 && (
-                  <span className="cars" role="img" aria-label={`${carsWord} ${doneCount}/${total}`}>
-                    {Array.from({ length: total }, (_, i) => (
-                      <i key={i} className={i < doneCount ? "full" : undefined} />
-                    ))}
-                    <em>
-                      {carsWord} {doneCount}/{total}
-                    </em>
-                  </span>
-                )}
-                {total > 6 && (
-                  <span>
-                    {carsWord} {doneCount}/{total}
-                  </span>
-                )}
-                <span className="sep">・</span>
-                <span>{auto}%</span>
-              </div>
-            ) : (
-              <NumberField
-                value={node.progress}
-                onCommit={(v) => void updateNode(node.id, { progress: v ?? 0 })}
-                ariaLabel="進度（%）"
-                unit="%"
-                min={0}
-                max={100}
-                step={5}
-                placeholder="0"
-              />
-            )}
+            <div className="meta" style={{ marginTop: 0 }}>
+              {progressView.total <= 6 && (
+                <span className="cars" role="img" aria-label={`${progressView.carsWord} ${progressView.doneCount}/${progressView.total}`}>
+                  {Array.from({ length: progressView.total }, (_, i) => (
+                    <i key={i} className={i < progressView.doneCount ? "full" : undefined} />
+                  ))}
+                  <em>
+                    {progressView.carsWord} {progressView.doneCount}/{progressView.total}
+                  </em>
+                </span>
+              )}
+              {progressView.total > 6 && (
+                <span>
+                  {progressView.carsWord} {progressView.doneCount}/{progressView.total}
+                </span>
+              )}
+              <span className="sep">・</span>
+              <span>{progressView.percent}%</span>
+            </div>
           </FieldRow>
         )}
 

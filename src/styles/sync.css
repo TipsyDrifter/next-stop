@@ -137,28 +137,52 @@
 .ns-recovery-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
 
 /* ─────────────────────────────────────────────────────
- * β-1：開機與切回前景「同步感知防重記」微提示帶（兩殼共用）
- * 嚴守視覺規範：紙面輕霧材質（不開深面）、全語意 Token 零裸色碼、
- * compositor-only 動畫（opacity / transform），並尊重 prefers-reduced-motion。
+ * β-1 ＋ v1.47 D-1.47-1：開機與切回前景「同步感知防重記」零版面推擠浮層紙條（兩殼共用）
+ * 嚴守視覺規範：外層脫離標準流且 pointer-events: none、內層 .techo-card 遵循 --radius-card
+ * 與全語意 Token 零裸色碼、compositor-only 動畫（opacity / transform），並尊重 prefers-reduced-motion。
  * ───────────────────────────────────────────────────── */
-.ns-sync-strip {
-  position: relative;
-  flex: none;
+.ns-sync-strip-layer {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  right: 0;
+  z-index: 35;
   display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.ns-sync-strip-layer[data-shell="mobile"] {
+  position: fixed;
+  top: calc(var(--m-safe-top, 0px) + var(--m-band-h, 52px) + 8px);
+  padding: 0 12px;
+}
+
+.ns-sync-strip {
+  pointer-events: auto;
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  padding: 5px 32px;
-  background: color-mix(in srgb, var(--color-paper-high) 82%, transparent);
-  border-bottom: 1px solid var(--color-line);
+  max-width: min(100%, 420px);
+  padding: 6px 14px;
+  border-radius: var(--radius-card);
   color: var(--color-ink-soft);
   font-family: var(--font-body);
   font-size: var(--fs-xs);
   line-height: 1.4;
   overflow: hidden;
-  animation: ns-strip-in .2s ease-out both;
+  animation: ns-strip-in var(--dur, 180ms) var(--ease, cubic-bezier(.2, .8, .2, 1)) both;
 }
 
 .ns-sync-strip[data-shell="mobile"] {
-  padding: 6px 14px;
+  padding: 6px 12px;
+  max-width: min(100%, 360px);
+}
+
+.ns-sync-strip[data-leaving="1"] {
+  pointer-events: none;
+  animation: ns-strip-out var(--dur, 200ms) var(--ease-soft, ease-out) both;
 }
 
 .ns-sync-strip-inner {
@@ -168,7 +192,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  width: 100%;
 }
 
 .ns-sync-strip-dot {
@@ -184,7 +207,8 @@
 }
 
 .ns-sync-strip[data-tone="offline"] {
-  background: color-mix(in srgb, var(--color-late) 8%, var(--color-paper-high));
+  border-color: color-mix(in srgb, var(--color-late) 32%, var(--glass-edge));
+  background: color-mix(in srgb, var(--color-late) 8%, var(--float-bg));
   color: color-mix(in srgb, var(--color-late) 78%, var(--color-ink));
 }
 
@@ -198,7 +222,6 @@
 
 .ns-sync-strip-text {
   min-width: 0;
-  flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -236,8 +259,13 @@
 }
 
 @keyframes ns-strip-in {
-  from { opacity: 0; transform: translateY(-4px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ns-strip-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-6px); }
 }
 
 @keyframes ns-strip-sheen {
@@ -247,9 +275,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ns-sync-strip,
+  .ns-sync-strip[data-leaving="1"],
   .ns-sync-strip[data-tone="syncing"] .ns-sync-strip-dot,
   .ns-sync-strip-sheen {
     animation: none;
+  }
+  .ns-sync-strip[data-leaving="1"] {
+    opacity: 0;
   }
   .ns-sync-strip-sheen {
     display: none;
@@ -271,6 +303,33 @@
   background: var(--color-paper-high);
   color: var(--color-ink);
   font-family: var(--font-body);
+}
+
+/* v1.47 D-1.47-1：穩固設定〈同步〉頁高度，避免非同步配額／裝置清單與同步狀態載入時版面上下跳動 */
+.ns-cloud-acct[data-signed-in="1"] {
+  min-height: 228px;
+}
+
+.ns-sync {
+  min-height: 360px;
+}
+
+.ns-sync-status-block {
+  min-height: 76px;
+  align-items: flex-start;
+}
+
+[data-shell="mobile"] .m2-block.ns-sync-status-block {
+  min-height: 124px;
+}
+
+.ns-cloud-device-loading {
+  padding: 8px 10px;
+  border: 1px dashed var(--color-dash);
+  border-radius: var(--radius-ctl);
+  background: var(--color-paper-used);
+  font-size: var(--fs-xs);
+  color: var(--color-ink-faint);
 }
 
 .ns-cloud-head {
@@ -510,6 +569,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 82px;
   padding: 12px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-ctl);

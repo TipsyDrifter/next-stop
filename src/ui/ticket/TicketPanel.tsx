@@ -39,7 +39,7 @@ import { useUiStore } from "../../store/uiStore";
 import { useNodeStore } from "../../store/nodeStore";
 import { groupRoutesByLine } from "../notes/useAttachOptions";
 import { todayKey } from "../../lib/date";
-import { CommitInput, FieldRow, useDebouncedCommit } from "../common/fields";
+import { CommitInput, FieldRow } from "../common/fields";
 import { SidePanelFrame } from "../common/SidePanelFrame";
 import { Segmented } from "../common/Segmented";
 import { Select } from "../common/Select";
@@ -106,7 +106,10 @@ import {
   type RepeatQuickFreq,
 } from "../../domain/ticketPlan";
 import { dayStep, shortDay } from "../../domain/ticketView";
-import { TK_TAG_ENTRY, TK_TAG_TEMPLATE, tagNamesOf } from "../../domain/ticketTags";
+import { formatCalendarDayHeader } from "../../domain/ticketCalendarDay";
+import { useCalFocus } from "./view/TicketCalendar";
+import { keyOf } from "../../domain/tags";
+import { TK_TAG_ENTRY, TK_TAG_TEMPLATE, cleanTagNames, tagNamesOf } from "../../domain/ticketTags";
 import { Money } from "./parts/Money";
 import { TicketSeal } from "./parts/TicketSeal";
 import { TkIcon, TkRoundel, acctLabel, capsOf, groupLabel } from "./TicketLedger";
@@ -114,6 +117,7 @@ import { useLinkedRepeat } from "./plan/RepeatField";
 import { SaveTemplatePop } from "./dialogs/SaveTemplate";
 import { templateMenu } from "./dialogs/TemplateManager";
 import { AccountContractsCard } from "./contracts/AccountContractsCard";
+import { AccountBalanceStatement } from "./parts/AccountBalanceStatement";
 import { templateWhat } from "./dialogs/templateText";
 import { CatShortName, CatTreeRow, ancestorIds, useCatOpen, visibleNodes } from "./view/catTree";
 import "./ticket-4.css";
@@ -252,8 +256,7 @@ export function TicketPanel({ freshId, onBackToList }: TicketPanelProps) {
  */
 function TicketFrame({ onBackToList, children }: { onBackToList(): void; children: ReactNode }) {
   const escape = () => {
-    useTicketStore.getState().requestEscape();
-    if (useTicketStore.getState().panel.kind === "none") onBackToList();
+    useTicketStore.getState().requestEscape(onBackToList);
   };
   // 掛上之前（render 時）焦點在哪：只在第一次 render 記
   const before = useRef<Element | null | undefined>(undefined);
@@ -290,8 +293,201 @@ interface Vm {
   routeId: string | null;
 }
 
+const WEEK_CHARS = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+function entryMetaDateText(dayKey: string, isoAt: string): string {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const wk = Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d) ? WEEK_CHARS[new Date(y, m - 1, d).getDay()] : "";
+  const hhmm = localTime(isoAt);
+  return `${dayKey.replace(/-/g, "/")}${wk ? `（${wk}）` : ""}${hhmm ? ` ${hhmm}` : ""}`;
+}
+
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  const ka = a.map((n) => keyOf(n) ?? n).sort();
+  const kb = b.map((n) => keyOf(n) ?? n).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
+}
+
+function editDraftFromRow(
+  row: EntryRow,
+  curByCode: Record<string, CurrencyRow>,
+  accById: Record<string, AccountRow>,
+): EntryDraft {
+  const dec = curByCode[row.currency]?.decimals ?? 2;
+  const feeCurCode = accById[row.account_id]?.currency ?? row.currency;
+  const feeDec = curByCode[feeCurCode]?.decimals ?? 2;
+  const fromAcc = accById[row.account_id];
+  const toAcc = row.to_account_id ? accById[row.to_account_id] : undefined;
+  const cross = row.kind === "transfer" && !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
+  const toDec = toAcc ? (curByCode[toAcc.currency]?.decimals ?? 2) : 2;
+  return {
+    kind: row.kind === "adjust" ? "expense" : row.kind,
+    amountText: amountInputText(row.amount_minor, dec),
+    currency: row.currency,
+    accountId: row.account_id,
+    toAccountId: row.to_account_id,
+    categoryId: row.category_id,
+    dayKey: row.occurred_on,
+    time: localTime(row.occurred_at),
+    item: row.item ?? "",
+    note: row.note,
+    feeText: row.fee_minor && row.fee_minor > 0 ? amountInputText(row.fee_minor, feeDec) : "",
+    installmentPeriods: null,
+    routeId: row.route_id,
+    mainOverrideText: null,
+    toAmountText: cross && row.to_amount_minor !== null ? moneyText(row.to_amount_minor, toDec) : null,
+  };
+}
+
+function applyEditDraftPatch(
+  prev: EntryDraft,
+  patch: Partial<EntryDraft>,
+  accounts: readonly AccountRow[],
+  accById: Record<string, AccountRow>,
+  catById: Record<string, CategoryRow>,
+): EntryDraft {
+  const d: EntryDraft = { ...prev, ...patch };
+  const acc = d.accountId ? accById[d.accountId] : undefined;
+  if (d.kind === "transfer") {
+    d.categoryId = null;
+    if (acc) d.currency = acc.currency;
+    if (!d.toAccountId && patch.toAccountId === undefined) {
+      const other = accounts.find((a) => a.deleted_at === null && a.archived_at === null && a.id !== d.accountId);
+      if (other) d.toAccountId = other.id;
+    }
+    if (patch.toAccountId !== undefined && patch.toAccountId !== prev.toAccountId && patch.toAmountText === undefined) {
+      d.toAmountText = null;
+    }
+  } else {
+    d.toAccountId = null;
+    d.toAmountText = null;
+    if (patch.accountId !== undefined && patch.currency === undefined && acc) d.currency = acc.currency;
+    const cat = d.categoryId ? catById[d.categoryId] : undefined;
+    if (cat && cat.kind !== d.kind) d.categoryId = null;
+  }
+  if (patch.currency !== undefined && patch.currency !== prev.currency && patch.mainOverrideText === undefined) {
+    d.mainOverrideText = null;
+  }
+  return d;
+}
+
+function buildEditPatch(
+  row: EntryRow,
+  d: EntryDraft,
+  adjust: boolean,
+  ctx: { accById: Record<string, AccountRow>; curByCode: Record<string, CurrencyRow> },
+  dayStartHour: number,
+): EntryPatch {
+  const p: EntryPatch = {};
+  const kind: EntryKind = adjust ? row.kind : d.kind;
+  const acc = d.accountId ? ctx.accById[d.accountId] : undefined;
+  if (!acc) throw new RangeError("選一個帳戶");
+  const currency = kind === "transfer" || adjust ? acc.currency : d.currency;
+  const cur = ctx.curByCode[currency];
+  if (!cur) throw new RangeError(`沒有這個幣別：${currency}`);
+  const allowNeg = adjust || kind === "expense";
+  const amtSource = hasCalcOperator(d.amountText)
+    ? commitCalcInput(d.amountText, { allowNegative: allowNeg, decimals: cur.decimals })
+    : d.amountText;
+  const amount = parseAmount(amtSource, cur, { allowNegative: allowNeg });
+  if (!adjust && kind !== row.kind) p.kind = kind as EntryPatch["kind"];
+  if (amount !== row.amount_minor) p.amountMinor = amount;
+  if (currency !== row.currency) p.currency = currency;
+  if (d.accountId !== row.account_id) p.accountId = d.accountId!;
+  if (kind === "transfer") {
+    if (!d.toAccountId) throw new RangeError("選轉入的帳戶");
+    if (d.toAccountId !== row.to_account_id) p.toAccountId = d.toAccountId;
+  }
+  if (!adjust && kind !== "transfer") {
+    const uncat = kind === "income" ? UNCAT_INCOME_ID : UNCAT_EXPENSE_ID;
+    const nextCat = d.categoryId ?? uncat;
+    const prevCat = row.category_id ?? uncat;
+    if (nextCat !== prevCat) p.categoryId = nextCat;
+  }
+  const nextItem = d.item.trim();
+  if (nextItem !== (row.item ?? "")) p.item = nextItem;
+  const nextNote = d.note.trim();
+  if (nextNote !== row.note) p.note = nextNote;
+  if (!adjust) {
+    let nextFee: number | null = null;
+    const feeRaw = d.feeText.trim();
+    if (feeRaw !== "") {
+      const feeCur = ctx.curByCode[acc.currency];
+      if (!feeCur) throw new RangeError(`沒有這個幣別：${acc.currency}`);
+      const feeResolved = hasCalcOperator(feeRaw)
+        ? commitCalcInput(feeRaw, { allowNegative: false, decimals: feeCur.decimals })
+        : feeRaw;
+      const parsedFee = parseAmount(feeResolved, feeCur, { allowNegative: true, allowZero: true });
+      if (parsedFee < 0) throw new RangeError("手續費不能是負數");
+      nextFee = parsedFee === 0 ? null : parsedFee;
+    }
+    if (nextFee !== (row.fee_minor ?? null)) p.feeMinor = nextFee;
+  }
+  if (!adjust && d.routeId !== row.route_id) p.routeId = d.routeId;
+  if (d.dayKey !== row.occurred_on || d.time !== localTime(row.occurred_at)) {
+    p.occurredOn = d.dayKey;
+    p.occurredAt = atOf(d.dayKey, d.time, dayStartHour);
+  }
+  const main = mainCurrency(ctx.curByCode);
+  if (d.mainOverrideText !== null && d.mainOverrideText.trim() !== "" && main) {
+    const ovResolved = hasCalcOperator(d.mainOverrideText)
+      ? commitCalcInput(d.mainOverrideText, { allowNegative: allowNeg, decimals: main.decimals })
+      : d.mainOverrideText;
+    const ovMinor = parseAmount(ovResolved, main, { allowNegative: allowNeg });
+    if (ovMinor !== row.main_minor || p.amountMinor !== undefined || p.currency !== undefined) {
+      p.override = { ...p.override, mainMinor: ovMinor };
+    }
+  }
+  if (kind === "transfer" && d.toAccountId) {
+    const toAcc = ctx.accById[d.toAccountId];
+    const cross = !!toAcc && toAcc.currency !== acc.currency;
+    if (cross) {
+      const toCur = ctx.curByCode[toAcc.currency];
+      if (toCur) {
+        const rawTo = (d.toAmountText ?? "").trim();
+        if (rawTo !== "") {
+          const toResolved = hasCalcOperator(rawTo)
+            ? commitCalcInput(rawTo, { allowNegative: false, decimals: toCur.decimals })
+            : rawTo;
+          const parsedTo = parseAmount(toResolved, toCur, { allowNegative: false });
+          if (parsedTo !== row.to_amount_minor || p.amountMinor !== undefined || p.accountId !== undefined || p.toAccountId !== undefined) {
+            p.override = { ...p.override, toAmountMinor: parsedTo };
+          }
+        } else if (row.to_amount_minor !== null) {
+          const autoTo = convertMinor(amount, cur, toCur);
+          if (autoTo !== row.to_amount_minor) {
+            p.override = { ...p.override, toAmountMinor: autoTo };
+          }
+        }
+      }
+    }
+  }
+  return p;
+}
+
+function emptyEditDraft(today: string): EntryDraft {
+  return {
+    kind: "expense",
+    amountText: "",
+    currency: MAIN_CURRENCY,
+    accountId: null,
+    toAccountId: null,
+    categoryId: null,
+    dayKey: today,
+    time: "",
+    item: "",
+    note: "",
+    feeText: "",
+    installmentPeriods: null,
+    routeId: null,
+    mainOverrideText: null,
+    toAmountText: null,
+  };
+}
+
 function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: boolean; onBackToList(): void }) {
   const isNew = row === null;
+  const isAdjust = row?.kind === "adjust";
   const draft = useTicketStore((s) => s.draft);
   const accounts = useTicketStore((s) => s.accounts);
   const accById = useTicketStore((s) => s.accById);
@@ -300,11 +496,17 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
   const balances = useTicketStore((s) => s.balances);
   const masked = useTicketStore(isTicketAmountMasked);
   const entries = useTicketStore((s) => s.entries);
-  const savedAt = useTicketStore((s) => s.savedAt);
+  const entriesVersion = useTicketStore((s) => s.entriesVersion);
+  const templatesCount = useTicketStore((s) => s.templates.length);
+  const tagIndex = useTagStore((s) => s.index);
   const dayStartHour = useUiStore((s) => s.dayStartHour);
+  const view = useTicketStore((s) => s.view);
+  const calOpenDay = useCalFocus((s) => s.openDay);
+  const calBackHeader = view === "calendar" && calOpenDay !== null ? formatCalendarDayHeader(calOpenDay) : null;
   const routes = useNodeStore((s) => s.routes);
   // 路線選單只列還在跑的（車庫與回顧 D-主-206 #13：舊帳掛已到站路線照樣顯示名字，只是不能新掛）
   const liveRoutes = useNodeStore((s) => s.liveRoutes);
+  const linkedRepeat = useLinkedRepeat(row);
   const [pop, setPop] = useState<PopKind>(null);
   const amtRef = useRef<HTMLInputElement>(null);
   const feeRef = useRef<HTMLInputElement>(null);
@@ -315,28 +517,71 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
   const [photoDrafts, setPhotoDrafts] = useState<AttachmentDraft[]>([]);
   const [savePop, setSavePop] = useState(false);
   const [delMenuAt, setDelMenuAt] = useState<HTMLElement | null>(null);
+  const [repeatQuick, setRepeatQuick] = useState<RepeatQuick | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [resetNonce, setResetNonce] = useState(0);
   const saveBtnRef = useRef<HTMLButtonElement>(null);
+
+  /* D-1.47-2：既有帳目一律載入本地 editDraft 與 editTags，按「儲存修改」才寫入資料庫，未確認直接關閉原帳完好無損 */
+  const [editDraft, setEditDraft] = useState<EntryDraft>(() =>
+    row ? editDraftFromRow(row, curByCode, accById) : emptyEditDraft(today),
+  );
+  const fieldsTouchedRef = useRef(false);
+  const tagsTouchedRef = useRef(false);
+  const [origTags, setOrigTags] = useState<string[] | null>(() =>
+    row && tagIndex ? tagNamesOf(tagIndex, TK_TAG_ENTRY, row.id) : null,
+  );
+  const [editTags, setEditTags] = useState<string[] | null>(origTags);
+
   // 荷札欄的建議清單要 index（沒載就載一次；寫入後 tagStore 自己重載）
   useEffect(() => {
     const st = useTagStore.getState();
     if (!st.index && !st.loading) void st.loadIndex();
   }, []);
 
+  // 外部更新（例如按下 6 秒 Toast「復原」、全域 Ctrl+Z 或雲端同步）且本地未處於編輯草稿時，同步刷新欄位與荷札
+  useEffect(() => {
+    if (!row || fieldsTouchedRef.current) return;
+    setEditDraft(editDraftFromRow(row, curByCode, accById));
+  }, [row, entriesVersion, curByCode, accById]);
+
+  useEffect(() => {
+    if (!row || !tagIndex) return;
+    const live = tagNamesOf(tagIndex, TK_TAG_ENTRY, row.id);
+    if (origTags === null) {
+      setOrigTags(live);
+      if (!tagsTouchedRef.current) setEditTags(live);
+      return;
+    }
+    if (!tagsTouchedRef.current && !sameTags(live, origTags)) {
+      setOrigTags(live);
+      setEditTags(live);
+    }
+  }, [row, tagIndex, entriesVersion, origTags]);
+
+  const patchEdit = (p: Partial<EntryDraft>) => {
+    if (!row) return;
+    fieldsTouchedRef.current = true;
+    setEditDraft((prev) =>
+      applyEditDraftPatch(prev, p, useTicketStore.getState().accounts, useTicketStore.getState().accById, useTicketStore.getState().catById),
+    );
+  };
+
   const main = mainCurrency(curByCode);
   const mainCode = main?.code ?? mainCurrencyOf(currencies);
   const mainSym = currencySymbol(mainCode);
   const vm: Vm = row
     ? {
-        kind: row.kind,
-        currency: row.currency,
-        accountId: row.account_id,
-        toAccountId: row.to_account_id,
-        categoryId: row.category_id,
-        dayKey: row.occurred_on,
-        time: localTime(row.occurred_at),
-        item: row.item ?? "",
-        note: row.note,
-        routeId: row.route_id,
+        kind: isAdjust ? "adjust" : editDraft.kind,
+        currency: isAdjust || editDraft.kind === "transfer" ? (editDraft.accountId ? (accById[editDraft.accountId]?.currency ?? row.currency) : row.currency) : editDraft.currency,
+        accountId: editDraft.accountId,
+        toAccountId: editDraft.toAccountId,
+        categoryId: editDraft.categoryId,
+        dayKey: editDraft.dayKey,
+        time: editDraft.time,
+        item: editDraft.item,
+        note: editDraft.note,
+        routeId: editDraft.routeId,
       }
     : {
         kind: draft?.kind ?? "expense",
@@ -363,50 +608,19 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
   const feeDec = feeCur?.decimals ?? 2;
   const feeSym = currencySymbol(feeCurCode);
 
-  /* 舊票：改欄位＝即時存（store 失敗會自己 toast） */
-  const patch = (p: EntryPatch) => {
-    if (row) void store().updateEntry(row.id, p);
-  };
-
-  /* ── 金額 ── */
-  const [amtLocal, setAmtLocal] = useState(row ? amountInputText(row.amount_minor, decimals) : "");
+  /* ── 金額（新舊皆改本地草稿，不自動寫庫） ── */
   const [calcOpen, setCalcOpen] = useState(false);
-  const rowAmt = row?.amount_minor;
-  useEffect(() => {
-    if (row && document.activeElement !== amtRef.current) setAmtLocal(amountInputText(row.amount_minor, decimals));
-  }, [rowAmt, decimals]); // eslint-disable-line react-hooks/exhaustive-deps
-  const amtCommit = useDebouncedCommit<string>((text) => {
-    if (!row || !cur) return;
-    const v = tryParse(text, cur, allowNeg);
-    if (v !== null && v !== row.amount_minor) patch({ amountMinor: v });
-  }, 600);
-  const amountText = isNew ? (draft?.amountText ?? "") : amtLocal;
+  const amountText = isNew ? (draft?.amountText ?? "") : editDraft.amountText;
   const amountMinor = cur ? tryParse(amountText, cur, allowNeg) : null;
 
   const onAmount = (text: string) => {
     if (isNew) store().setDraft({ amountText: text });
-    else {
-      setAmtLocal(text);
-      amtCommit.schedule(text);
-    }
+    else patchEdit({ amountText: text });
   };
   const onAmountBlur = () => {
-    if (isNew) {
-      if (hasCalcOperator(amountText)) {
-        const next = commitCalcInput(amountText, { allowNegative: allowNeg, decimals });
-        if (next !== amountText) store().setDraft({ amountText: next });
-      }
-      return;
-    }
-    if (!row || !cur) return;
-    amtCommit.cancel();
-    try {
-      const v = parseAmount(amtLocal, cur, { allowNegative: allowNeg });
-      if (v !== row.amount_minor) patch({ amountMinor: v });
-      setAmtLocal(amountInputText(v, decimals));
-    } catch (e) {
-      toast(errMsg(e));
-      setAmtLocal(amountInputText(row.amount_minor, decimals));
+    if (hasCalcOperator(amountText)) {
+      const next = commitCalcInput(amountText, { allowNegative: allowNeg, decimals });
+      if (next !== amountText) onAmount(next);
     }
   };
 
@@ -422,22 +636,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
   }, [isNew]);
 
   /* ── 手續費（v1.38 3B；獨立選填，幣別隨帳戶）── */
-  const [feeLocal, setFeeLocal] = useState(row?.fee_minor ? amountInputText(row.fee_minor, feeDec) : "");
-  const rowFee = row?.fee_minor ?? null;
-  useEffect(() => {
-    if (row && document.activeElement !== feeRef.current) setFeeLocal(row.fee_minor ? amountInputText(row.fee_minor, feeDec) : "");
-  }, [rowFee, feeDec]); // eslint-disable-line react-hooks/exhaustive-deps
-  const feeCommit = useDebouncedCommit<string>((text) => {
-    if (!row || !feeCur) return;
-    const trimmed = text.trim();
-    if (trimmed === "") {
-      if (row.fee_minor !== null) patch({ feeMinor: null });
-      return;
-    }
-    const v = tryParse(trimmed, feeCur, false, true);
-    if (v !== null && (v === 0 ? null : v) !== (row.fee_minor ?? null)) patch({ feeMinor: v === 0 ? null : v });
-  }, 600);
-  const feeText = isNew ? (draft?.feeText ?? "") : feeLocal;
+  const feeText = isNew ? (draft?.feeText ?? "") : editDraft.feeText;
   const feeTrim = feeText.trim();
   let feeMinor: number | null = null;
   let feeErr: string | null = null;
@@ -452,44 +651,15 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
   }
   const onFee = (text: string) => {
     if (isNew) store().setDraft({ feeText: text });
-    else {
-      setFeeLocal(text);
-      feeCommit.schedule(text);
-    }
+    else patchEdit({ feeText: text });
   };
   const clearFee = () => {
-    if (isNew) store().setDraft({ feeText: "" });
-    else {
-      feeCommit.cancel();
-      setFeeLocal("");
-      if (row && row.fee_minor !== null) patch({ feeMinor: null });
-    }
+    onFee("");
   };
   const onFeeBlur = () => {
-    if (isNew) {
-      if (hasCalcOperator(feeText)) {
-        const next = commitCalcInput(feeText, { allowNegative: false, decimals: feeDec });
-        if (next !== feeText) store().setDraft({ feeText: next });
-      }
-      return;
-    }
-    if (!row || !feeCur) return;
-    feeCommit.cancel();
-    const trimmed = feeLocal.trim();
-    if (trimmed === "") {
-      if (row.fee_minor !== null) patch({ feeMinor: null });
-      setFeeLocal("");
-      return;
-    }
-    try {
-      const v = parseAmount(trimmed, feeCur, { allowNegative: true, allowZero: true });
-      if (v < 0) throw new RangeError("手續費不能是負數");
-      const next = v === 0 ? null : v;
-      if (next !== (row.fee_minor ?? null)) patch({ feeMinor: next });
-      setFeeLocal(next ? amountInputText(next, feeDec) : "");
-    } catch (e) {
-      toast(errMsg(e));
-      setFeeLocal(row.fee_minor ? amountInputText(row.fee_minor, feeDec) : "");
+    if (hasCalcOperator(feeText)) {
+      const next = commitCalcInput(feeText, { allowNegative: false, decimals: feeDec });
+      if (next !== feeText) onFee(next);
     }
   };
   const sameFeeCur = vm.currency === feeCurCode;
@@ -509,26 +679,27 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
 
   /* ── 折算（外幣）── */
   const [convEdit, setConvEdit] = useState(false);
+  const activeMainOverride = isNew ? (draft?.mainOverrideText ?? null) : editDraft.mainOverrideText;
   let convMinor: number | null = null;
   if (foreign && cur && main) {
-    if (row) convMinor = row.main_minor;
-    else if (draft?.mainOverrideText) convMinor = tryParse(draft.mainOverrideText, main, true);
+    if (activeMainOverride) convMinor = tryParse(activeMainOverride, main, allowNeg);
+    else if (row && amountMinor === row.amount_minor && vm.currency === row.currency) convMinor = row.main_minor;
     else if (amountMinor !== null) convMinor = convertMinor(amountMinor, cur, main);
   }
   const commitConv = (text: string) => {
     setConvEdit(false);
     if (!main) return;
     const resolved = hasCalcOperator(text) ? commitCalcInput(text, { allowNegative: allowNeg, decimals: main.decimals }) : text;
+    const nextVal = resolved.trim() === "" ? null : resolved;
     if (isNew) {
-      store().setDraft({ mainOverrideText: resolved.trim() === "" ? null : resolved });
+      store().setDraft({ mainOverrideText: nextVal });
       return;
     }
-    if (resolved.trim() === "") return;
-    try {
-      patch({ override: { mainMinor: parseAmount(resolved, main, { allowNegative: allowNeg }) } });
-    } catch (e) {
-      toast(errMsg(e));
+    if (nextVal !== null && tryParse(nextVal, main, allowNeg) === null) {
+      toast("折算金額格式不正確");
+      return;
     }
+    patchEdit({ mainOverrideText: nextVal });
   };
 
   /* ── 轉入金額（不同幣別轉帳）── */
@@ -549,49 +720,147 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
       store().setDraft(seed);
       return;
     }
-    if (k === "transfer") {
-      const other = vm.toAccountId ?? accounts.find((a) => a.deleted_at === null && a.archived_at === null && a.id !== vm.accountId)?.id ?? null;
-      patch({ kind: k, toAccountId: other });
-    } else patch({ kind: k });
+    patchEdit({ kind: k });
   };
 
-  /* ── 時刻（丙-5 F1：共用 ClockInput compact；換算在 ticketClock.ts——存回一律牆鐘，不用 panel/clockValue 的 msToClock）──
-     範圍＝這個帳日的日界線起 24 小時；新票改草稿（Enter 才存），舊票先換畫面、400ms 去抖才 updateEntry（±15 長按不會每格寫庫），
-     離開大票（卸載）時 useDebouncedCommit 會立刻送出。 */
+  /* ── 時刻（丙-5 F1：共用 ClockInput compact；新舊皆寫入本地草稿，不自動寫庫） ── */
   const { lo: clockLo, hi: clockHi } = ticketClockBounds(vm.dayKey, dayStartHour);
-  /** 舊票：畫面上的時刻（去抖中、還沒寫回）；null＝跟著 row 走 */
-  const [clockDraft, setClockDraft] = useState<number | null>(null);
-  const clockPending = useRef(false);
-  const clockCommit = useDebouncedCommit<number>((ms) => {
-    clockPending.current = false;
-    if (row && ms !== Date.parse(row.occurred_at)) patch({ occurredAt: new Date(ms).toISOString() });
-    else setClockDraft(null);
-  }, 400);
-  const rowAt = row?.occurred_at;
-  useEffect(() => {
-    if (!clockPending.current) setClockDraft(null); // 寫回的值回來了（或別處改了、換了一天）
-  }, [rowAt, vm.dayKey]);
-  const clockMs = row ? (clockDraft ?? Date.parse(row.occurred_at)) : (ticketClockValue(vm.dayKey, vm.time, dayStartHour) ?? clockLo);
+  const clockMs = ticketClockValue(vm.dayKey, vm.time, dayStartHour) ?? (row ? Date.parse(row.occurred_at) : clockLo);
   const onClock = (ms: number) => {
+    const nextHHMM = msToWallHHMM(ms);
     if (isNew) {
-      store().setDraft({ time: msToWallHHMM(ms) });
+      store().setDraft({ time: nextHHMM });
       return;
     }
-    clockPending.current = true;
-    setClockDraft(ms);
-    clockCommit.schedule(ms);
+    patchEdit({ time: nextHHMM });
   };
-  /** 改日期時帶著的時刻：舊票去抖中的那個也算（送出前先收掉，免得兩筆 updateEntry 互蓋） */
-  const takeClockHHMM = (): string => {
-    if (clockDraft === null) return vm.time;
-    clockCommit.cancel();
-    clockPending.current = false;
-    return msToWallHHMM(clockDraft);
+
+  /* ── 既有帳目是否已修改（isDirty） ── */
+  const isDirty = useMemo(() => {
+    if (!row) return false;
+    if (editTags !== null && origTags !== null && !sameTags(editTags, origTags)) return true;
+    if (!isAdjust && editDraft.kind !== row.kind) return true;
+    if (vm.currency !== row.currency) return true;
+    if (editDraft.accountId !== row.account_id) return true;
+    if (vm.kind === "transfer" && editDraft.toAccountId !== row.to_account_id) return true;
+    if (!isAdjust && vm.kind !== "transfer") {
+      const uncat = vm.kind === "income" ? UNCAT_INCOME_ID : UNCAT_EXPENSE_ID;
+      if ((editDraft.categoryId ?? uncat) !== (row.category_id ?? uncat)) return true;
+    }
+    if (amountMinor === null || amountMinor !== row.amount_minor || hasCalcOperator(editDraft.amountText)) return true;
+    if (!isAdjust) {
+      const origFee = row.fee_minor && row.fee_minor > 0 ? row.fee_minor : null;
+      if (feeTrim === "") {
+        if (origFee !== null) return true;
+      } else if (feeErr !== null || hasCalcOperator(feeTrim) || feeMinor !== origFee) {
+        return true;
+      }
+    }
+    if (editDraft.mainOverrideText !== null && editDraft.mainOverrideText.trim() !== "") {
+      const ov = main ? tryParse(editDraft.mainOverrideText, main, allowNeg) : null;
+      if (ov === null || ov !== row.main_minor) return true;
+    }
+    if (crossCur && toCur) {
+      const rawTo = (editDraft.toAmountText ?? "").trim();
+      if (rawTo === "") {
+        if (row.to_amount_minor !== null && toAutoMinor !== null && toAutoMinor !== row.to_amount_minor) return true;
+      } else {
+        const parsedTo = tryParse(rawTo, toCur, false);
+        if (parsedTo === null || hasCalcOperator(rawTo) || parsedTo !== row.to_amount_minor) return true;
+      }
+    }
+    if (editDraft.item !== (row.item ?? "")) return true;
+    if (editDraft.note !== row.note) return true;
+    if (editDraft.dayKey !== row.occurred_on || editDraft.time !== localTime(row.occurred_at)) return true;
+    if (!isAdjust && editDraft.routeId !== row.route_id) return true;
+    return false;
+  }, [
+    row,
+    isAdjust,
+    editDraft,
+    editTags,
+    origTags,
+    vm.currency,
+    vm.kind,
+    amountMinor,
+    feeTrim,
+    feeErr,
+    feeMinor,
+    main,
+    allowNeg,
+    crossCur,
+    toCur,
+    toAutoMinor,
+  ]);
+
+  // 進入修改草稿態時，自動收合次要浮層與定期快設（確保全板同時最多只有一顆實心墨主鈕 .btn-seal）
+  useEffect(() => {
+    if (!isDirty) return;
+    setSavePop(false);
+    setDelMenuAt(null);
+    setRepeatQuick(null);
+  }, [isDirty]);
+
+  const resetEdit = () => {
+    if (!row) return;
+    fieldsTouchedRef.current = false;
+    tagsTouchedRef.current = false;
+    setEditDraft(editDraftFromRow(row, curByCode, accById));
+    const liveTags = tagIndex ? tagNamesOf(tagIndex, TK_TAG_ENTRY, row.id) : origTags;
+    setOrigTags(liveTags);
+    setEditTags(liveTags);
+    setAutoCat(null);
+    setConvEdit(false);
+    setCalcOpen(false);
+    setPop(null);
+    setResetNonce((n) => n + 1);
+  };
+
+  const saveEdit = async () => {
+    if (!row || savingEdit) return;
+    if (!clockDraftsOkIn(ticketRef.current)) return;
+    let patch: EntryPatch;
+    let nextTags: string[] | undefined;
+    try {
+      patch = buildEditPatch(row, editDraft, !!isAdjust, { accById, curByCode }, dayStartHour);
+      if (editTags !== null && origTags !== null && !sameTags(editTags, origTags)) {
+        const cleaned = cleanTagNames(editTags);
+        if (!cleaned.ok) throw new RangeError(`#${cleaned.name.replace(/^#/, "")}：${cleaned.reason}`);
+        nextTags = cleaned.names;
+      }
+    } catch (e) {
+      toast(errMsg(e));
+      return;
+    }
+    if (Object.keys(patch).length === 0 && nextTags === undefined) {
+      resetEdit();
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const receipt = await store().updateEntry(row.id, patch, {
+        tags: nextTags,
+        showUndoToast: true,
+      });
+      if (!receipt) return;
+      fieldsTouchedRef.current = false;
+      tagsTouchedRef.current = false;
+      const updated = receipt.after ?? row;
+      setEditDraft(editDraftFromRow(updated, useTicketStore.getState().curByCode, useTicketStore.getState().accById));
+      if (nextTags !== undefined) {
+        setOrigTags(nextTags);
+        setEditTags(nextTags);
+      }
+      setAutoCat(null);
+      setConvEdit(false);
+      setResetNonce((n) => n + 1);
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   /* ── 存檔（新票）──
-     存檔鈕、存並再記、別的欄的 Enter／Ctrl+Enter 都走這裡：時刻框剛打錯、還沒回去看過 ⇒ 不存、焦點回框（風險 1；
-     不擋的話打的字已還原成舊時刻，會默默存進去）。 */
+     入帳鈕、存並再記、別的欄的 Enter／Ctrl+Enter 都走這裡：時刻框剛打錯、還沒回去看過 ⇒ 不存、焦點回框。 */
   const save = async (again: boolean) => {
     if (!clockDraftsOkIn(ticketRef.current)) return;
     const ok = await store().saveDraft({ again, attachments: photoDrafts });
@@ -605,23 +874,30 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const t = e.target as HTMLElement;
     const editable = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
-    if (isNew && e.key === "Enter" && editable && !e.shiftKey && !e.altKey) {
-      // 時刻框：Enter 由 ClockInput 自己判（看得懂才 onEnter＝存檔；打錯只還原、不存）——它只 preventDefault、會冒到這裡
+    if (isNew && e.key === "Enter" && !e.shiftKey && !e.altKey) {
+      if (t.tagName === "TEXTAREA" && !(e.ctrlKey || e.metaKey)) return;
+      if (!editable && !(e.ctrlKey || e.metaKey)) return;
       if (t.closest(".ns-tk-pop, .ns-datepick, .ns-clock")) return;
-      // 荷札欄：打了字或用 ↑↓ 選了列時 Enter＝掛上那個荷札（它 preventDefault 不 stopPropagation），讓路；
-      // 空欄、沒選列的 Enter 它不攔（售票口④ P1）⇒ 照舊存檔
       if (t.closest(".ns-notes-tagfield") && e.defaultPrevented) return;
       e.preventDefault();
       e.stopPropagation();
       void save(e.ctrlKey || e.metaKey);
       return;
     }
+    if (!isNew && e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      if (t.closest(".ns-tk-pop, .ns-datepick, .ns-clock")) return;
+      if (isDirty) {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveEdit();
+      }
+      return;
+    }
     if (e.key === "Escape" && editable && !e.defaultPrevented) {
       e.preventDefault();
       e.stopPropagation();
-      if (!isNew) (t as HTMLInputElement).blur(); // 舊票：先把正在改的送出
-      store().requestEscape();
-      if (useTicketStore.getState().panel.kind === "none") onBackToList();
+      // D-1.47-2：舊票按 Esc 直接收起詳情板、絕不 blur 自動覆寫資料庫（未儲存的草稿安全丟棄，原帳完好無損）
+      store().requestEscape(onBackToList);
     }
   };
 
@@ -635,13 +911,13 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
     const c = carryCat(text);
     const p = c ? { item: text, categoryId: c } : { item: text };
     if (isNew) store().setDraft(p);
-    else patch(p);
+    else patchEdit(p);
     if (c) setAutoCat({ id: c, prev: vm.categoryId });
   };
   const undoAutoCat = () => {
     if (!autoCat) return;
     if (isNew) store().setDraft({ categoryId: autoCat.prev });
-    else patch({ categoryId: autoCat.prev });
+    else patchEdit({ categoryId: autoCat.prev });
     setAutoCat(null);
   };
   const autoTag =
@@ -654,7 +930,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
       </span>
     ) : null;
 
-  /* 撕線左端的孔：打在 .panel-sheet 上（mask，見 ticket.css T2 區），位置＝撕線在紙上的 y；內容捲動時跟著撕線走 */
+  /* 撕線左端的孔：打在 .panel-sheet 上（mask，見 ticket.css T2 區），位置＝撕線在紙上的 y；內容捲動或票頭高度變化時跟著撕線走 */
   const ticketRef = useRef<HTMLElement>(null);
   const enterAgain = useRef(false);
   useLayoutEffect(() => {
@@ -665,35 +941,97 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
     const place = () => sheet.style.setProperty("--tk-tear-y", `${Math.round(tear.getBoundingClientRect().top - sheet.getBoundingClientRect().top)}px`);
     place();
     scroller?.addEventListener("scroll", place, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" && ticketRef.current ? new ResizeObserver(place) : null;
+    if (ro && ticketRef.current) ro.observe(ticketRef.current);
     return () => {
       scroller?.removeEventListener("scroll", place);
+      ro?.disconnect();
       sheet.style.removeProperty("--tk-tear-y");
     };
-  }, []);
-
-  const savedFlash = !isNew && savedAt !== null && Date.now() - savedAt < 2500;
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!savedFlash) return;
-    const t = setTimeout(() => tick((n) => n + 1), 2600);
-    return () => clearTimeout(t);
-  }, [savedAt, savedFlash]);
+  }, [isNew, templatesCount]);
 
   const serial = row ? serialOf(row, entries.filter((x) => x.occurred_on === row.occurred_on)) : "NEW";
+  const stampSummary =
+    row === null
+      ? "NEW"
+      : vm.kind === "income"
+        ? "領収"
+        : vm.kind === "transfer"
+          ? "振替"
+          : vm.kind === "adjust"
+            ? "精算"
+            : "入帳済";
   const balText = (a: AccountRow) =>
     masked ? maskedMoneyText(a.currency) : moneyText(balances[a.id] ?? 0, curByCode[a.currency]?.decimals ?? 2);
 
   return (
     <article
       ref={ticketRef}
-      className={`ns-tk-bigticket${isNew ? " is-new" : ""}`}
+      className={`ns-tk-bigticket${isNew ? " is-new" : " is-entry"}${!isNew && isDirty ? " is-dirty" : ""}`}
       data-kind={vm.kind}
-      aria-label={isNew ? "新票" : "這一筆"}
+      aria-label={isNew ? "新記一筆" : "帳目詳情"}
       onKeyDownCapture={(e) => {
         enterAgain.current = e.key === "Enter" && (e.ctrlKey || e.metaKey); // 時刻框的 Enter 由 ClockInput 叫 onEnter，那裡讀不到修飾鍵
       }}
       onKeyDown={onTicketKeyDown}
     >
+      {calBackHeader !== null && (
+        <div className="ns-tk-cdp-backbar">
+          <button
+            type="button"
+            className="ns-tk-cdp-backbtn"
+            onClick={() => {
+              store().requestEscape(onBackToList);
+            }}
+          >
+            <span className="ns-tk-cdp-backarr" aria-hidden>
+              ‹
+            </span>
+            <span>{calBackHeader.backLabel}</span>
+          </button>
+        </div>
+      )}
+      {isNew ? (
+        <header className="ns-tk-bt-head is-new">
+          <p className="techo-overline">
+            <span className="zh">新票</span>
+            <span className="sep" aria-hidden>
+              —
+            </span>
+            <span className="latin">New Entry</span>
+          </p>
+          <div className="ns-tk-bt-titleline">
+            <h2 className="ns-tk-bt-title">新記一筆</h2>
+          </div>
+        </header>
+      ) : (
+        row && (
+          <header className="ns-tk-bt-head is-entry">
+            <p className="techo-overline">
+              <span className="zh">既有帳目</span>
+              <span className="sep" aria-hidden>
+                —
+              </span>
+              <span className="latin">Recorded Ticket</span>
+            </p>
+            <div className="ns-tk-bt-titleline">
+              <h2 className="ns-tk-bt-title">帳目詳情</h2>
+              {isDirty && (
+                <span className="ns-tk-bt-dirty" role="status">
+                  未儲存修改
+                </span>
+              )}
+            </div>
+            <p className="ns-tk-bt-meta">
+              <span>原記 {entryMetaDateText(row.occurred_on, row.occurred_at)}</span>
+              <span className="dot" aria-hidden>
+                ·
+              </span>
+              <span className="ns-tk-serial">{serial}</span>
+            </p>
+          </header>
+        )
+      )}
       {isNew && <TemplateMarks activeId={draft?.fromTemplateId ?? null} />}
       <div className="ns-tk-bt-stub">
         {vm.kind === "adjust" ? (
@@ -709,7 +1047,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
             onChange={setKind}
           />
         )}
-        <span className="ns-tk-serial">{serial}</span>
+        <span className={`ns-tk-serial${!isNew ? " is-stamp-note" : ""}`}>{isNew ? serial : `${serial} · ${stampSummary}`}</span>
       </div>
       <div className="ns-tk-bt-tear" aria-hidden />
       {isNew && draft?.wishId && <FromWish id={draft.wishId} />}
@@ -776,7 +1114,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
                     onClick={() => {
                       setPop(null);
                       if (isNew) store().setDraft({ currency: c.code });
-                      else patch({ currency: c.code });
+                      else patchEdit({ currency: c.code });
                     }}
                   >
                     <span className="code">{c.code}</span>
@@ -823,8 +1161,12 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
               </button>
             )}{" "}
             · 匯率 {cur.rate_to_main}
-            {isNew && draft?.mainOverrideText && (
-              <button type="button" className="ns-tk-convreset" onClick={() => store().setDraft({ mainOverrideText: null })}>
+            {activeMainOverride && (
+              <button
+                type="button"
+                className="ns-tk-convreset"
+                onClick={() => (isNew ? store().setDraft({ mainOverrideText: null }) : patchEdit({ mainOverrideText: null }))}
+              >
                 照匯率
               </button>
             )}
@@ -877,7 +1219,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
           </div>
         )}
 
-        <div className="ns-tk-bt-seal">
+        <div className={`ns-tk-bt-seal${isNew ? " is-preview" : ""}`}>
           <TicketSeal kind={vm.kind} fresh={fresh} />
         </div>
 
@@ -893,9 +1235,9 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
               onPick={(id) => {
                 setPop(null);
                 if (isNew) store().setDraft({ accountId: id });
-                else patch({ accountId: id });
+                else patchEdit({ accountId: id });
               }}
-              onCreated={(id) => (isNew ? store().setDraft({ accountId: id }) : patch({ accountId: id }))}
+              onCreated={(id) => (isNew ? store().setDraft({ accountId: id }) : patchEdit({ accountId: id }))}
             />
           </FieldRow>
           {vm.kind === "transfer" && (
@@ -910,27 +1252,25 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
                 onPick={(id) => {
                   setPop(null);
                   if (isNew) store().setDraft({ toAccountId: id, toAmountText: null });
-                  else patch({ toAccountId: id });
+                  else patchEdit({ toAccountId: id, toAmountText: null });
                 }}
-                onCreated={(id) => (isNew ? store().setDraft({ toAccountId: id, toAmountText: null }) : patch({ toAccountId: id }))}
+                onCreated={(id) =>
+                  isNew ? store().setDraft({ toAccountId: id, toAmountText: null }) : patchEdit({ toAccountId: id, toAmountText: null })
+                }
               />
             </FieldRow>
           )}
           {crossCur && toAcc && toCur && (
             <FieldRow label="轉入金額">
               <ToAmountField
-                key={row ? `${row.id}-${row.to_amount_minor}` : "new"}
-                isNew={isNew}
                 currency={toAcc.currency}
+                decimals={toCur.decimals}
                 placeholder={toAutoMinor !== null ? moneyText(toAutoMinor, toCur.decimals) : "自動換算"}
-                value={isNew ? (draft?.toAmountText ?? "") : row?.to_amount_minor != null ? moneyText(row.to_amount_minor, toCur.decimals) : ""}
-                onDraft={(text) => store().setDraft({ toAmountText: text === "" ? null : text })}
-                onCommit={(text) => {
-                  try {
-                    patch({ override: { toAmountMinor: parseAmount(text, toCur, { allowNegative: false }) } });
-                  } catch (e) {
-                    toast(errMsg(e));
-                  }
+                value={isNew ? (draft?.toAmountText ?? "") : (editDraft.toAmountText ?? "")}
+                onChange={(text) => {
+                  const next = text === "" ? null : text;
+                  if (isNew) store().setDraft({ toAmountText: next });
+                  else patchEdit({ toAmountText: next });
                 }}
               />
             </FieldRow>
@@ -944,35 +1284,29 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
                 onPick={(id) => {
                   setAutoCat(null);
                   if (isNew) store().setDraft({ categoryId: id });
-                  else patch({ categoryId: id });
+                  else patchEdit({ categoryId: id });
                 }}
               />
             </FieldRow>
           )}
-          {/* v1.38 3A：品項／來源主欄（接 RecallInput 歷史補完＋自動帶分類） */}
+          {/* v1.38 3A：品項／來源主欄（接 RecallInput 歷史補完＋自動帶分類；新舊皆寫草稿） */}
           <FieldRow label="品項">
-            {isNew ? (
-              <ItemRecall value={vm.item} onChange={(item) => store().setDraft({ item })} onPick={pickItem} />
-            ) : (
-              <ItemRecallCommit value={vm.item} onCommit={(item) => patch({ item })} onPick={pickItem} />
-            )}
+            <ItemRecall
+              value={vm.item}
+              onChange={(item) => (isNew ? store().setDraft({ item }) : patchEdit({ item }))}
+              onPick={pickItem}
+            />
           </FieldRow>
-          {/* v1.38 3A：隨筆備註純感想欄（絕不接 RecallInput，不污染候選詞庫） */}
+          {/* v1.38 3A：隨筆備註純感想欄（絕不接 RecallInput，不污染候選詞庫；新舊皆寫草稿） */}
           <FieldRow label="隨筆" top>
-            {isNew ? (
-              <textarea
-                rows={1}
-                className="ns-tk-textin"
-                aria-label="隨筆備註"
-                placeholder="用餐隨筆或感想（不進補完）…"
-                value={vm.note}
-                onChange={(e) => store().setDraft({ note: e.target.value })}
-              />
-            ) : (
-              <div className="ns-tk-notewrap">
-                <NotePlainCommit value={vm.note} onCommit={(note) => patch({ note })} />
-              </div>
-            )}
+            <textarea
+              rows={1}
+              className="ns-tk-textin"
+              aria-label="隨筆備註"
+              placeholder="用餐隨筆或感想（不進補完）…"
+              value={vm.note}
+              onChange={(e) => (isNew ? store().setDraft({ note: e.target.value }) : patchEdit({ note: e.target.value }))}
+            />
           </FieldRow>
           <FieldRow label="日期">
             {/* J3：共用日期 chip（桌機 DatePicker 錨定浮層）；帳不能記到未來 ⇒ max＝今天，往前不設限 */}
@@ -985,13 +1319,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
               onPick={(day) => {
                 if (!day) return;
                 if (isNew) store().setDraft({ dayKey: day });
-                else {
-                  try {
-                    patch({ occurredOn: day, occurredAt: atOf(day, takeClockHHMM(), dayStartHour) });
-                  } catch (e) {
-                    toast(errMsg(e));
-                  }
-                }
+                else patchEdit({ dayKey: day });
               }}
             />
           </FieldRow>
@@ -999,6 +1327,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
             {/* F1（P2 A 案）：時刻獨立一列、compact（±15）；說明行只在跨天時寫日期（"other"：日期已在上一列） */}
             <span className="ns-tk-clock">
               <ClockInput
+                key={row ? `${row.id}-${resetNonce}` : "new"}
                 variant="compact"
                 label="時刻"
                 value={clockMs}
@@ -1009,7 +1338,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
                 onChange={onClock}
                 onEnter={() => {
                   if (isNew) void save(enterAgain.current);
-                  else clockCommit.flush();
+                  else if (enterAgain.current && isDirty) void saveEdit();
                 }}
               />
             </span>
@@ -1041,19 +1370,28 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
                   onPick={(id) => {
                     setPop(null);
                     if (isNew) store().setDraft({ routeId: id });
-                    else patch({ routeId: id });
+                    else patchEdit({ routeId: id });
                   }}
                 />
               )}
             </FieldRow>
           )}
-          {/* 售票口④（D-票-74）：荷札。新票＝草稿（存檔才寫）；舊票＝實體模式（立刻寫，toast＋復原）。
-              建議清單往下推開（suggestInline）：浮層會蓋住下面的「定期」列，點「每日」點到的是建議（代驗 O1） */}
+          {/* 售票口④（D-票-74）＋ D-1.47-2：荷札新舊皆走受控草稿，按「入帳」或「儲存修改」才寫入資料庫 */}
           <FieldLine label="荷札" className="is-tags">
             {isNew ? (
               <EntityTagField value={draft?.tags ?? []} onChange={(tags) => store().setDraft({ tags })} resetKey="new" suggestInline />
             ) : (
-              row && <EntityTagField entityType={TK_TAG_ENTRY} entityId={row.id} suggestInline />
+              row && (
+                <EntityTagField
+                  value={editTags ?? []}
+                  onChange={(tags) => {
+                    tagsTouchedRef.current = true;
+                    setEditTags(tags);
+                  }}
+                  resetKey={`${row.id}-${resetNonce}`}
+                  suggestInline
+                />
+              )
             )}
           </FieldLine>
           {/* v1.39 4A：票根・相片附件櫃（新票暫存草稿，存檔時批次寫入；舊票按需載入與即時寫入） */}
@@ -1101,7 +1439,7 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
             row &&
             row.kind !== "adjust" && (
               <FieldLine label="定期" top className="is-rep">
-                <EntryRepeat row={row} today={today} />
+                <EntryRepeat row={row} today={today} quick={repeatQuick} onQuickChange={setRepeatQuick} disabled={isDirty} />
               </FieldLine>
             )
           )}
@@ -1114,104 +1452,134 @@ function BigTicket({ row, fresh, onBackToList }: { row: EntryRow | null; fresh: 
       </div>
 
       {/* 操作列黏在紙底（規範 §2.4「操作列黏底」；內容短時靠 margin-top:auto 推到底） */}
-      <div className="ns-tk-bt-foot">
-          {isNew ? (
-            <>
-              {/* 次鈕在左、主鈕在右（視覺規範 §2.3；UI 丙-1 起主鈕＝實心墨 .btn-seal） */}
-              <button type="button" className="ns-btn btn-ghost ns-tk-btn" onClick={() => void save(true)}>
-                存並再記<kbd className="ns-tk-kbd">{capsOf("ticket-entry.again")}</kbd>
+      <div className={`ns-tk-bt-foot${!isNew && isDirty ? " is-confirm" : ""}`}>
+        {isNew ? (
+          <>
+            {/* 次鈕在左、主鈕在右（視覺規範 §2.3；實心墨主鈕「入帳」.btn-seal） */}
+            <button type="button" className="ns-btn btn-ghost ns-tk-btn" onClick={() => void save(true)}>
+              存並再記<kbd className="ns-tk-kbd">{capsOf("ticket-entry.again")}</kbd>
+            </button>
+            <button type="button" className="ns-btn btn-seal ns-tk-btn" onClick={() => void save(false)}>
+              入帳<kbd className="ns-tk-kbd">{capsOf("ticket-entry.save")}</kbd>
+            </button>
+            <span className="ns-tk-esc">{capsOf("ticket-entry.escape")} 放棄</span>
+          </>
+        ) : isDirty ? (
+          <>
+            {/* D-1.47-2：修改草稿確認列——左「取消還原」（.btn-ghost）＋右「儲存修改」（.btn-seal，支援 Ctrl+Enter／⌘Enter） */}
+            <button type="button" className="ns-btn btn-ghost ns-tk-btn" disabled={savingEdit} onClick={resetEdit}>
+              取消還原
+            </button>
+            <button
+              type="button"
+              className="ns-btn btn-seal ns-tk-btn ns-tk-bt-saveedit"
+              disabled={savingEdit}
+              onClick={() => void saveEdit()}
+            >
+              儲存修改<kbd className="ns-tk-kbd">{capsOf("ticket-entry.again")}</kbd>
+            </button>
+          </>
+        ) : (
+          <>
+            {/* 未修改（!isDirty）時顯示常規次要操作：存成常用、設成定期、刪除 */}
+            {row && row.kind !== "adjust" && (
+              <button
+                ref={saveBtnRef}
+                type="button"
+                className="ns-btn btn-text ns-tk-btn"
+                aria-haspopup="dialog"
+                aria-expanded={savePop}
+                data-pop-toggle
+                onClick={() => setSavePop(!savePop)}
+              >
+                存成常用…
               </button>
-              <button type="button" className="ns-btn btn-seal ns-tk-btn" onClick={() => void save(false)}>
-                存檔<kbd className="ns-tk-kbd">{capsOf("ticket-entry.save")}</kbd>
+            )}
+            {row && row.kind !== "adjust" && !linkedRepeat && repeatQuick === null && (
+              <button
+                type="button"
+                className="ns-btn btn-text ns-tk-btn"
+                onClick={() => {
+                  setRepeatQuick(quickRepeat("monthly", row.occurred_on));
+                  setTimeout(() => {
+                    ticketRef.current?.querySelector<HTMLElement>(".field.is-rep")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                  });
+                }}
+              >
+                設成定期…
               </button>
-              <span className="ns-tk-esc">{capsOf("ticket-entry.escape")} 放棄</span>
-            </>
-          ) : (
-            <>
-              {/* 售票口④（D-票-68）：存成常用…（精算不能存）；「設成定期…」已搬進「定期」那一列 */}
-              {row && row.kind !== "adjust" && (
+            )}
+            {savePop && row && (
+              <SaveTemplatePop
+                entry={row}
+                onClose={() => {
+                  setSavePop(false);
+                  setTimeout(() => {
+                    const a = document.activeElement;
+                    if (a === null || a === document.body) saveBtnRef.current?.focus({ preventScroll: true });
+                  });
+                }}
+              />
+            )}
+            {row?.installment_group_id ? (
+              <>
                 <button
-                  ref={saveBtnRef}
                   type="button"
-                  className="ns-btn btn-text ns-tk-btn"
-                  aria-haspopup="dialog"
-                  aria-expanded={savePop}
-                  data-pop-toggle
-                  onClick={() => setSavePop(!savePop)}
-                >
-                  存成常用…
-                </button>
-              )}
-              {savePop && row && (
-                <SaveTemplatePop
-                  entry={row}
-                  onClose={() => {
-                    setSavePop(false);
-                    setTimeout(() => {
-                      const a = document.activeElement;
-                      if (a === null || a === document.body) saveBtnRef.current?.focus({ preventScroll: true });
-                    });
+                  className="ns-btn btn-ghost ns-btn-danger ns-tk-btn ns-tk-bt-del"
+                  aria-haspopup="menu"
+                  aria-expanded={delMenuAt !== null}
+                  onClick={(e) => {
+                    const btn = e.currentTarget;
+                    setDelMenuAt((cur) => (cur ? null : btn));
                   }}
-                />
-              )}
-              {row?.installment_group_id ? (
-                <>
-                  <button
-                    type="button"
-                    className="ns-btn btn-ghost ns-btn-danger ns-tk-btn"
-                    aria-haspopup="menu"
-                    aria-expanded={delMenuAt !== null}
-                    onClick={(e) => {
-                      const btn = e.currentTarget;
-                      setDelMenuAt((cur) => (cur ? null : btn));
-                    }}
-                  >
-                    刪除
-                    <TkIcon name="caret" size={11} />
-                  </button>
-                  {delMenuAt && (
-                    <PopMenu
-                      anchor={delMenuAt}
-                      overline={{ zh: "刪除分期帳", latin: "Installments" }}
-                      label="選擇分期刪除範圍"
-                      items={
-                        [
-                          {
-                            key: "one",
-                            label: `只刪這一期（第 ${row.installment_index ?? 1} 期）`,
-                            danger: true,
-                            onSelect: () => void store().deleteEntry(row.id),
-                          },
-                          {
-                            key: "from",
-                            label: `刪本期與後續期數（第 ${row.installment_index ?? 1}～${row.installment_total ?? "?"} 期）`,
-                            danger: true,
-                            onSelect: () =>
-                              void store().deleteInstallmentGroup(row.installment_group_id!, row.installment_index ?? 1),
-                          },
-                          {
-                            key: "all",
-                            label: `刪除全部分期（共 ${row.installment_total ?? "?"} 期）`,
-                            danger: true,
-                            cut: true,
-                            onSelect: () => void store().deleteInstallmentGroup(row.installment_group_id!),
-                          },
-                        ] satisfies PopMenuItem[]
-                      }
-                      onClose={() => setDelMenuAt(null)}
-                    />
-                  )}
-                </>
-              ) : (
-                <button type="button" className="ns-btn btn-ghost ns-btn-danger ns-tk-btn" onClick={() => row && void store().deleteEntry(row.id)}>
-                  刪除<kbd className="ns-tk-kbd">{capsOf("ticket.delete")}</kbd>
+                >
+                  刪除
+                  <TkIcon name="caret" size={11} />
                 </button>
-              )}
-              <span className={`ns-tk-saved${savedFlash ? " flash" : ""}`} aria-live="polite">
-                {savedFlash ? "已存" : "自動存檔"}
-              </span>
-            </>
-          )}
+                {delMenuAt && (
+                  <PopMenu
+                    anchor={delMenuAt}
+                    overline={{ zh: "刪除分期帳", latin: "Installments" }}
+                    label="選擇分期刪除範圍"
+                    items={
+                      [
+                        {
+                          key: "one",
+                          label: `只刪這一期（第 ${row.installment_index ?? 1} 期）`,
+                          danger: true,
+                          onSelect: () => void store().deleteEntry(row.id),
+                        },
+                        {
+                          key: "from",
+                          label: `刪本期與後續期數（第 ${row.installment_index ?? 1}～${row.installment_total ?? "?"} 期）`,
+                          danger: true,
+                          onSelect: () =>
+                            void store().deleteInstallmentGroup(row.installment_group_id!, row.installment_index ?? 1),
+                        },
+                        {
+                          key: "all",
+                          label: `刪除全部分期（共 ${row.installment_total ?? "?"} 期）`,
+                          danger: true,
+                          cut: true,
+                          onSelect: () => void store().deleteInstallmentGroup(row.installment_group_id!),
+                        },
+                      ] satisfies PopMenuItem[]
+                    }
+                    onClose={() => setDelMenuAt(null)}
+                  />
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                className="ns-btn btn-ghost ns-btn-danger ns-tk-btn ns-tk-bt-del"
+                onClick={() => row && void store().deleteEntry(row.id)}
+              >
+                刪除<kbd className="ns-tk-kbd">{capsOf("ticket.delete")}</kbd>
+              </button>
+            )}
+          </>
+        )}
       </div>
     </article>
   );
@@ -1681,18 +2049,14 @@ function ConvInput({ initial, onDone, onCancel }: { initial: string; onDone(text
   );
 }
 
-/* ── 轉入金額（不同幣別轉帳；空＝照匯率自動） ── */
+/* ── 轉入金額（不同幣別轉帳；空＝照匯率自動；新舊皆寫入受控草稿） ── */
 function ToAmountField(props: {
-  isNew: boolean;
   currency: string;
+  decimals: number;
   placeholder: string;
   value: string;
-  onDraft(text: string): void;
-  onCommit(text: string): void;
+  onChange(text: string): void;
 }) {
-  const [text, setText] = useState(props.value);
-  const curVal = props.isNew ? props.value : text;
-  const setVal = (v: string) => (props.isNew ? props.onDraft(v) : setText(v));
   return (
     <span className="ns-tk-toamt">
       <input
@@ -1700,28 +2064,25 @@ function ToAmountField(props: {
         inputMode="text"
         aria-label="轉入金額"
         placeholder={props.placeholder}
-        value={curVal}
-        onChange={(e) => setVal(e.target.value)}
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "=") {
             e.preventDefault();
             e.stopPropagation();
-            setVal(commitCalcInput(curVal, { allowNegative: false, decimals: 2 }));
+            props.onChange(commitCalcInput(props.value, { allowNegative: false, decimals: props.decimals }));
           }
         }}
         onBlur={() => {
-          const next = hasCalcOperator(curVal) ? commitCalcInput(curVal, { allowNegative: false, decimals: 2 }) : curVal;
-          if (props.isNew) {
-            if (next !== curVal) props.onDraft(next);
-          } else {
-            if (next !== text) setText(next);
-            if (next.trim() !== "" && next !== props.value) props.onCommit(next);
+          if (hasCalcOperator(props.value)) {
+            const next = commitCalcInput(props.value, { allowNegative: false, decimals: props.decimals });
+            if (next !== props.value) props.onChange(next);
           }
         }}
       />
       <small>{props.currency}</small>
-      <CalcPreviewBadge value={curVal} decimals={2} allowNegative={false} onCommit={setVal} />
+      <CalcPreviewBadge value={props.value} decimals={props.decimals} allowNegative={false} onCommit={props.onChange} />
     </span>
   );
 }
@@ -1793,7 +2154,7 @@ function FromWish({ id }: { id: string }) {
   );
 }
 
-/* ── 品項記憶（D-票-70、v1.38 3A）：新票＝草稿；舊票＝離開才存（Enter 提交、Esc 還原）、選了以前的就存 ── */
+/* ── 品項記憶（D-票-70、v1.38 3A、D-1.47-2）：新舊票統一走受控草稿，按「入帳」或「儲存修改」才落盤 ── */
 
 function ItemRecall({ value, onChange, onPick }: { value: string; onChange(text: string): void; onPick(text: string): void }) {
   const items = useTicketStore((s) => s.noteRecall);
@@ -1807,112 +2168,6 @@ function ItemRecall({ value, onChange, onPick }: { value: string; onChange(text:
       onNeedItems={() => void useTicketStore.getState().loadNoteRecall()}
       onChange={onChange}
       onPick={(it) => onPick(it.text)}
-    />
-  );
-}
-
-function ItemRecallCommit({ value, onCommit, onPick }: { value: string; onCommit(text: string): void; onPick(text: string): void }) {
-  const items = useTicketStore((s) => s.noteRecall);
-  const [draft, setDraft] = useState(value);
-  const focused = useRef(false);
-  const committed = useRef(value);
-  useEffect(() => {
-    committed.current = value;
-    if (!focused.current) setDraft(value);
-  }, [value]);
-  const commit = (text: string) => {
-    const next = text.trim();
-    if (next === committed.current) {
-      setDraft(committed.current);
-      return;
-    }
-    committed.current = next;
-    setDraft(next);
-    onCommit(next);
-  };
-  return (
-    <RecallInput
-      className="ns-tk-textin"
-      ariaLabel="品項／來源"
-      placeholder="店家、品項或來源…"
-      value={draft}
-      items={items}
-      onNeedItems={() => void useTicketStore.getState().loadNoteRecall()}
-      onChange={setDraft}
-      onPick={(it) => {
-        const t = it.text.trim();
-        committed.current = t;
-        setDraft(t);
-        onPick(t);
-      }}
-      onFocus={() => {
-        focused.current = true;
-      }}
-      onBlur={() => {
-        focused.current = false;
-        commit(draft);
-      }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit(draft);
-        } else if (e.key === "Escape" && draft !== committed.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          setDraft(committed.current);
-        }
-      }}
-    />
-  );
-}
-
-/* ── 隨筆備註純輸入（v1.38 3A：絕不接 RecallInput，不污染歷史補完詞庫） ── */
-
-function NotePlainCommit({ value, onCommit }: { value: string; onCommit(text: string): void }) {
-  const [draft, setDraft] = useState(value);
-  const focused = useRef(false);
-  const committed = useRef(value);
-  useEffect(() => {
-    committed.current = value;
-    if (!focused.current) setDraft(value);
-  }, [value]);
-  const commit = (text: string) => {
-    const next = text.trim();
-    if (next === committed.current) {
-      setDraft(committed.current);
-      return;
-    }
-    committed.current = next;
-    setDraft(next);
-    onCommit(next);
-  };
-  return (
-    <textarea
-      rows={1}
-      className="ns-tk-textin"
-      aria-label="隨筆備註"
-      placeholder="用餐隨筆或感想（不進補完）…"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onFocus={() => {
-        focused.current = true;
-      }}
-      onBlur={() => {
-        focused.current = false;
-        commit(draft);
-      }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          commit(draft);
-        } else if (e.key === "Escape" && draft !== committed.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          setDraft(committed.current);
-        }
-      }}
     />
   );
 }
@@ -2290,12 +2545,23 @@ function DraftRepeat({ q, dayKey, today }: { q: RepeatQuick; dayKey: string; tod
  * 舊票的「定期」：連著規則＝那行字＋「管理 ›」（完整編輯器）；沒連＝「不重複　設成定期…」，按了就地攤開同一組快設
  * （預設每月、日子從這筆帶）＋「更多設定…」（完整編輯器，每 N 週、好幾天）・取消・設定（store.setEntryRepeatQuick：從下一班起建規則、連上這筆）。
  */
-function EntryRepeat({ row, today }: { row: EntryRow; today: string }) {
+function EntryRepeat({
+  row,
+  today,
+  quick: q,
+  onQuickChange: setQ,
+  disabled = false,
+}: {
+  row: EntryRow;
+  today: string;
+  quick: RepeatQuick | null;
+  onQuickChange(next: RepeatQuick | null): void;
+  disabled?: boolean;
+}) {
   const rule = useLinkedRepeat(row);
   const accById = useTicketStore((s) => s.accById);
   const catById = useTicketStore((s) => s.catById);
   const curByCode = useTicketStore((s) => s.curByCode);
-  const [q, setQ] = useState<RepeatQuick | null>(null); // null＝收著
   const [busy, setBusy] = useState(false);
   const store = useTicketStore.getState;
   if (rule) {
@@ -2310,13 +2576,15 @@ function EntryRepeat({ row, today }: { row: EntryRow; today: string }) {
       </span>
     );
   }
-  if (!q) {
+  if (!q || disabled) {
     return (
       <span className="ns-tk-repfield">
-        <span className="t is-none">不重複</span>
-        <button type="button" className="ns-btn ns-btn--sm btn-text ns-tk-btn" onClick={() => setQ(quickRepeat("monthly", row.occurred_on))}>
-          設成定期…
-        </button>
+        <span className="t is-none">{disabled ? "先儲存修改後再設定定期" : "不重複"}</span>
+        {!disabled && (
+          <button type="button" className="ns-btn ns-btn--sm btn-text ns-tk-btn" onClick={() => setQ(quickRepeat("monthly", row.occurred_on))}>
+            設成定期…
+          </button>
+        )}
       </span>
     );
   }
@@ -2551,6 +2819,8 @@ function AcctCard({ acc }: { acc: AccountRow }) {
           )}
         </div>
       </div>
+
+      <AccountBalanceStatement accountId={acc.id} shell="desktop" />
 
       {isCard && (
         <section className="ns-tk-cc-sec" aria-label="信用卡帳單週期">
