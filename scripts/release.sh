@@ -156,6 +156,15 @@ if [[ "$MIG_N" != "$REL_N" ]]; then
 else
   say "✓ 已發行 migration 表 ${REL_N}/${MIG_N} 對齊"
 fi
+# 守門（v1.47.1）：正式打包前先跑一次前端 build＋正式 bundle 啟動探針（靜態循環 TDZ ＋無頭瀏覽器開頁驗 #root），
+# 防止 `pnpm build` 通過但正式 bundle 模組頂層 ReferenceError 導致雙端全黑畫面。
+if [[ "$DRY_RUN" == "0" ]]; then
+  say "執行前端 build 與正式 bundle 啟動探針（pnpm probe:boot）…"
+  pnpm build >/dev/null || die "pnpm build 失敗，中止發版。"
+  pnpm probe:boot || die "正式 bundle 啟動探針未通過（疑似循環 TDZ 或啟動例外），中止發版。"
+else
+  say "\$ pnpm build && pnpm probe:boot   # 驗正式 bundle 零循環 TDZ、啟動零例外"
+fi
 gh auth status >/dev/null 2>&1 || die "gh 尚未登入（gh auth login）。"
 if [[ -n "$NOTES" && ! -f "$NOTES" ]]; then die "找不到 notes 檔：$NOTES"; fi
 if [[ -z "$NOTES" ]]; then say "⚠ 沒給 --notes，⑥ 會用 gh --generate-notes（建議先寫 docs/release-notes/${TAG}.md）"; fi

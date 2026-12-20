@@ -25,9 +25,15 @@ import { entryLabel, isTicketAmountCol } from "../lines/ticketSyncLabel";
 import type { SyncRowLabel } from "../lines/types";
 import { lineSyncRowLabel } from "../lines/runtime";
 import { dayKeyOf, todayKey } from "../lib/date";
-import { runAtomicNav } from "./navHistoryStore";
 import { isTicketAmountMasked, useTicketStore } from "./ticketStore";
 import { useUiStore } from "./uiStore";
+
+type AtomicNavRunner = <T>(fn: () => T | Promise<T>) => Promise<T>;
+let atomicNavRunner: AtomicNavRunner = async (fn) => await fn();
+/** 由 navHistoryStore 模組載入時註冊，切斷 syncMergeLabels → navHistoryStore → timetableStore 循環依賴 */
+export function registerSyncMergeAtomicNav(runner: AtomicNavRunner): void {
+  atomicNavRunner = runner;
+}
 
 /** 解出來的一列：`open` 由三線插槽給；核心 nodes 不給 open、改給 `node`，由 MergeNotices（UI 層）自己組 jumpToNode */
 export interface ResolvedMergeLabel extends SyncRowLabel {
@@ -277,7 +283,7 @@ export async function resolveMergeLabel(
               ? (blockResolved && blockResolved !== SYNC_LABEL_FALLBACK && blockResolved.open
                   ? blockResolved.open
                   : () =>
-                      runAtomicNav(async () => {
+                      atomicNavRunner(async () => {
                         const ui = useUiStore.getState();
                         if (shell === "desktop") {
                           ui.setSettingsOpen(false);
@@ -327,7 +333,7 @@ export async function resolveMergeLabel(
             entryResolved && entryResolved !== SYNC_LABEL_FALLBACK && entryResolved.open
               ? entryResolved.open
               : () =>
-                  runAtomicNav(async () => {
+                  atomicNavRunner(async () => {
                     const ui = useUiStore.getState();
                     if (shell === "desktop") {
                       ui.setSettingsOpen(false);

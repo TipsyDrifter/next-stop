@@ -23,6 +23,7 @@ import { useTimetableStatsStore } from "./timetableStatsStore";
 import { useTicketStore } from "./ticketStore";
 import { useDepotStore } from "./depotStore";
 import { useReportStore } from "./reportStore";
+import { registerSyncMergeAtomicNav } from "./syncMergeLabels";
 import {
   MAX_NAV_HISTORY,
   baseKeyOf,
@@ -642,3 +643,5 @@ useDepotStore.subscribe((s, p) => {
 useReportStore.subscribe((s, p) => {
   if (s.focusedDay !== p.focusedDay) scheduleFlush();
 });
+
+registerSyncMergeAtomicNav(runAtomicNav);

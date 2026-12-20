@@ -50,7 +50,6 @@ import {
 } from "../domain/timetableStats";
 import type { LineReloadContext } from "../lines/types";
 import { KIND_LABEL, type NodeRow } from "../domain/node";
-import { notePulled } from "../ui/timetable/taskWatch";
 import { waitTimetableIdle } from "../domain/timetableIdle";
 import {
   LINKABLE_KINDS,
@@ -1005,6 +1004,14 @@ let linkSeq = 0;
 let taskDepartBusy = false;
 /** ③ 評審 #1：`openSheet` 非同步帶 `sheetBlock` 的序號——後來的 openSheet 蓋掉前一個還沒讀完的 */
 let sheetSeq = 0;
+/** v1.47.1：同步拉下資料時通知外層觀察者（如 taskWatch），避免 store 層反向依賴 ui 層形成循環 TDZ */
+const pulledListeners = new Set<(changed: readonly string[]) => void>();
+export function onTimetablePulled(fn: (changed: readonly string[]) => void): () => void {
+  pulledListeners.add(fn);
+  return () => {
+    pulledListeners.delete(fn);
+  };
+}
 
 /** ②：節點列 → linkInfo 的一格（路線那格 routeId＝自己、code 取 node.code；2B-1 帶排程欄位與額外場次供表定到站制計算） */
 function linkInfoOf(n: NodeRow, plans: readonly TimePlanRow[] = []): LinkInfo {
@@ -1417,7 +1424,7 @@ export const useTimetableStore = create<TimetableStore>((set, get) => {
     },
 
     async reload(ctx) {
-      notePulled(ctx.changed); // ②：蓋済偵測分辨「同步拉下來的」（② 契約 §3.8、0-8）
+      for (const fn of pulledListeners) fn(ctx.changed); // ②：蓋済偵測分辨「同步拉下來的」（② 契約 §3.8、0-8）
       if (ctx.wiped) {
         set({
           sheet: null,

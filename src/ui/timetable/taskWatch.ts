@@ -17,7 +17,7 @@
 import { useNodeStore } from "../../store/nodeStore";
 import { useSyncStore } from "../../store/syncStore";
 import { useUiStore } from "../../store/uiStore";
-import { TT_TEXT, useTimetableStore } from "../../store/timetableStore";
+import { TT_TEXT, onTimetablePulled, useTimetableStore } from "../../store/timetableStore";
 import { useTimetablePlanStore } from "../../store/timetablePlanStore";
 import { parseRule } from "../../domain/repeat";
 import { WATCH_INIT, doneKeyOf, linkLabelOf, watchStep, type WatchEvent, type WatchState } from "../../domain/timetableLink";
@@ -142,6 +142,7 @@ function subscribe(): void {
     useTimetableStore.subscribe((s, p) => {
       if (s.running !== p.running) observe();
     }),
+    onTimetablePulled(notePulled),
     useTimetablePlanStore.subscribe((s, p) => {
       if (s.slotsByNode !== p.slotsByNode || s.rowsByDay !== p.rowsByDay) scheduleRefreshLinks();
     }),
