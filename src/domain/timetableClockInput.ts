@@ -225,27 +225,7 @@ export function clockStepLabel(d: number): string {
   return (d < 0 ? "−" : "+") + (a === 60 ? "1h" : String(a));
 }
 
-/* ── 1A-4（v1.47）：跨日日期切換小膠囊純函式 ── */
-
-/**
- * 列出合法區間 `[lo, hi]` 涵蓋的所有本地日曆日（YYYY-MM-DD，按時間先後）。
- * 若跨度超過 `maxDays`（預設 7），僅回頭尾與含 `anchorMs` 在內的鄰近日以免膠囊暴增。
- */
-export function clockCalendarDaysInRange(lo: number, hi: number, maxDays = 7): string[] {
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi < lo) return [];
-  const first = toDateKey(new Date(lo));
-  const last = toDateKey(new Date(hi));
-  if (first === last) return [first];
-  const out: string[] = [];
-  let cur = first;
-  for (let i = 0; i < maxDays && cur <= last; i++) {
-    out.push(cur);
-    if (cur === last) break;
-    cur = addDays(cur, 1);
-  }
-  if (out[out.length - 1] !== last) out[out.length - 1] = last;
-  return out;
-}
+/* ── 1A-4 / v1.47.2：跨日日期切換純函式 ── */
 
 /**
  * 將目前時刻 `ms` 切換至目標本地日曆日 `targetDay`（保留牆鐘 HH:MM），並夾回合法區間 `[lo, hi]`。
@@ -255,12 +235,6 @@ export function shiftClockToCalendarDay(ms: number, targetDay: string, lo: numbe
   const [y, m, d] = targetDay.split("-").map(Number);
   const cand = new Date(y, m - 1, d, cur.getHours(), cur.getMinutes(), cur.getSeconds(), cur.getMilliseconds()).getTime();
   return Math.max(lo, Math.min(cand, hi));
-}
-
-/** 日期切換膠囊的精簡短標（`YYYY-MM-DD` → `M/D`） */
-export function clockDayChipLabel(dateKey: string): string {
-  const [, m, d] = dateKey.split("-").map(Number);
-  return `${m}/${d}`;
 }
 
 /* ── 2B-2（v1.48 / D-1.47-5）：補記／編輯時間塊起訖日期自由選擇純函式 ── */
@@ -312,14 +286,4 @@ export function pickSpanStartDay(
  */
 export function pickSpanEndDay(start: number, end: number, targetDay: string, endHi: number): number {
   return shiftClockToCalendarDay(end, targetDay, start + MIN, endHi);
-}
-
-/**
- * 相鄰跨午夜（恰好 2 個候選日曆日）時回傳「非目前日」的另一天 key，供單鍵快捷切換而不重複顯示當前日；否則回 null。
- */
-export function adjacentOtherDay(days: readonly string[], currentDay: string): string | null {
-  if (days.length !== 2) return null;
-  if (days[0] === currentDay) return days[1];
-  if (days[1] === currentDay) return days[0];
-  return null;
 }

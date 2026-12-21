@@ -24,7 +24,7 @@ import {
   msOf,
   toSpan,
 } from "../../../domain/timetable";
-import { clockCalendarDaysInRange, shiftClockToCalendarDay } from "../../../domain/timetableClockInput";
+import { shiftClockToCalendarDay } from "../../../domain/timetableClockInput";
 import { linkLabelOf, taskEstimateOf } from "../../../domain/timetableLink";
 import { resolveBlockSchedule } from "../../../domain/timetableScheduledEnd";
 import { toDateKey } from "../../../lib/date";
@@ -32,7 +32,7 @@ import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { useUiStore } from "../../../store/uiStore";
 import { CategoryGrid } from "../parts/CategoryGrid";
 import {
-  DaySwitchChips,
+  BlockDateButton,
   Opt,
   Opts,
   Row,
@@ -93,8 +93,7 @@ export function LongRunPanel(_props: PanelProps) {
   );
   const [pinnedEndDay, setPinnedEndDay] = useState<string | null>(null);
   const refDay = usePanelRefDay(span ? span.start : now);
-  const endDays = clockCalendarDaysInRange(lo, hi);
-  const activeEndDay = toDateKey(new Date(end));
+  const todayCalKey = toDateKey(new Date(now));
   const setEndSynced = (next: number): void => {
     const clamped = clamp(next, lo, hi);
     setEnd(clamped);
@@ -103,8 +102,9 @@ export function LongRunPanel(_props: PanelProps) {
     }
   };
   const pickEndDay = (dk: string): void => {
-    setEnd(shiftClockToCalendarDay(end, dk, lo, hi));
-    setPinnedEndDay(dk);
+    const next = shiftClockToCalendarDay(end, dk, lo, hi);
+    setEnd(next);
+    setPinnedEndDay(toDateKey(new Date(next)));
   };
 
   if (!block || !span) {
@@ -188,9 +188,18 @@ export function LongRunPanel(_props: PanelProps) {
           label="到站時刻"
           refDay={refDay}
           calendarDay={pinnedEndDay ?? undefined}
+          dateLabel="none"
           handleRef={clockRef}
         />
-        <DaySwitchChips days={endDays} currentDay={activeEndDay} onPickDay={pickEndDay} label="到站日期" />
+        <BlockDateButton
+          valueMs={end}
+          refDay={refDay}
+          min={toDateKey(new Date(lo))}
+          max={toDateKey(new Date(hi))}
+          today={todayCalKey}
+          label="到站日期"
+          onPickDay={pickEndDay}
+        />
         {(showEstQuick || show30m || show60m) && (
           <Opts>
             {showEstQuick && estEnd !== null && (

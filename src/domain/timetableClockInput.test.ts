@@ -2,7 +2,7 @@
  * 1A-3 / 1A-4（v1.47）純函式單元測試：
  * - `nextActionAfterLongRun`：超時確認頁選接續分類單步閉環（絕不再觸發 depart／arrive）
  * - `resolveClockInput` / `timePick`：凌晨跨日界線 02:00 → 03:00 最短合理距離與錶盤解除鎖死
- * - `clockCalendarDaysInRange` / `shiftClockToCalendarDay` / `clockDayChipLabel` / `calendarDay` 鎖定：跨日日期切換小膠囊
+ * - `shiftClockToCalendarDay` / `calendarDay` 鎖定：跨多日（含超過 7 天長區間）共用日期選擇器切換與解析
  *
  * 跑法：`node --test "src/domain/timetableClockInput.test.ts"`
  */
@@ -12,9 +12,6 @@ import assert from "node:assert/strict";
 import { MIN, nextActionAfterLongRun } from "./timetable.ts";
 import {
   LIVE_START_MAX_PAST_DAYS,
-  adjacentOtherDay,
-  clockCalendarDaysInRange,
-  clockDayChipLabel,
   liveStartLowerBound,
   longBlockAsk,
   pickSpanEndDay,
@@ -100,21 +97,22 @@ describe("1A-4 · 凌晨跨日界線 02:00 → 03:00 最短距離解析與錶盤
     assert.equal(timeCellMs(20, 0, sameCal), at(22, 20, 0));
   });
 
-  test("跨日日期切換小膠囊：列舉日曆日、切換保留牆鐘並夾界、calendarDay 鎖定解析與錶盤", () => {
+  test("共用日期選擇器切換日曆日：跨午夜與超過 7 天長區間（如 10 天未關計時）皆可精準選取任意中間日並鎖定解析與錶盤", () => {
     const lo = at(22, 2, 1);
     const hi = at(23, 5, 0);
-
-    // 跨日才顯示 ≥2 顆膠囊；同日僅回 1 筆不顯示
-    assert.deepEqual(clockCalendarDaysInRange(lo, hi), ["2026-10-22", "2026-10-23"]);
-    assert.deepEqual(clockCalendarDaysInRange(at(22, 8, 0), at(22, 18, 0)), ["2026-10-22"]);
-    assert.deepEqual(clockCalendarDaysInRange(0, hi), []);
-    assert.equal(clockDayChipLabel("2026-10-22"), "10/22");
 
     // 切換歸屬日曆日：25h 的 10/23 03:00 一鍵切回 10/22 03:00；越界時自動夾在 [lo, hi]
     assert.equal(shiftClockToCalendarDay(at(23, 3, 0), "2026-10-22", lo, hi), at(22, 3, 0));
     assert.equal(shiftClockToCalendarDay(at(22, 3, 0), "2026-10-23", lo, hi), at(23, 3, 0));
     assert.equal(shiftClockToCalendarDay(at(23, 1, 0), "2026-10-22", lo, hi), lo); // 10/22 01:00 < lo ⇒ 夾到 02:01
     assert.equal(shiftClockToCalendarDay(at(22, 18, 0), "2026-10-23", lo, hi), hi); // 10/23 18:00 > hi ⇒ 夾到 05:00
+
+    // 超過 7 天未記錄（10/11 19:02 ~ 10/21 21:58）：中間任意天（如第 8 天 10/18）皆可直接選中，無 7 顆膠囊截斷盲區
+    const longLo = at(11, 19, 3);
+    const longHi = at(21, 21, 57);
+    assert.equal(shiftClockToCalendarDay(at(11, 21, 2), "2026-10-18", longLo, longHi), at(18, 21, 2));
+    const pinnedMid = { value: at(18, 21, 2), lo: longLo, hi: longHi, dayStartHour: DSH, baseDay: "2026-10-11", calendarDay: "2026-10-18" };
+    assert.equal(expectMs(resolveClockInput("14:30", pinnedMid)), at(18, 14, 30));
 
     // 鎖定 calendarDay 後，打字與錶盤嚴格落於該日曆日
     const pinnedNext = { value: at(23, 3, 0), lo, hi, dayStartHour: DSH, baseDay: "2026-10-21", calendarDay: "2026-10-23" };
@@ -188,12 +186,5 @@ describe("2B-2 · 補記／編輯時間塊開放起訖日期自由選擇（D-1.4
     // 忘關 20 天的舊塊仍涵蓋 initStart
     const oldInit = at(5, 8, 0);
     assert.equal(liveStartLowerBound(oldInit, startHi), oldInit);
-  });
-
-  test("adjacentOtherDay：相鄰跨午夜恰好 2 天時回傳另一天，避免與日期鈕重複顯示當前日", () => {
-    assert.equal(adjacentOtherDay(["2026-10-22", "2026-10-23"], "2026-10-22"), "2026-10-23");
-    assert.equal(adjacentOtherDay(["2026-10-22", "2026-10-23"], "2026-10-23"), "2026-10-22");
-    assert.equal(adjacentOtherDay(["2026-10-22"], "2026-10-22"), null);
-    assert.equal(adjacentOtherDay(["2026-10-21", "2026-10-22", "2026-10-23"], "2026-10-22"), null);
   });
 });

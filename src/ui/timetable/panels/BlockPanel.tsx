@@ -97,7 +97,6 @@ import { linkLabelOf, linkOfRow, taskEstimateOf } from "../../../domain/timetabl
 import { resolveBlockSchedule } from "../../../domain/timetableScheduledEnd";
 import { fillContinuation } from "../../../domain/timetableFillCont";
 import {
-  clockCalendarDaysInRange,
   clockDateLabel,
   clockRangeLabel,
   liveStartLowerBound,
@@ -440,11 +439,6 @@ export function BlockPanel({ onDone }: PanelProps) {
     setEnd(next);
     if (pinnedEndDay && toDateKey(new Date(next)) !== pinnedEndDay) setPinnedEndDay(null);
   };
-  // 保留跨午夜相鄰 2 天的單鍵切換體驗（超過 2 天改由日期鈕開月曆自由挑選，版面清爽不膨脹）
-  const startDays = live
-    ? clockCalendarDaysInRange(Math.min(init.start, startHi - 24 * 60 * MIN), startHi)
-    : clockCalendarDaysInRange(Math.min(init.start, start), startHi);
-  const endDays = !live ? clockCalendarDaysInRange(start + MIN, endHi) : [];
   const pickStartDay = (dk: string): void => {
     if (live) {
       const next = shiftClockToCalendarDay(start, dk, startLo, startHi);
@@ -778,7 +772,7 @@ export function BlockPanel({ onDone }: PanelProps) {
           onChange={setStartClamped}
           refDay={refDay}
           calendarDay={pinnedStartDay ?? undefined}
-          dateLabel="other"
+          dateLabel="none"
           label="発車時刻"
           handleRef={startClock}
           onEnter={() => (live ? undefined : endClock.current?.focus())}
@@ -792,7 +786,6 @@ export function BlockPanel({ onDone }: PanelProps) {
           max={toDateKey(new Date(live ? startHi : endHi))}
           today={todayCalKey}
           label="発車日期"
-          quickDays={startDays}
           onPickDay={pickStartDay}
         />
         {snapPrev !== null && (
@@ -815,7 +808,7 @@ export function BlockPanel({ onDone }: PanelProps) {
               onChange={setEndClamped}
               refDay={refDay}
               calendarDay={pinnedEndDay ?? undefined}
-              dateLabel="other"
+              dateLabel="none"
               label="到着時刻"
               handleRef={endClock}
               autoFocus={desk && !!cont}
@@ -827,7 +820,6 @@ export function BlockPanel({ onDone }: PanelProps) {
               max={todayCalKey}
               today={todayCalKey}
               label="到着日期"
-              quickDays={endDays}
               onPickDay={pickEndDay}
             />
             {snapNext !== null && (

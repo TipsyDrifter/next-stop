@@ -18,11 +18,12 @@
  */
 import { useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { MIN, addCut, categoryColorCss, defaultCuts, fmtClock, fmtDur, msOf } from "../../../domain/timetable";
-import { clockRangeLabel } from "../../../domain/timetableClockInput";
+import { clockRangeLabel, shiftClockToCalendarDay } from "../../../domain/timetableClockInput";
+import { toDateKey } from "../../../lib/date";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { CategoryBadge } from "../CategoryBadge";
 import { CategoryGrid } from "../parts/CategoryGrid";
-import { Actions, Expand, Stepper, Sub, clamp, clockDraftsOk, useBlock, useNowOnce, usePanelRefDay, type PanelProps } from "./controls";
+import { Actions, BlockDateButton, Expand, Stepper, Sub, clamp, clockDraftsOk, useBlock, useNowOnce, usePanelRefDay, type PanelProps } from "./controls";
 
 /** 拖曳時抓得到切點的距離（px） */
 const GRAB_PX = 18;
@@ -66,6 +67,8 @@ export function SplitPanel({ onDone }: PanelProps) {
   let valid = !tooShort && cats.length === n && cats.every((c) => c !== "");
   for (let i = 0; valid && i + 1 < pts.length; i++) if (pts[i + 1] - pts[i] < MIN) valid = false;
   const endLabel = live ? "現在" : fmtClock(end);
+  const multiDay = toDateKey(new Date(start)) !== toDateKey(new Date(end));
+  const todayCalKey = toDateKey(new Date(now));
   const pct = (ms: number): number => ((ms - start) / span) * 100;
 
   /** 第 i 刀的合法範圍：前一刀（或開頭）＋1 分 ～ 後一刀（或尾端）−1 分 */
@@ -248,7 +251,26 @@ export function SplitPanel({ onDone }: PanelProps) {
                         ✂
                       </span>
                       <span className="ns-tt-row-k">切在</span>
-                      <Stepper value={cuts[i]} lo={loOf(i)} hi={hiOf(i)} onChange={(v) => setCut(i, v)} label={`切點 ${i + 1}`} refDay={refDay} />
+                      <Stepper
+                        value={cuts[i]}
+                        lo={loOf(i)}
+                        hi={hiOf(i)}
+                        onChange={(v) => setCut(i, v)}
+                        label={`切點 ${i + 1}`}
+                        refDay={refDay}
+                        dateLabel="none"
+                      />
+                      {multiDay && (
+                        <BlockDateButton
+                          valueMs={cuts[i]}
+                          refDay={refDay}
+                          min={toDateKey(new Date(loOf(i)))}
+                          max={toDateKey(new Date(hiOf(i)))}
+                          today={todayCalKey}
+                          label={`切點 ${i + 1} 日期`}
+                          onPickDay={(dk) => setCut(i, shiftClockToCalendarDay(cuts[i], dk, loOf(i), hiOf(i)))}
+                        />
+                      )}
                       <button
                         type="button"
                         className="ns-tt-cut-del"

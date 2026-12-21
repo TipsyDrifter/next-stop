@@ -596,10 +596,12 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 }
 /* 放時刻欄的列：頂端對齊（ClockInput 的說明行在框下面）、chip 換到下一行。
    UI 丙-4 C5：標籤的行高＝時刻框高（--ctl-input：桌 32／手 44），跟框置中；chip 高 --ctl-h-sm，往下讓半差 */
-.ns-tt-row.is-time { align-items: flex-start; padding: var(--sp-2) 0 var(--sp-1); }
+.ns-tt-row.is-time { align-items: flex-start; min-height: 0; padding: var(--sp-2) 0; }
 .ns-tt-row.is-time .ns-tt-row-k { line-height: var(--ctl-input); }
 .ns-tt-row.is-time .ns-tt-row-v { align-items: flex-start; row-gap: var(--sp-1); }
 .ns-tt-row.is-time .ns-tt-opt { margin-top: calc((var(--ctl-input) - var(--ctl-h-sm)) / 2); }
+.ns-tt-row.is-time .ns-clock-foot:not(.is-ok):not(.is-err):not(:has(.ns-clock-date)),
+.ns-tt-cut-row .ns-clock-foot:not(.is-ok):not(.is-err):not(:has(.ns-clock-date)) { display: none; }
 /* 連續補：副標第二行「剩下 X–Y 還沒記」 */
 .ns-tt-fill-cont {
   display: flex; align-items: center; gap: 6px; margin: -4px 0 6px;
@@ -637,10 +639,7 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 
 /* 選項 chip（出發幾分前／之後怎麼辦／接上一塊） */
 .ns-tt-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* 1A-4：跨日日期切換小膠囊（與 Stepper 並排於時刻列） */
-.ns-tt-dayswitch { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.ns-tt-daychip { padding: 2px 7px; letter-spacing: .04em; }
-/* 2B-2（D-1.47-5）：補記／編輯時間塊自由選日期按鈕＋跨午夜單鍵切換 */
+/* 2B-2 / v1.47.2（D-1.47-5）：時刻表面板統一複用全站日期選擇器的單顆日曆鈕 */
 .ns-tt-datebar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .ns-tt-datebtn {
   padding: 2px 8px; gap: 5px; letter-spacing: .04em;
@@ -656,7 +655,6 @@ button.ns-tt-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1p
 .ns-tt-datebtn.is-open {
   border-color: var(--sel-fg); background: var(--sel-bg); color: var(--color-ink);
 }
-.ns-tt-dayquick { opacity: .88; }
 .ns-tt-opt {
   display: inline-flex; align-items: center; gap: 4px;
   min-height: var(--ctl-h-sm); padding: 2px 9px;

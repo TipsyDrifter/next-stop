@@ -24,7 +24,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClockInputHandle } from "../../common/ClockInput";
 import { MIN, fmtClock, msOf, type BlockLink } from "../../../domain/timetable";
+import { shiftClockToCalendarDay } from "../../../domain/timetableClockInput";
 import { linkLabelOf, linkOfRow } from "../../../domain/timetableLink";
+import { toDateKey } from "../../../lib/date";
 import { TT_TEXT, useTimetableStore } from "../../../store/timetableStore";
 import { useUiStore } from "../../../store/uiStore";
 import { formatChord, isEditableTarget } from "../../shell/hotkeys";
@@ -32,7 +34,7 @@ import { CategoryGrid } from "../parts/CategoryGrid";
 import { LinkPicker, LinkRow, useLastCategory } from "../parts/LinkPicker";
 import { useNow } from "../useNow";
 import { useBackLayer } from "../../mobile/backStack";
-import { Expand, Opt, Row, Stepper, Sub, clockDraftsOk, useCoverWarn, usePanelRefDay, type PanelProps } from "./controls";
+import { BlockDateButton, Expand, Opt, Row, Stepper, Sub, clockDraftsOk, useCoverWarn, usePanelRefDay, type PanelProps } from "./controls";
 import { EstimateRow } from "./EstimateRow";
 
 export type { PanelProps } from "./controls";
@@ -51,6 +53,7 @@ export function DepartPanel({ onDone }: PanelProps) {
   const depart = useTimetableStore((s) => s.depart);
   const linkInfo = useTimetableStore((s) => s.linkInfo);
   const [dep, setDep] = useState<Dep>("now");
+  const [pinnedDay, setPinnedDay] = useState<string | null>(null);
   const clockRef = useRef<ClockInputHandle | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const refDay = usePanelRefDay(now);
@@ -76,7 +79,16 @@ export function DepartPanel({ onDone }: PanelProps) {
   const atOf = (base: number): number => (effDep === "now" ? base : effDep === "prev" ? (prevEnd as number) : effDep);
   const at = atOf(now);
   const depLo = Math.min(now - DEP_RANGE, prevEnd ?? now);
-  const onClock = (v: number): void => setDep(v === now ? "now" : v === prevEnd ? "prev" : v);
+  const todayCalKey = toDateKey(new Date(now));
+  const onClock = (v: number): void => {
+    setDep(v === now ? "now" : v === prevEnd ? "prev" : v);
+    if (pinnedDay && toDateKey(new Date(v)) !== pinnedDay) setPinnedDay(null);
+  };
+  const pickDepDay = (dk: string): void => {
+    const next = shiftClockToCalendarDay(at, dk, depLo, now);
+    setDep(next === now ? "now" : next === prevEnd ? "prev" : next);
+    setPinnedDay(toDateKey(new Date(next)));
+  };
   // 運行中那班「在出發時間自動到站」是預期行為（副標已說），不算 W1 的「切短」；出發早於它的開始時它會被收掉，仍要算
   const runningStart = running ? msOf(running.started_at) : null;
   const exceptId = running && runningStart !== null && at >= runningStart ? running.id : null;
@@ -147,12 +159,47 @@ export function DepartPanel({ onDone }: PanelProps) {
           : "點分類就開始計時"}
       </Sub>
       <Row k="出發" time>
-        <Stepper value={at} lo={depLo} hi={now} onChange={onClock} label="出發時刻" refDay={refDay} handleRef={clockRef} />
-        <Opt solid dropDraft on={effDep === "now"} onClick={() => setDep("now")}>
+        <Stepper
+          value={at}
+          lo={depLo}
+          hi={now}
+          onChange={onClock}
+          label="出發時刻"
+          refDay={refDay}
+          calendarDay={pinnedDay ?? undefined}
+          dateLabel="none"
+          handleRef={clockRef}
+        />
+        <BlockDateButton
+          valueMs={at}
+          refDay={refDay}
+          min={toDateKey(new Date(depLo))}
+          max={todayCalKey}
+          today={todayCalKey}
+          label="出發日期"
+          onPickDay={pickDepDay}
+        />
+        <Opt
+          solid
+          dropDraft
+          on={effDep === "now"}
+          onClick={() => {
+            setDep("now");
+            setPinnedDay(null);
+          }}
+        >
           現在
         </Opt>
         {prevEnd !== null && (
-          <Opt solid dropDraft on={effDep === "prev"} onClick={() => setDep("prev")}>
+          <Opt
+            solid
+            dropDraft
+            on={effDep === "prev"}
+            onClick={() => {
+              setDep("prev");
+              setPinnedDay(null);
+            }}
+          >
             接上一塊 {fmtClock(prevEnd)}
           </Opt>
         )}
